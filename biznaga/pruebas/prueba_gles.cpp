@@ -525,6 +525,81 @@ static void efectos() {
     ponerDireccionesEfectos(nada);
 }
 
+// El juego copia 608x456, no los 640 del EFB, y borra al copiar. La imagen debe
+// llegar a la pantalla y el cuadro siguiente debe empezar limpio.
+static void anchoDelJuego() {
+    puts("copia a pantalla de 608 y de tamaños raros, con borrado");
+    for (auto [w, h] : {std::pair{608, 456}, {640, 456}, {608, 448}, {512, 448}, {320, 240}}) {
+        for (float esc : {1.f, .5f}) {
+            limpiar();
+            pintor().escala(esc);
+            colorBorrado(0x000000FF);
+            copiaXfb(true, w, h), cuadroListo();
+            base(), vista(0, 0, float(w), float(h)), orto(float(w), float(h)), recorte(0, 0, w, h);
+            quad(0, 0, float(w), float(h), 0x30A0F0FF, .5f);
+            colorBorrado(0x102030FF);
+            copiaXfb(true, w, h);
+            auto im = cuadroListo();
+            const auto& p = pintor().pantalla();
+            VER(p.tex && p.u1 > p.u0, "hay salida");
+            // Con el HUD nítido la salida va a tamaño completo; si no, a escala.
+            VER(fabsf(p.u1 - float(w) / 640) < .01f || fabsf(p.u1 - float(w) / 640 * esc) < .01f, "borde u1 %f", double(p.u1));
+            VER(cerca(im.en(10, 10), 0x30A0F0) && cerca(im.en(int(float(w) * esc) - 4, int(float(h) * esc) - 4), 0x30A0F0), "%dx%d al %.0f %%: %02X%02X%02X", w, h, double(esc) * 100, im.en(10, 10)[0], im.en(10, 10)[1], im.en(10, 10)[2]);
+            // Cuadro siguiente: solo un cuadrado; el resto, el color de borrado.
+            base(), quad(100, 100, 20, 20, 0xFFFFFFFF), copiaXfb(true, w, h);
+            im = cuadroListo();
+            VER(cerca(im.en(int(float(w) * esc * .9f), int(float(h) * esc * .9f)), 0x102030), "borrado del siguiente %02X%02X%02X", im.en(int(float(w) * esc * .9f), int(float(h) * esc * .9f))[0], im.en(int(float(w) * esc * .9f), int(float(h) * esc * .9f))[1], im.en(int(float(w) * esc * .9f), int(float(h) * esc * .9f))[2]);
+        }
+    }
+    pintor().escala(1);
+}
+
+// Una cinemática como la dibuja el reproductor THP del SDK: tres texturas I8
+// (Y, U, V) y cuatro etapas que las pasan a RGB. Encima, texto con mezcla.
+static void videoThp() {
+    puts("video THP (YUV en cuatro etapas) y texto encima");
+    const int W = 640, H = 448;
+    for (int caso = 0; caso < 6; caso++) {
+        limpiar();
+        const u32 rgb[6] = {0x000000, 0xFFFFFF, 0xC04020, 0x2060C0, 0x808080, 0x104010};
+        const float R = float(rgb[caso] >> 16 & 255), G = float(rgb[caso] >> 8 & 255), B = float(rgb[caso] & 255);
+        const float Y = .299f * R + .587f * G + .114f * B, U = 128 + .564f * (B - Y), V = 128 + .713f * (R - Y);
+        memset(&ram[0x100000], int(Y + .5f), size_t(W) * H);
+        memset(&ram[0x180000], int(U + .5f), size_t(W) * H / 4);
+        memset(&ram[0x1A0000], int(V + .5f), size_t(W) * H / 4);
+        bp(0x43, 1), bp(0x40, 1 | 7 << 1), bp(0x41, 1 << 3 | 1 << 2);
+        orto(640, 456);
+        cp(0x50, 1u << 9), cp(0x60, 1);
+        cp(0x77, 1 | 3 << 1 | 1u << 21 | 2 << 22 | 1u << 30);  // pos s16, uv0 u16
+        xf(0x1009, {0}), xf(0x103F, {2}), xf(0x1040, {5 << 7, 5 << 7}), xf(0x1018, {60u << 6 | 60u << 12, 0});
+        identidad(60);
+        bp(0x00, 2 | 3 << 10);
+        tex(0, 0x100000, W, H, 1), tex(1, 0x180000, W / 2, H / 2, 1), tex(2, 0x1A0000, W / 2, H / 2, 1);
+        bp(0x28, (1 | 1 << 3 | 1 << 6 | 7 << 7) | (2 | 1 << 3 | 1 << 6 | 7 << 7) << 12);
+        bp(0x29, (0 | 0 << 3 | 1 << 6 | 7 << 7) | (7 | 7 << 3 | 0 << 6 | 7 << 7) << 12);
+        // entradas de color: 0 PREV, 1 APREV, 2 C0, 8 TEXC, 12 ONE, 14 KONST, 15 ZERO
+        bp(0xC0, tevC({15, 8, 14, 2, 0, 0, 0, 0})), bp(0xC1, tevA({7, 4, 6, 1, 0, 1, 0, 0}));
+        bp(0xC2, tevC({15, 8, 14, 0, 0, 0, 0, 1})), bp(0xC3, tevA({7, 4, 6, 0, 0, 1, 0, 0}));
+        bp(0xC4, tevC({15, 8, 12, 0, 0, 0, 1, 0})), bp(0xC5, tevA({4, 7, 7, 0, 0, 0, 1, 0}));
+        bp(0xC6, tevC({1, 0, 14, 15, 0, 0, 1, 0})), bp(0xC7, tevA({7, 7, 7, 7, 0, 0, 1, 0}));
+        regTev(1, -0x5A, 0, -0x72, 0x87);
+        regTev(0, 0, 0, 0xE2, 0x58, true), regTev(1, 0xB3, 0, 0, 0xB6, true), regTev(2, 0xFF, 0, 0xFF, 0x80, true);
+        // K0..K3 y sus alfas (12..15 color, 28..31 alfa) junto a las tablas de canales
+        bp(0xF6, 4 | 12 << 4 | 28 << 9 | 13 << 14 | 29 << 19), bp(0xF7, 14 | 14 << 14);
+        b8(0x87), b16(4);
+        const int q[4][4] = {{0, 4, 0, 0}, {640, 4, 1, 0}, {640, 452, 1, 1}, {0, 452, 0, 1}};
+        for (auto& v : q) b16(u16(v[0])), b16(u16(v[1])), b16(0), b16(u16(v[2])), b16(u16(v[3]));
+        // Texto: alfa de textura, mezcla normal.
+        base();
+        bp(0x41, 1 | 1 << 3 | 1 << 4 | 5 << 5 | 4 << 8);
+        quad(100, 380, 40, 20, 0xFFFF00FF);
+        copiaXfb(true, 608, 456);
+        auto im = cuadroListo();
+        VER(cerca(im.en(320, 200), rgb[caso], 6), "video %06X -> %02X%02X%02X", rgb[caso], im.en(320, 200)[0], im.en(320, 200)[1], im.en(320, 200)[2]);
+        VER(cerca(im.en(120, 390), 0xFFFF00), "texto %02X%02X%02X", im.en(120, 390)[0], im.en(120, 390)[1], im.en(120, 390)[2]);
+    }
+}
+
 int main(int argc, char** argv) {
     setenv("BIZNAGA_SHADERS_ESPERA", "1", 1);
     setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -543,6 +618,8 @@ int main(int argc, char** argv) {
     resolucion();
     colaCuadros();
     efectos();
+    anchoDelJuego();
+    videoThp();
     const int casos = argc > 1 ? atoi(argv[1]) : 480;
     tevAzar(casos);
     puts("lo mismo, redondeando a media precisión como la Mali");

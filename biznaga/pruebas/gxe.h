@@ -114,9 +114,9 @@ inline void copiaTex(int x, int y, int w, int h, u32 dir, u32 fmt, bool borra, b
 inline void colorBorrado(u32 rgba, u32 z = 0xFFFFFF) {
     bp(0x4F, (rgba >> 24) | (rgba & 255) << 8), bp(0x50, (rgba >> 8 & 255) | (rgba >> 16 & 255) << 8), bp(0x51, z);
 }
-inline void copiaXfb(bool borra = true) {
+inline void copiaXfb(bool borra = true, int ancho = 640, int alto = 456) {
     bp(0x40, 0x1F), bp(0x41, 0x18);
-    bp(0x49, 0), bp(0x4A, 639 | 455 << 10), bp(0x4B, 0x10000);
+    bp(0x49, 0), bp(0x4A, u32(ancho - 1) | u32(alto - 1) << 10), bp(0x4B, 0x10000);
     bp(0x52, 1 << 14 | u32(borra) << 11);
 }
 struct Imagen2 {

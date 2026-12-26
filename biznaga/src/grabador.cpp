@@ -10,6 +10,7 @@
 
 #include "cuadro.h"
 #include "efectos.h"
+#include "perfil.h"
 #include "gx.h"
 #include "texturas.h"
 
@@ -1110,6 +1111,7 @@ void finDeCuadro() {
     cuadro->numero = numero;
     numero++;
     aplicarEfectos(numero);
+    perfilHiloJuego();
     cuadro = cola.publicar(std::move(cuadro));
     bloques.clear();
     clavesCuadro.clear();

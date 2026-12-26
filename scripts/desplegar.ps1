@@ -27,7 +27,8 @@ function Get-DiscoId([string]$carpeta) {
   return [Text.Encoding]::ASCII.GetString($x)
 }
 Write-Host "Ejecutable para el disco $juego"
-if (!$UsarSesion -and $Ports -match '^(\\\\[^\\]+\\[^\\]+)(?:\\|$)') {
+# Si Windows ya tiene una sesion con la consola se usa esa (pedir otra da el error 1219).
+if (!$UsarSesion -and -not (Test-Path $Ports -ErrorAction SilentlyContinue) -and $Ports -match '^(\\\\[^\\]+\\[^\\]+)(?:\\|$)') {
   Write-Host "Acceso a $($Matches[1]) como $Usuario. Escribe la clave de KNULLI."
   net.exe use $Matches[1] '*' "/user:$Usuario" /persistent:no
   if ($LASTEXITCODE -ne 0) { throw "No se pudo entrar. Si ya tienes una sesion abierta usa -UsarSesion." }
@@ -56,7 +57,7 @@ if ($Datos) {
 Copy-Item -LiteralPath $bin -Destination "$dst\biznagaskyward.nuevo" -Force
 if ((Get-FileHash $bin).Hash -ne (Get-FileHash "$dst\biznagaskyward.nuevo").Hash) { throw "La copia llego dañada. Repite." }
 Move-Item -LiteralPath "$dst\biznagaskyward.nuevo" -Destination "$dst\biznagaskyward" -Force
-foreach ($x in "dsp_coef.bin", "cacert.pem", "juego.txt", "efectos.txt", "wii_bootstrap", "ayuda-mpls") {
+foreach ($x in "dsp_coef.bin", "cacert.pem", "juego.txt", "efectos.txt", "simbolos.txt", "wii_bootstrap", "ayuda-mpls") {
   if (Test-Path "$salida\$x") { Copy-Item "$salida\$x" $dst -Recurse -Force }
 }
 foreach ($x in "configurar.sh", "gpu.sh", "Config.plantilla.toml", "env.ejemplo.txt", "perfiles") {

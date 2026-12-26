@@ -57,11 +57,15 @@ if [ "$CAMINO" = rapido ]; then
 else
   rm -rf "$GX" && cp -r "$REPO/biznaga" "$GX"
 fi
+SIMB="$CFG/symbols.txt"; [ -f "$SIMB" ] || SIMB="$ANTERIOR/config/$JUEGO/symbols.txt"
+# Dirección del decodificador de video en este disco, solo si está confirmada.
+THP=$([ -f "$SIMB" ] && grep -v "puerto:" "$SIMB" | sed -n 's/^THPVideoDecode = \.text:0x\([0-9A-Fa-f]\{8\}\);.*/\1/p' | tr a-f A-F | head -1 || true)
+THP="${THP:-00000000}"
 find "$REPO/biznaga" -type f -exec touch {} +   # más nuevos que los objetos clonados
 mkdir -p "$SALIDA"
 aviso "compilando"; date
 docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/build" -v "$SALIDA:/salida" \
-  -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" \
+  -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
   -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
   set -eo pipefail
   J=${JOBS:-$(nproc)}
@@ -70,13 +74,20 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   cmake -G Ninja -S "$WS/$RT" -B /build -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
         -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld-18 -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld-18 \
-        -DMKW_TUNA_GX=ON -DMKW_BUILD_PRODUCTS=ON -DMKW_AARCH64_CPU=cortex-a53 -DTUNA_GX_DIR="$GX" \
+        -DMKW_TUNA_GX=ON -DMKW_BUILD_PRODUCTS=ON -DMKW_AARCH64_CPU=cortex-a53 -DTUNA_GX_DIR="$GX" -DBIZNAGA_THP_DIR="$THP" \
         -DMKW_ENABLE_OPENXR=OFF -DMKW_ENABLE_VOICECHAT=OFF -DMKW_TRANSLATED_COMPILE_JOBS=$SJ \
         -DMKW_GENERATED_DIR="$WS/$GEN" -DMKW_TRANSLATED_SHARD_MANIFEST="$WS/$GEN/build_shards/shards.cmake" > /salida/cmake.log 2>&1 \
         || { tail -25 /salida/cmake.log; exit 1; }
   grep -q "tuna_gx" /salida/cmake.log || true
-  echo "archivos por compilar: $(ninja -C /build -n WiiCompiled 2>/dev/null | grep -c "Building" || true)"
+  # ninja -n no sirve para contar: con globs solo anuncia que revisa las carpetas.
+  echo "avance cada minuto (detalle en salida/build.log); los archivos grandes tardan"
+  : > /salida/build.log
+  ( while sleep 60; do
+      n=$(grep -oE "^\[[0-9]+/[0-9]+\]" /salida/build.log | tail -1 || true)
+      echo "$(date +%H:%M) ${n:-empezando}"
+    done ) & AV=$!
   rc=0; cmake --build /build --target WiiCompiled -j"$J" > /salida/build.log 2>&1 || rc=$?
+  kill $AV 2>/dev/null || true
   if [ $rc -ne 0 ]; then
     echo "falló; primeros errores (todo en salida/build.log):"
     grep -m 15 -E "error:|undefined|FAILED" /salida/build.log || tail -20 /salida/build.log
@@ -85,6 +96,9 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   BIN=$(find /build -maxdepth 2 -type f -name WiiCompiled -print -quit); D=$(dirname "$BIN")
   grep -qa "biznaga" "$BIN" || { echo "el ejecutable no lleva Biznaga"; exit 1; }
   cp "$BIN" /salida/biznagaskyward
+  grep -qa "video THP nativo" "$BIN" && echo "video del juego: decodificador nativo" || echo "aviso: el video sigue con el decodificador traducido (lento)"
+  # Nombres de las funciones para BIZNAGA_PERFIL=1
+  llvm-nm-18 -n --defined-only "$BIN" | sed -n "s/^0*\([0-9a-f]\{1,16\}\) [tT] \([^$].*\)/\1 \2/p" > /salida/simbolos.txt || true
   for f in dsp_coef.bin cacert.pem; do [ -f "$D/$f" ] && cp "$D/$f" /salida/; done
   [ -d "$D/wii_bootstrap" ] && rm -rf /salida/wii_bootstrap && cp -r "$D/wii_bootstrap" /salida/
   mkdir -p /salida/ayuda-mpls
@@ -94,7 +108,6 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
 printf '%s\n' "$JUEGO" > "$SALIDA/juego.txt"
 rm -f "$SALIDA/efectos.txt"
 # Direcciones de los efectos que Biznaga puede apagar (BIZNAGA_SIN).
-SIMB="$CFG/symbols.txt"; [ -f "$SIMB" ] || SIMB="$ANTERIOR/config/$JUEGO/symbols.txt"
 if [ -f "$SIMB" ]; then
   python3 "$REPO/plataforma/efectos.py" "$SIMB" -o "$SALIDA/efectos.txt" || echo "sin efectos.txt: el juego funciona igual"
 else

@@ -20,14 +20,19 @@ class Texturas {
 public:
     std::shared_ptr<Imagen> buscar(const TexPedida& p, u64 cuadro);
     void podar(u64 cuadro);
+    // Alguien reescribió la textura que empieza en `dir`: no fiarse del muestreo.
+    void anotarEscritura(u32 dir);
 private:
     struct Entrada {
         std::shared_ptr<Imagen> img;
         u64 hTrozo[16] = {}, hMuestra = 0, hPaleta = 0;
         u32 bytes = 0, turno = 0;
         u64 revisada = 0, usada = 0;
+        u32 escritura = 0;
     };
     std::unordered_map<u64, Entrada> mapa;
+    std::unordered_map<u32, u32> escrituras;  // dirección física -> versión
+    u32 version = 0;
 };
 Texturas& texturas();
 }  // namespace bz

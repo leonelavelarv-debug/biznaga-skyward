@@ -32,7 +32,7 @@ int main(int argc, char** argv) {
             }
             bp(0x40, 0), identidad(0), orto(640, 456);
             quad(20, 20, 200, 12, 0xFFC040FF);
-            copiaXfb();
+            copiaXfb(true, 608, 456);  // como Skyward Sword
             tuna_gx_flush();
             while (port_tuna_renderer_lag() >= port_tuna_sync_lag()) usleep(1000);
             usleep(20000);

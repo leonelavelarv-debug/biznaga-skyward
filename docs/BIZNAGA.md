@@ -40,6 +40,18 @@ registros de la Wii.
 - Texturas en R8, RG8, RGB565 o RGB5A1 cuando no se pierde nada.
 - Dibujos seguidos con el mismo estado, unidos en uno.
 
+- **Video en nativo.** El decodificador THP del juego, traducido, no llegaba ni a
+  10 cuadros por segundo. `src/thp.cpp` lo sustituye al enlazar (`--wrap`): no hay
+  que retraducir ni recompilar el juego, y el original queda de reserva.
+
+## Dos errores de la 0.1.2
+
+- *Skyward Sword* copia 608x456 a la pantalla, no 640x456. Biznaga tomaba esa copia
+  por parcial y borraba el EFB en el acto, antes de enseñar la imagen: todo negro.
+  Ahora el borrado tras la copia a pantalla espera siempre al cuadro siguiente.
+- Subir varias texturas nuevas en un mismo dibujo dejaba la unidad 0 con la última.
+  Afectaba a los videos, que estrenan tres por cuadro.
+
 ## Límites conocidos
 
 - Las texturas CMPR se expanden a 16 bits: la Mali no lee ese formato. Cocinarlas

@@ -7,15 +7,16 @@ cero para su Mali-G31.
 No contiene código, datos ni imágenes de Nintendo. Todo sale de tu propio
 disco, en tu PC, y ahí se queda.
 
-## Estado (0.1.2)
+## Estado (0.1.3)
 
 | Parte | Estado |
 |---|---|
-| Biznaga: comandos GX → OpenGL ES 3.2 | Probada en PC con Mesa. **Sin probar en la consola** |
+| Biznaga: comandos GX → OpenGL ES 3.2 | Corre en la RG35XX H. La 0.1.2 salía en negro (corregido y probado en PC; **falta verlo en la consola**) |
+| Video THP | Decodificador propio, comparado con ffmpeg en PC; falta medirlo en la consola |
 | Enganche con el runtime | El runtime de WiiCompiled compila (x86) con Biznaga y no falta ningún símbolo |
-| Juego completo con Biznaga | Por compilar en tu PC: aquí no hay disco |
+| Juego completo con Biznaga | SOUE01 compila, arranca y llega al video del prólogo |
 | Lógica del juego, SOUP01 | La misma traducción que ya arranca en tuna-skyward |
-| Lógica del juego, SOUE01 | Símbolos y runtime comprobados; **sin traducir ni arrancar todavía** |
+| Lógica del juego, SOUE01 | Traducida y arrancada en la consola |
 
 Qué es nuevo y qué no: la GPU, la ventana, la medición, el lanzador y los guiones
 son nuevos. La traducción de PowerPC, el Wii Remote virtual y el enlace de los
@@ -72,6 +73,9 @@ aparte; al cambiar de uno a otro se guarda una y vuelve la otra.
 En el registro importa esto:
 
 - `[gpu] antes: ...` y `ahora: ...`: a qué frecuencia estaba la GPU.
+- `brillo de la pantalla`: cerca de 0 durante mucho rato es una pantalla negra.
+- `video: ... ms cada uno`: lo que tarda cada cuadro de las cinemáticas.
+- `[perfil]` (con `BIZNAGA_PERFIL=1`): qué funciones del juego gastan la CPU.
 - `[sonda] desenfoque y resplandor cuestan ...`: lo que ganarías con `BIZNAGA_SIN`.
 - `[sonda] manda ...`: si limitan los píxeles, la geometría o la CPU.
 - La línea de cada 10 s con fps, milisegundos y MHz de la GPU.

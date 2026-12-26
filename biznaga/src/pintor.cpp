@@ -629,6 +629,13 @@ struct Gl {
         if (sonda == SO_SIN_PIXELES && !enTaller) tijera(true, x0, y0, 1, 1);
         else tijera(true, x0, y0, x1 - x0, y1 - y0);
         usar(p);
+        // Subir usa la unidad 0: primero todas las nuevas, después los enlaces.
+        // Mezclarlo dejaba la unidad 0 con la última textura subida.
+        for (int t = 0; t < 8; t++)
+            if ((d.texUsadas >> t & 1) && d.tex[t] != ~0u) {
+                const RefTex& r = c.refs[d.tex[t]];
+                if (!r.copia && !r.img->tex) subirImagen(*r.img);
+            }
         for (int t = 0; t < 8; t++) {
             if (!(d.texUsadas >> t & 1)) continue;
             GLuint tex = vacia, m = 0;
@@ -638,7 +645,6 @@ struct Gl {
                     auto it = copias.find(r.copia & 0xFFFFFF);
                     if (it != copias.end()) tex = it->second.tex, it->second.usada = c.numero;
                 } else {
-                    if (!r.img->tex) subirImagen(*r.img);
                     tex = r.img->tex;
                 }
                 m = muestreo(r.muestreo);
@@ -794,6 +800,9 @@ struct Gl {
         }
         if (n) n->copias++;
     }
+    int anchoVivo = kEfbAncho;  // ancho de la última copia a pantalla
+    Copia trasPantalla;         // borrado que espera a que la imagen se muestre
+    bool hayTras = false;
     void borrar(const Copia& q) {
         if (!q.borra) return;
         for (Superficie* s : {&escena, &taller}) {
@@ -803,8 +812,9 @@ struct Gl {
             const bool c = q.borraColor, a = q.borraAlfa && q.pf == 1, z = q.borraZ && s->z;
             if (!c && !a && !z) continue;
             const float alfa = q.pf == 1 ? q.color[3] : 1.f;
-            // La copia a pantalla deja fuera a lo sumo unas líneas que no se ven.
-            const bool cubre = r.x0 == 0 && r.x1 == kEfbAncho && r.y0 == zona.y0 && (r.y1 == zona.y1 || (q.xfb && r.y1 >= 440));
+            // El juego no siempre usa los 640 de ancho (Skyward Sword: 608). Lo
+            // que queda fuera de la copia a pantalla no se ve.
+            const bool cubre = r.x0 == 0 && r.x1 >= anchoVivo && r.y0 == zona.y0 && (r.y1 == zona.y1 || (q.xfb && r.y1 >= 440));
             if (cubre && (c || !a)) {
                 if (c) {
                     s->borraC = true, s->pf = q.pf;
@@ -1037,6 +1047,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
         if (!g.relojVivo[g.relojI]) g.begQ(GL_TIME_ELAPSED_EXT, g.reloj[g.relojI]), midiendo = true;
     }
 
+    if (g.hayTras) g.borrar(g.trasPantalla), g.hayTras = false;
     // La resolución solo cambia cuando el cuadro empieza borrado: así nunca
     // queda contenido de otra escala.
     const float pedida = modoSonda == SO_MEDIA ? .5f : std::clamp(escalaPedida, .25f, 1.f);
@@ -1067,12 +1078,15 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
                     if (g.escena.borraC || g.escena.borraZ) g.abrir(g.escena);
                     salida = {g.escena.color, float(r.x0) * kx, float(r.y0) * ky, float(r.x1) * kx, float(r.y1) * ky};
                 }
+                if (r.x0 == 0 && r.x1 >= 512) g.anchoVivo = r.x1;
                 // La profundidad ya no se lee: que la GPU no la escriba.
                 if (q.borra && q.borraZ && g.e.fbo == g.escena.fbo) {
                     const GLenum z = GL_DEPTH_ATTACHMENT;
                     glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &z);
                 }
-                g.borrar(q);
+                // `salida` es la propia escena y aún no se ha presentado: el
+                // borrado espera al cuadro siguiente.
+                g.trasPantalla = q, g.hayTras = q.borra;
                 continue;
             }
             if (!s.omitida && !(modoSonda == SO_SIN_COPIAS && !franja)) {
@@ -1167,6 +1181,7 @@ void Pintor::olvidar() {
     }
     g.hTaller = 0;
     g.tallerDst.clear();
+    g.hayTras = false, g.anchoVivo = kEfbAncho;
 }
 }  // namespace bz
 

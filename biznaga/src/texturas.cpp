@@ -181,6 +181,18 @@ std::shared_ptr<Imagen> Texturas::buscar(const TexPedida& p, u64 cuadro) {
     e.usada = cuadro;
     if (e.img && e.revisada == cuadro) return e.img;
     e.revisada = cuadro;
+    if (!escrituras.empty()) {
+        auto w = escrituras.find(p.dir & 0x1FFFFFFF);
+        if (w != escrituras.end()) {
+            // Cuadro de video: se sabe si cambió sin mirar los datos.
+            if (e.img && e.escritura == w->second) return e.img;
+            auto img = std::make_shared<Imagen>();
+            if (!decodificarTextura(*img, p, src, bytes)) return nullptr;
+            e.escritura = w->second, e.hMuestra = 0;
+            e.bytes = u32(img->px.size());
+            return e.img = img;
+        }
+    }
     // Revisar megas de texturas en cada cuadro costaría milisegundos: 32
     // líneas repartidas detectan una carga nueva, y además un dieciseisavo
     // completo por cuadro atrapa cualquier cambio pequeño.
@@ -200,6 +212,11 @@ std::shared_ptr<Imagen> Texturas::buscar(const TexPedida& p, u64 cuadro) {
     e.bytes = u32(img->px.size());
     e.img = img;
     return img;
+}
+
+void Texturas::anotarEscritura(u32 dir) {
+    if (escrituras.size() > 64) escrituras.clear();  // otro video, otras direcciones
+    escrituras[dir & 0x1FFFFFFF] = ++version;
 }
 
 void Texturas::podar(u64 cuadro) {

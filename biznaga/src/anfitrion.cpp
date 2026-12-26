@@ -16,7 +16,9 @@
 #include <vector>
 
 #include "efectos.h"
+#include "perfil.h"
 #include "pintor.h"
+#include "thp.h"
 #include "tuna_gx.h"
 #include "tuna_host.h"
 #include "tuna_stats.h"
@@ -103,6 +105,19 @@ void capturar() {
         fclose(o);
         registro("captura: %s%s", dir.c_str(), n);
     }
+}
+
+// Brillo medio (0-255) de lo que se va a mostrar: una pantalla negra se nota
+// en el registro sin tener que verla. Unos pocos píxeles, cada diez segundos.
+int brillo() {
+    int s = 0;
+    constexpr int n = 24;
+    for (int i = 0; i < n; i++) {
+        u8 p[4] = {};
+        glReadPixels(anchoP * (2 * (i % 6) + 1) / 12, altoP * (2 * (i / 6) + 1) / 8, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
+        s += (p[0] * 2 + p[1] * 5 + p[2]) / 8;
+    }
+    return s / n;
 }
 
 // --------------------------------------------------------- escala y sonda --
@@ -303,7 +318,8 @@ int tuna_host_run(volatile int* done) {
     BiznagaCuenta acum{};
     std::vector<float> lapsos;
     double tNuevo = 0;
-    bool hay = false, eraNegro = false;
+    bool hay = false, eraNegro = false, negroAhora = false;
+    int luz = -1;
     uint64_t grab0 = tuna_gx_recording_frame();
     while (true) {
         SDL_Event ev;
@@ -340,6 +356,12 @@ int tuna_host_run(volatile int* done) {
             continue;
         }
         presentar(!esNegro && hay ? &pintor().pantalla() : nullptr);
+        // BIZNAGA_FOTOS=1: una captura cada diez segundos, hasta 30.
+        static int fotos = opcion("BIZNAGA_FOTOS", 0) ? 30 : 0;
+        if (nuevo && t1 - tLog >= 10) {
+            luz = brillo(), negroAhora = esNegro;
+            if (fotos > 0) fotos--, pideCaptura.store(1);
+        }
         if (pideCaptura.exchange(0)) capturar();
         SDL_GL_SwapWindow(ventana);
         dibujando.store(0);
@@ -359,7 +381,7 @@ int tuna_host_run(volatile int* done) {
             const BiznagaCuenta& q = pintor().cuenta;
             for (size_t i = 0; i < sizeof q / 4; i++) reinterpret_cast<uint32_t*>(&acum)[i] += reinterpret_cast<const uint32_t*>(&q)[i];
         }
-        if (t2 - tLog >= 10) {
+        if (t2 - tLog >= 10 && luz >= 0) {
             const double dt = t2 - tLog, n = nuevos ? nuevos : 1;
             const uint64_t g = tuna_gx_recording_frame();
             std::sort(lapsos.begin(), lapsos.end());
@@ -371,7 +393,11 @@ int tuna_host_run(volatile int* done) {
                      acum.mallasFijas / n, acum.mallasNuevas / n, acum.bytesSubidos / n / 1024, acum.sinPrograma / n);
             u32 sl = 0, se = 0, sp = 0;
             pintor().shaders(sl, se, sp);
-            registro("shaders: %u listos, %u en espera, %u preparados por adelantado", sl, se, sp);
+            registro("shaders: %u listos, %u en espera, %u preparados por adelantado | brillo de la pantalla %d de 255%s", sl, se, sp, luz,
+                     negroAhora ? " (el juego pide pantalla negra)" : "");
+            if (const u32 v = thpCuadros.exchange(0)) registro("video: %.1f cuadros/s, %.1f ms cada uno", v / dt, double(thpNs.exchange(0)) * 1e-6 / v);
+            perfilInforme(dt);
+            luz = -1;
             tLog = t2, nuevos = vueltas = 0, sPinta = sSwap = sPeor = sGpu = sGx = 0, nGpu = 0, acum = {}, grab0 = g;
             lapsos.clear();
         }
