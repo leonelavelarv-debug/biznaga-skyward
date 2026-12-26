@@ -2,7 +2,8 @@
 # Desde tu disco hasta el juego traducido, sin depender de tuna-skyward.
 # Solo hace falta si NO tienes ya compilado tuna-skyward (construir.sh lo
 # detecta y reutiliza lo que hay).
-#   bash scripts/preparar.sh
+#   bash scripts/preparar.sh            disco europeo (SOUP01)
+#   bash scripts/preparar.sh SOUE01     disco de EE. UU.
 # Necesita: .NET 8, python3-numpy, git, tu Skyward Sword en DISCO y tu Mario
 # Kart Wii en MKW (solo para ubicar las variables del SDK por comparación).
 set -euo pipefail
@@ -27,9 +28,19 @@ traer mkw https://github.com/doldecomp/mkw 8b9b5ee653da28663e498039e52f5d19f929a
 MKWSYM="$REPO/terceros/mkw/config/RMCP01/symbols.txt"
 P="$REPO/plataforma"
 if [ ! -f "$CFG/symbols.txt" ]; then
+  DECOMP="$REPO/terceros/ss/config/SOUE01"
+  SHA=$(sha1sum "$DISCO/sys/main.dol" | cut -d' ' -f1)
+  if [ "$SHA" = "$(awk '/^hash:/{print $2; exit}' "$DECOMP/config.yml")" ]; then
+    # Es el disco exacto que describe el decomp: sus símbolos valen tal cual.
+    aviso "tu main.dol es el del decomp: símbolos exactos"
+    rm -rf "$CFG.nuevo"; mkdir -p "$(dirname "$CFG")"
+    cp -r "$DECOMP" "$CFG.nuevo"; rm -rf "$CFG"; mv "$CFG.nuevo" "$CFG"
+  else
+  [ "$JUEGO" = SOUE01 ] && echo "aviso: tu main.dol no es la revisión 1.0 del decomp ($SHA); llevo los símbolos por comparación"
   aviso "símbolos llevados a tu disco"
   python3 "$P/ss_puerto_simbolos.py" --dol "$DISCO/sys/main.dol" --rels "$DISCO/files/rels.arc" \
     --ss-config "$REPO/terceros/ss/config/SOUE01" -o "$CFG"
+  fi
 fi
 [ -f "$CFG/ss_hle_$JUEGO.json" ] || python3 "$P/ss_inventario.py" "$CFG" --json "$CFG/ss_hle_$JUEGO.json" --md "$CFG/inventario.md"
 if [ ! -f "$PRE/main_rels.dol" ] || [ ! -f "$PRE/rel_slots.json" ]; then
@@ -62,4 +73,4 @@ tr_ translate-recursive "$ENTRADA" --project "$PROY" --outdir "$GEN/functions" \
 tr_ generate-data-init --project "$PROY" 2>&1 | tee -a "$GEN/traduccion.log" | tail -2
 tr_ emit-build-shards --project "$PROY" --base-metadata "$GEN/base_translation_output.json" \
   --base-functions-dir "$GEN/functions" --native-source-dir "runtime-$ID/src" --out "$GEN/build_shards" | tail -2
-aviso "listo: bash scripts/construir.sh"
+aviso "listo: bash scripts/construir.sh $JUEGO"

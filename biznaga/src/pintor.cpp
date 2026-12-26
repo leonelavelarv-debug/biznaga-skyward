@@ -82,6 +82,12 @@ struct Programas {
     std::thread hilo;
     bool salir = false, asincrono = false;
     FILE* disco = nullptr;
+    // Lista de shaders vistos, sin el binario: sobrevive a un cambio de driver
+    // o de versión de Biznaga, y permite prepararlos en segundo plano.
+    std::deque<ClaveTev> atraso;
+    std::unordered_map<u64, bool> anotada;
+    FILE* lista = nullptr;
+    u32 preparados = 0;
     u64 firma = 0;
     EGLDisplay dpy = EGL_NO_DISPLAY;
     EGLContext ctx = EGL_NO_CONTEXT;
@@ -95,8 +101,30 @@ struct Programas {
         GLint formatos = 0;
         glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &formatos);
         if (carpeta && *carpeta && formatos > 0) abrirDisco(std::string(carpeta) + "/biznaga-shaders.bin");
+        if (carpeta && *carpeta) abrirLista(std::string(carpeta) + "/biznaga-claves.bin");
         if (opcion("BIZNAGA_SHADERS_HILO", 1)) lanzarHilo();
         if (!asincrono) precargar();
+    }
+    void abrirLista(const std::string& ruta) {
+        const u32 cab[2] = {0x31434A42, u32(sizeof(ClaveTev))};  // "BJC1"
+        if (FILE* r = fopen(ruta.c_str(), "rb")) {
+            u32 c[2] = {};
+            long bueno = 0;
+            if (fread(c, 4, 2, r) == 2 && !memcmp(c, cab, 8)) {
+                bueno = ftell(r);
+                ClaveTev k;
+                while (atraso.size() < 20000 && fread(&k, sizeof k, 1, r) == 1) {
+                    if (anotada.try_emplace(huella(&k, sizeof k), true).second) atraso.push_back(k);
+                    bueno = ftell(r);
+                }
+            }
+            fclose(r);
+            if (bueno > 0 && (lista = fopen(ruta.c_str(), "r+b"))) {
+                fseek(lista, bueno, SEEK_SET);
+                return;
+            }
+        }
+        if ((lista = fopen(ruta.c_str(), "wb"))) fwrite(cab, 4, 2, lista), fflush(lista);
     }
     void abrirDisco(const std::string& ruta) {
         if (FILE* r = fopen(ruta.c_str(), "rb")) {
@@ -151,6 +179,7 @@ struct Programas {
         const GLuint p = enlazar(fuenteVertices(k), fuentePixeles(k));
         if (!p) return FALLO;
         compilados++;
+        if (lista && anotada.try_emplace(huella(&k, sizeof k), true).second) fwrite(&k, sizeof k, 1, lista), fflush(lista);
         if (disco) {
             GLint n = 0;
             glGetProgramiv(p, GL_PROGRAM_BINARY_LENGTH, &n);
@@ -198,10 +227,21 @@ struct Programas {
             precargar();
             std::unique_lock<std::mutex> l(c);
             while (true) {
-                cv.wait(l, [this] { return salir || !cola.empty(); });
+                cv.wait(l, [this] { return salir || !cola.empty() || !atraso.empty(); });
                 if (salir) break;
-                auto [h, k] = cola.front();
-                cola.pop_front();
+                u64 h;
+                ClaveTev k;
+                if (!cola.empty()) {
+                    // Lo que el cuadro necesita va siempre antes.
+                    h = cola.front().first, k = cola.front().second;
+                    cola.pop_front();
+                } else {
+                    k = atraso.front();
+                    h = huella(&k, sizeof k);
+                    atraso.pop_front();
+                    if (listo.count(h)) continue;
+                    listo[h] = 0, preparados++;
+                }
                 if (listo[h] != 0) continue;
                 l.unlock();
                 const GLuint p = construir(k);
@@ -253,6 +293,7 @@ struct Programas {
             hilo.join();
         }
         if (disco) fclose(disco), disco = nullptr;
+        if (lista) fclose(lista), lista = nullptr;
     }
 };
 
@@ -928,6 +969,12 @@ bool Pintor::iniciar(const char* carpeta) {
     return g.listo;
 }
 void Pintor::cerrar() { g.prog.cerrar(); }
+void Pintor::shaders(u32& listos, u32& esperan, u32& preparados) {
+    std::lock_guard<std::mutex> l(g.prog.c);
+    listos = u32(g.prog.listo.size());
+    esperan = u32(g.prog.cola.size() + g.prog.atraso.size());
+    preparados = g.prog.preparados;
+}
 
 void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     const Cuadro& c = *pc;

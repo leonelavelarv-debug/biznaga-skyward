@@ -9,6 +9,7 @@
 #include <unordered_set>
 
 #include "cuadro.h"
+#include "efectos.h"
 #include "gx.h"
 #include "texturas.h"
 
@@ -1108,6 +1109,7 @@ void finDeCuadro() {
     if (cuadro->ops.empty()) return;
     cuadro->numero = numero;
     numero++;
+    aplicarEfectos(numero);
     cuadro = cola.publicar(std::move(cuadro));
     bloques.clear();
     clavesCuadro.clear();

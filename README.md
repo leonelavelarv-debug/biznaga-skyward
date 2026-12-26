@@ -1,20 +1,21 @@
 # Biznaga Skyward
 
-Port nativo de Zelda: Skyward Sword (Europa, SOUP01) para la **Anbernic RG35XX H**
+Port nativo de Zelda: Skyward Sword (Europa SOUP01 o EE. UU. SOUE01) para la **Anbernic RG35XX H**
 (KNULLI, PortMaster), con **Biznaga**: una capa gráfica nueva, escrita desde
 cero para su Mali-G31.
 
 No contiene código, datos ni imágenes de Nintendo. Todo sale de tu propio
 disco, en tu PC, y ahí se queda.
 
-## Estado (0.1.0)
+## Estado (0.1.2)
 
 | Parte | Estado |
 |---|---|
 | Biznaga: comandos GX → OpenGL ES 3.2 | Probada en PC con Mesa. **Sin probar en la consola** |
 | Enganche con el runtime | El runtime de WiiCompiled compila (x86) con Biznaga y no falta ningún símbolo |
 | Juego completo con Biznaga | Por compilar en tu PC: aquí no hay disco |
-| Lógica del juego | La misma traducción que ya arranca en tuna-skyward |
+| Lógica del juego, SOUP01 | La misma traducción que ya arranca en tuna-skyward |
+| Lógica del juego, SOUE01 | Símbolos y runtime comprobados; **sin traducir ni arrancar todavía** |
 
 Qué es nuevo y qué no: la GPU, la ventana, la medición, el lanzador y los guiones
 son nuevos. La traducción de PowerPC, el Wii Remote virtual y el enlace de los
@@ -37,6 +38,18 @@ bash scripts/preparar.sh
 bash scripts/construir.sh
 ```
 
+Con el disco de EE. UU. en `C:\juegos\SOUE01\DATA` (siempre desde cero, porque el
+código traducido del europeo no sirve para este):
+
+```bash
+bash scripts/preparar.sh SOUE01
+bash scripts/construir.sh SOUE01
+```
+
+Es el disco que describe el decomp: si tu `main.dol` es la revisión 1.0, se usan
+sus símbolos exactos. Cada disco tiene su volumen de Docker, y `salida/` guarda el
+último que compilaste (`salida/juego.txt`).
+
 ## Instalar (PowerShell)
 
 ```powershell
@@ -45,7 +58,9 @@ powershell -ExecutionPolicy Bypass -File scripts\desplegar.ps1
 ```
 
 Usa el disco y la partida de `tunaskyward` si ya están en la consola (la partida
-se copia, la original no se toca). Si no, añade `-Datos C:\juegos\SOUP01\DATA`.
+se copia, la original no se toca). Si no, añade `-Datos C:\juegos\SOUP01\DATA`
+(o `SOUE01`: debe ser el disco con que compilaste). Las partidas de cada disco van
+aparte; al cambiar de uno a otro se guarda una y vuelve la otra.
 
 ## Primera prueba
 
@@ -54,9 +69,10 @@ se copia, la original no se toca). Si no, añade `-Datos C:\juegos\SOUP01\DATA`.
    con Select + Start.
 3. Guarda `biznagaskyward/launcher.log`.
 
-En el registro importan tres cosas:
+En el registro importa esto:
 
 - `[gpu] antes: ...` y `ahora: ...`: a qué frecuencia estaba la GPU.
+- `[sonda] desenfoque y resplandor cuestan ...`: lo que ganarías con `BIZNAGA_SIN`.
 - `[sonda] manda ...`: si limitan los píxeles, la geometría o la CPU.
 - La línea de cada 10 s con fps, milisegundos y MHz de la GPU.
 

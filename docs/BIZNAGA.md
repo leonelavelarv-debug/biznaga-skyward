@@ -27,6 +27,11 @@ registros de la Wii.
   directa desde la escena, sin copia a XFB.
 - **Resolución interna** de 50 a 100 %, automática o fija, con HUD nítido.
 
+- **Efectos opcionales.** `BIZNAGA_SIN` apaga el desenfoque y el resplandor desde
+  dentro del juego: desaparecen también sus copias y cambios de formato. Se
+  cambian dos punteros de una tabla virtual en la RAM, entre cuadros, y solo si
+  la tabla aparece exactamente una vez.
+
 ## Para la CPU
 
 - **Mallas fijas.** La geometría de 48 vértices o más se decodifica y sube una vez. Cada

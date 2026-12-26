@@ -18,6 +18,24 @@ Su README pide 8 GB de RAM, unos 15 GB de disco y Vulkan 1.3, reserva 12.5 GB de
 direcciones y traduce shaders de Maxwell. La consola tiene 1 GB. La versión de
 Wii se hizo para 88 MB de RAM y una GPU de función fija: es la correcta.
 
+## Ramasanjaya22/SkywardRecomp (añadido en 0.1.1)
+
+La recompilación más completa de Skyward Sword **HD** (Switch), licencia MIT.
+Tampoco sirve de base: pide Vulkan 1.3 y es otro juego por dentro (ARM64 y
+shaders de Maxwell, frente a PowerPC y TEV). Pero comparte estructuras con la
+versión de Wii, y su código señala tres cosas útiles. Biznaga las implementa a
+su manera, sin copiar código:
+
+| Idea | En Biznaga |
+|---|---|
+| El juego tiene un interruptor para sus efectos de distancia (`dLightEnv_c`) | Llevó a revisar `EGG::DrawPathBase` en el decomp de Wii: cada efecto comprueba si está activo. De ahí sale `BIZNAGA_SIN=dof,bloom` |
+| Guarda qué variantes de shader usa el juego y las prepara antes de jugar | `cache/biznaga-claves.bin`: lo ya visto se compila en segundo plano |
+| Un tirón de carga no es una escena pesada: no debe contar para el ritmo | La escala automática usa la mediana |
+
+Pendiente, si hace falta: su recorrido automático de escenarios con la función
+del propio juego (`triggerEntrance`), para medir y preparar shaders zona por zona.
+No se tomó su interpolación de cuadros: cuesta más GPU de la que hay.
+
 ## Lo que decidió el diseño
 
 **zeldaret/ss** (el decomp de Skyward Sword) no estaba en la lista y fue el más

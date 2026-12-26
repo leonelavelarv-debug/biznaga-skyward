@@ -131,7 +131,7 @@ PlanCuadro planificar(const Cuadro& c) {
 }
 
 const char* nombreSonda(int s) {
-    static const char* n[SO_N] = {"normal", "sin píxeles", "sin geometría", "media resolución", "sin copias"};
+    static const char* n[SO_N] = {"normal", "sin píxeles", "sin geometría", "media resolución", "sin copias", "sin desenfoque"};
     return s >= 0 && s < SO_N ? n[s] : "?";
 }
 }  // namespace bz

@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "efectos.h"
 #include "pintor.h"
 #include "tuna_gx.h"
 #include "tuna_host.h"
@@ -109,7 +110,7 @@ struct Escala {
     bool automatica = false;
     static constexpr float nivel[6] = {1.f, .9f, .8f, .7f, .6f, .5f};
     int i = 0, cuadros = 0, bueno = 0;
-    double suma = 0;
+    double v[20] = {};
     void iniciar() {
         const std::string e = opcionTexto("BIZNAGA_ESCALA", "auto");
         automatica = e == "auto";
@@ -120,10 +121,13 @@ struct Escala {
     // `ms`: lo que tardó el cuadro en el hilo de dibujo y la GPU.
     void medir(double ms) {
         if (!automatica) return;
-        suma += ms;
+        v[cuadros] = ms;
         if (++cuadros < 20) return;
-        const double m = suma / cuadros;
-        cuadros = 0, suma = 0;
+        cuadros = 0;
+        // La mediana: una carga o un shader nuevo son tirones, no una escena
+        // pesada, y no deben bajar la resolución.
+        std::nth_element(v, v + 10, v + 20);
+        const double m = v[10];
         static const double meta = 1000.0 / std::max(10, opcion("BIZNAGA_META_FPS", 30));
         if (m > meta * 1.05 && i < 5) i++, bueno = 0;
         else if (m < meta * .7 && i > 0) {
@@ -142,7 +146,8 @@ struct Prueba {
     double t0 = 0, suma = 0;
     double ms[SO_N] = {};
     int cuenta[SO_N] = {};
-    void iniciar() { activa = opcion("BIZNAGA_SONDA", 0); }
+    u32 efectosAntes = 0;
+    void iniciar() { activa = opcion("BIZNAGA_SONDA", 0), efectosAntes = sinEfectosPedidos(); }
     void medir(double m) {
         if (!activa) return;
         const double t = seg();
@@ -152,7 +157,10 @@ struct Prueba {
         ms[modo] += suma / n, cuenta[modo]++;
         registro("[sonda] %-18s %6.1f ms por cuadro (%d cuadros)", nombreSonda(modo), suma / n, n);
         suma = 0, n = 0, t0 = t;
-        if (++modo == SO_N) modo = 0, veredicto();
+        if (modo == SO_SIN_EFECTOS) pedirSinEfectos(efectosAntes);
+        if (++modo == SO_SIN_EFECTOS && !(efectosDisponibles() & ~efectosAntes)) modo++;
+        if (modo >= SO_N) modo = 0, veredicto();
+        if (modo == SO_SIN_EFECTOS) pedirSinEfectos(EF_DOF | EF_BLOOM);
         pintor().sonda(modo);
     }
     void veredicto() {
@@ -161,6 +169,8 @@ struct Prueba {
         const double px = v[0] - v[SO_SIN_PIXELES], geo = v[SO_SIN_PIXELES] - v[SO_SIN_GEOMETRIA], cop = v[0] - v[SO_SIN_COPIAS], resto = v[SO_SIN_GEOMETRIA];
         registro("[sonda] vuelta %d: normal %.1f ms = píxeles %.1f + geometría %.1f + resto (CPU, driver, pases) %.1f; copias de escena %.1f; a media resolución %.1f",
                  ++vuelta, v[0], px, geo, resto, cop, v[SO_MEDIA]);
+        if (cuenta[SO_SIN_EFECTOS])
+            registro("[sonda] desenfoque y resplandor cuestan %.1f ms: BIZNAGA_SIN=dof,bloom los apaga", v[0] - v[SO_SIN_EFECTOS]);
         const char* q = px >= geo && px >= resto ? "los PÍXELES: baja BIZNAGA_ESCALA" : geo >= resto ? "la GEOMETRÍA" : "la CPU y el driver: bajar la resolución no ayudará";
         registro("[sonda] manda %s", q);
     }
@@ -237,6 +247,11 @@ int tuna_host_init(const TunaHostConfig* c) {
         for (int i = 0; i < 3; i++) glClearColor(.5f, 0, .4f, 1), glClear(GL_COLOR_BUFFER_BIT), SDL_GL_SwapWindow(ventana);
         SDL_Delay(3000);
         return 0;
+    }
+    {
+        const std::string sin = opcionTexto("BIZNAGA_SIN", "");
+        cargarEfectos((std::string(opcionTexto("TUNA_GAMEDIR", carpeta.c_str())) + "/efectos.txt").c_str());
+        pedirSinEfectos((sin.find("dof") != std::string::npos ? EF_DOF : 0u) | (sin.find("bloom") != std::string::npos ? EF_BLOOM : 0u));
     }
     escala.iniciar(), prueba.iniciar();
     signal(SIGTERM, alSenal), signal(SIGINT, alSenal);
@@ -354,6 +369,9 @@ int tuna_host_run(volatile int* done) {
             registro("por cuadro: %.0f dibujos, %.0f triángulos, %.1f pases, %.1f copias (%.1f evitadas), formatos %.1f (%.1f evitados), mallas %.0f fijas y %.1f nuevas, %.0f KiB, sin shader %.1f",
                      acum.dibujos / n, acum.triangulos / n, acum.pases / n, acum.copias / n, acum.copiasOmitidas / n, acum.formatosHechos / n, acum.formatosEvitados / n,
                      acum.mallasFijas / n, acum.mallasNuevas / n, acum.bytesSubidos / n / 1024, acum.sinPrograma / n);
+            u32 sl = 0, se = 0, sp = 0;
+            pintor().shaders(sl, se, sp);
+            registro("shaders: %u listos, %u en espera, %u preparados por adelantado", sl, se, sp);
             tLog = t2, nuevos = vueltas = 0, sPinta = sSwap = sPeor = sGpu = sGx = 0, nGpu = 0, acum = {}, grab0 = g;
             lapsos.clear();
         }

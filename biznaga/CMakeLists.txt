@@ -18,7 +18,7 @@ if(NOT BIZNAGA_GLES OR NOT BIZNAGA_EGL)
   message(FATAL_ERROR "Biznaga: faltan libGLESv2/libEGL (libgles-dev libegl-dev)")
 endif()
 
-add_library(biznaga STATIC src/tev.cpp src/grabador.cpp src/texturas.cpp src/fifo.cpp src/plan.cpp src/pintor.cpp)
+add_library(biznaga STATIC src/tev.cpp src/grabador.cpp src/texturas.cpp src/fifo.cpp src/efectos.cpp src/plan.cpp src/pintor.cpp)
 target_include_directories(biznaga PUBLIC include PRIVATE src)
 if(BIZNAGA_GLES_INCLUDE)
   target_include_directories(biznaga SYSTEM PUBLIC "${BIZNAGA_GLES_INCLUDE}")

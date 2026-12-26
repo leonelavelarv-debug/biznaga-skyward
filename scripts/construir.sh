@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Compila Biznaga Skyward para la RG35XX H (ARM64, KNULLI) con Docker.
-#   bash scripts/construir.sh
+#   bash scripts/construir.sh            disco europeo (SOUP01)
+#   bash scripts/construir.sh SOUE01     disco de EE. UU. (siempre camino completo)
 #
 # Dos caminos; el guion elige:
 #   rápido    ya compilaste tuna-skyward: se clona su volumen de Docker y solo
@@ -20,9 +21,10 @@ hay_vol() { docker volume inspect "$1" >/dev/null 2>&1; }
 NUEVO="biznaga-$MIN"; VIEJO="skyward-$MIN"
 if [ -z "${CAMINO:-}" ]; then
   if [ -d "$WS/runtime-$NUEVO/src" ] && [ -f "$WS/generated-$NUEVO/build_shards/shards.cmake" ]; then CAMINO=completo
-  elif [ -d "$WS/runtime-$VIEJO/src" ] && [ -f "$WS/generated-$VIEJO/build_shards/shards.cmake" ] && hay_vol "$VOL_ANT"; then CAMINO=rapido
-  else falla "no hay nada traducido. Corre antes: bash scripts/preparar.sh"; fi
+  elif [ -n "$VOL_ANT" ] && [ -d "$WS/runtime-$VIEJO/src" ] && [ -f "$WS/generated-$VIEJO/build_shards/shards.cmake" ] && hay_vol "$VOL_ANT"; then CAMINO=rapido
+  else falla "no hay nada traducido de $JUEGO. Corre antes: bash scripts/preparar.sh $JUEGO"; fi
 fi
+[ "$CAMINO" = completo ] || [ -n "$VOL_ANT" ] || falla "$JUEGO no tiene camino rápido: bash scripts/preparar.sh $JUEGO"
 [ "$CAMINO" = rapido ] && ID="$VIEJO" || ID="$NUEVO"
 RT="runtime-$ID"; GEN="generated-$ID"; GX="$WS/$RT/tuna_gx"
 aviso "camino $CAMINO ($RT)"
@@ -88,6 +90,16 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   mkdir -p /salida/ayuda-mpls
   clang-18 -std=c11 -Os -mcpu=cortex-a53 /ayuda/visor.c -o /salida/ayuda-mpls/visor -ldl
   file /salida/biznagaskyward'
+# El lanzador y desplegar.ps1 comprueban que el disco sea el de este ejecutable.
+printf '%s\n' "$JUEGO" > "$SALIDA/juego.txt"
+rm -f "$SALIDA/efectos.txt"
+# Direcciones de los efectos que Biznaga puede apagar (BIZNAGA_SIN).
+SIMB="$CFG/symbols.txt"; [ -f "$SIMB" ] || SIMB="$ANTERIOR/config/$JUEGO/symbols.txt"
+if [ -f "$SIMB" ]; then
+  python3 "$REPO/plataforma/efectos.py" "$SIMB" -o "$SALIDA/efectos.txt" || echo "sin efectos.txt: el juego funciona igual"
+else
+  echo "no encontré config/$JUEGO/symbols.txt (ANTERIOR=/ruta/tuna-skyward): BIZNAGA_SIN no tendrá efecto"
+fi
 python3 "$REPO/plataforma/ayuda/paginas.py" "$SALIDA/ayuda-mpls" || echo "sin láminas de ayuda (python3-pil y fonts-dejavu-core)"
 date
 aviso "listo: salida/biznagaskyward. En PowerShell: powershell -ExecutionPolicy Bypass -File scripts\\desplegar.ps1"

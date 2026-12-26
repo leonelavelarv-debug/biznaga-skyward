@@ -7,6 +7,7 @@
 
 #include "contexto.h"
 #include "gxe.h"
+#include "../src/efectos.h"
 using namespace prueba;
 
 static int fallos = 0;
@@ -500,6 +501,30 @@ static void colaCuadros() {
     VER(cerca(im.en(10, 10), 0xFF00FF), "la copia única llega");
 }
 
+static void efectos() {
+    puts("apagar efectos del juego");
+    limpiar();
+    const u32 dir[5] = {0x80174900, 0x804A2D20, 0x804A3050, 0x804A1150, 0x804A1370};
+    auto pon = [&](u32 d, u32 v) { v = __builtin_bswap32(v), memcpy(&ram[d], &v, 4); };
+    auto lee = [&](u32 d) { return be32(&ram[d]); };
+    // Tablas como las del juego y un señuelo: la función suelta, sin su par.
+    pon(0x56EE60, dir[0]), pon(0x56EF68, dir[1]), pon(0x56EF6C, dir[2]), pon(0x56EEF0, dir[3]), pon(0x56EEF4, dir[4]), pon(0x123400, dir[1]);
+    ponerDireccionesEfectos(dir);
+    aplicarEfectos(1);
+    VER(efectosDisponibles() == 3, "%u", efectosDisponibles());
+    pedirSinEfectos(EF_DOF), aplicarEfectos(2);
+    VER(lee(0x56EF68) == dir[0] && lee(0x56EF6C) == dir[0] && lee(0x56EEF0) == dir[3] && lee(0x123400) == dir[1], "solo el desenfoque");
+    pedirSinEfectos(0), aplicarEfectos(3);
+    VER(lee(0x56EF68) == dir[1] && lee(0x56EF6C) == dir[2], "vuelve");
+    // Dos copias de la tabla: ante la duda no se toca nada.
+    pon(0x600000, dir[1]), pon(0x600004, dir[2]);
+    ponerDireccionesEfectos(dir), pedirSinEfectos(EF_DOF), aplicarEfectos(1), aplicarEfectos(2);
+    VER(!(efectosDisponibles() & EF_DOF) && lee(0x56EF68) == dir[1], "ambiguo");
+    pedirSinEfectos(0);
+    const u32 nada[5] = {};
+    ponerDireccionesEfectos(nada);
+}
+
 int main(int argc, char** argv) {
     setenv("BIZNAGA_SHADERS_ESPERA", "1", 1);
     setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -517,6 +542,7 @@ int main(int argc, char** argv) {
     copiasZ();
     resolucion();
     colaCuadros();
+    efectos();
     const int casos = argc > 1 ? atoi(argv[1]) : 480;
     tevAzar(casos);
     puts("lo mismo, redondeando a media precisión como la Mali");

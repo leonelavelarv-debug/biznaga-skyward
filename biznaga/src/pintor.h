@@ -28,7 +28,7 @@ struct PlanCuadro {
 PlanCuadro planificar(const Cuadro& c);
 
 // Prueba de cuello de botella (BIZNAGA_SONDA=1).
-enum Sonda : int { SO_NORMAL, SO_SIN_PIXELES, SO_SIN_GEOMETRIA, SO_MEDIA, SO_SIN_COPIAS, SO_N };
+enum Sonda : int { SO_NORMAL, SO_SIN_PIXELES, SO_SIN_GEOMETRIA, SO_MEDIA, SO_SIN_COPIAS, SO_SIN_EFECTOS, SO_N };
 const char* nombreSonda(int s);
 
 struct Pantalla {
@@ -40,6 +40,7 @@ class Pintor {
 public:
     bool iniciar(const char* carpetaCache);
     void cerrar();
+    void shaders(u32& listos, u32& esperan, u32& preparados);
     void pintar(const std::shared_ptr<Cuadro>& c);
     const Pantalla& pantalla() const { return salida; }
     void escala(float e) { escalaPedida = e; }

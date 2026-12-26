@@ -1,7 +1,8 @@
 #!/bin/bash
 # Biznaga Skyward: port nativo para la RG35XX H (KNULLI, PortMaster).
-# No incluye nada del juego: necesita TU disco europeo (SOUP01) extraído, en
-# biznagaskyward/data (sys/ y files/) o en tunaskyward/data si ya lo tenías.
+# No incluye nada del juego: necesita TU disco extraído (SOUP01 o SOUE01, el
+# mismo con que se compiló: juego.txt), en biznagaskyward/data (sys/ y files/)
+# o en tunaskyward/data si ya lo tenías.
 PORTSDIR="$(cd "$(dirname "$0")" && pwd)"
 GAMEDIR="$PORTSDIR/biznagaskyward"
 cd "$GAMEDIR" || exit 1
@@ -33,24 +34,40 @@ falla() {
   exit 1
 }
 
+JUEGO=SOUP01
+[ -s juego.txt ] && JUEGO=$(tr -d '\r\n ' < juego.txt)
+disco_id() { [ -s "$1/sys/boot.bin" ] && head -c 6 "$1/sys/boot.bin"; }
 DATA="$GAMEDIR/data"
-[ -s "$DATA/sys/main.dol" ] || DATA="$PORTSDIR/tunaskyward/data"
+if [ "$(disco_id "$DATA")" != "$JUEGO" ] && [ "$(disco_id "$PORTSDIR/tunaskyward/data")" = "$JUEGO" ]; then
+  DATA="$PORTSDIR/tunaskyward/data"
+fi
 for f in sys/boot.bin sys/fst.bin sys/main.dol files/rels.arc; do
   [ -s "$DATA/$f" ] || falla "Falta $f. Copia tu disco extraído a biznagaskyward/data"
 done
-ID=$(head -c 6 "$DATA/sys/boot.bin")
-[ "$ID" = SOUP01 ] || falla "Se necesita el disco europeo SOUP01 (este es '$ID')."
-echo "disco: $DATA"
+ID=$(disco_id "$DATA")
+[ "$ID" = "$JUEGO" ] || falla "Este ejecutable es para el disco $JUEGO (el tuyo es '$ID')."
+echo "disco: $ID en $DATA"
 BIN="$GAMEDIR/biznagaskyward"
 chmod +x "$BIN" "$GAMEDIR/ayuda-mpls/visor" 2>/dev/null
 [ -x "$BIN" ] || falla "Falta el ejecutable biznagaskyward."
 
-# La partida de tuna-skyward se copia una sola vez; la original no se toca.
-if [ ! -d "$GAMEDIR/UserData" ] && [ -d "$PORTSDIR/tunaskyward/UserData" ]; then
+# Cada disco tiene su consola virtual: la región y la partida no se mezclan.
+# Al cambiar de disco se guarda una y vuelve la otra; no se borra nada.
+if [ -d UserData ]; then
+  antes=SOUP01; [ -s UserData/disco.txt ] && antes=$(cat UserData/disco.txt)
+  if [ "$antes" != "$JUEGO" ]; then
+    echo "cambio de disco: UserData de $antes guardado en UserData.$antes"
+    [ ! -e "UserData.$antes" ] && mv UserData "UserData.$antes" || falla "Ya existe UserData.$antes; muévela y vuelve a abrir."
+  fi
+fi
+[ ! -d UserData ] && [ -d "UserData.$JUEGO" ] && mv "UserData.$JUEGO" UserData
+# La partida de tuna-skyward (europea) se copia una sola vez; la original no se toca.
+if [ "$JUEGO" = SOUP01 ] && [ ! -d "$GAMEDIR/UserData" ] && [ -d "$PORTSDIR/tunaskyward/UserData" ]; then
   echo "copiando la partida de tunaskyward"
   cp -r "$PORTSDIR/tunaskyward/UserData" "$GAMEDIR/UserData.tmp" && mv "$GAMEDIR/UserData.tmp" "$GAMEDIR/UserData"
 fi
-mkdir -p "$GAMEDIR/cache"
+mkdir -p "$GAMEDIR/cache" "$GAMEDIR/UserData"
+printf '%s\n' "$JUEGO" > "$GAMEDIR/UserData/disco.txt"
 bash "$GAMEDIR/configurar.sh" "$GAMEDIR" "$DATA" || falla "No pude escribir UserData/Config.toml (¿tarjeta llena?)."
 
 export TUNA_GAMEDIR="$GAMEDIR" TUNA_CACHE="$GAMEDIR/cache"
