@@ -1,0 +1,89 @@
+#!/bin/bash
+# Biznaga Skyward: port nativo para la RG35XX H (KNULLI, PortMaster).
+# No incluye nada del juego: necesita TU disco europeo (SOUP01) extraído, en
+# biznagaskyward/data (sys/ y files/) o en tunaskyward/data si ya lo tenías.
+PORTSDIR="$(cd "$(dirname "$0")" && pwd)"
+GAMEDIR="$PORTSDIR/biznagaskyward"
+cd "$GAMEDIR" || exit 1
+[ -f launcher.log ] && mv -f launcher.log launcher.anterior.log
+exec > "$GAMEDIR/launcher.log" 2>&1
+echo "== Biznaga Skyward $(date)"
+
+for d in /opt/system/Tools/PortMaster /opt/tools/PortMaster "$HOME/.local/share/PortMaster" \
+         /userdata/system/.local/share/PortMaster /userdata/roms/ports/PortMaster /roms/ports/PortMaster; do
+  if [ -f "$d/control.txt" ]; then controlfolder="$d"; break; fi
+done
+if [ -n "${controlfolder:-}" ]; then
+  source "$controlfolder/control.txt"
+  [ -f "$controlfolder/mod_${CFW_NAME}.txt" ] && source "$controlfolder/mod_${CFW_NAME}.txt"
+  get_controls
+  export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
+fi
+al_salir() {
+  local rc=$?
+  trap - EXIT
+  bash "$GAMEDIR/gpu.sh" devolver
+  command -v pm_finish >/dev/null && (pm_finish)
+  exit "$rc"
+}
+trap al_salir EXIT
+falla() {
+  echo "$1"
+  command -v pm_message >/dev/null && pm_message "$1"
+  exit 1
+}
+
+DATA="$GAMEDIR/data"
+[ -s "$DATA/sys/main.dol" ] || DATA="$PORTSDIR/tunaskyward/data"
+for f in sys/boot.bin sys/fst.bin sys/main.dol files/rels.arc; do
+  [ -s "$DATA/$f" ] || falla "Falta $f. Copia tu disco extraído a biznagaskyward/data"
+done
+ID=$(head -c 6 "$DATA/sys/boot.bin")
+[ "$ID" = SOUP01 ] || falla "Se necesita el disco europeo SOUP01 (este es '$ID')."
+echo "disco: $DATA"
+BIN="$GAMEDIR/biznagaskyward"
+chmod +x "$BIN" "$GAMEDIR/ayuda-mpls/visor" 2>/dev/null
+[ -x "$BIN" ] || falla "Falta el ejecutable biznagaskyward."
+
+# La partida de tuna-skyward se copia una sola vez; la original no se toca.
+if [ ! -d "$GAMEDIR/UserData" ] && [ -d "$PORTSDIR/tunaskyward/UserData" ]; then
+  echo "copiando la partida de tunaskyward"
+  cp -r "$PORTSDIR/tunaskyward/UserData" "$GAMEDIR/UserData.tmp" && mv "$GAMEDIR/UserData.tmp" "$GAMEDIR/UserData"
+fi
+mkdir -p "$GAMEDIR/cache"
+bash "$GAMEDIR/configurar.sh" "$GAMEDIR" "$DATA" || falla "No pude escribir UserData/Config.toml (¿tarjeta llena?)."
+
+export TUNA_GAMEDIR="$GAMEDIR" TUNA_CACHE="$GAMEDIR/cache"
+export TUNA_SS_ESPADA=natural
+if [ -f "$GAMEDIR/env.txt" ]; then
+  while IFS= read -r l || [ -n "$l" ]; do
+    l="${l%$'\r'}"
+    case "$l" in ''|'#'*) continue ;; esac
+    if [[ $l =~ ^(BIZNAGA_|TUNA_|SDL_)[A-Za-z0-9_]+= ]]; then export "$l"; echo "env.txt: $l"
+    else echo "env.txt: línea ignorada: $l"; fi
+  done < "$GAMEDIR/env.txt"
+fi
+# Letras físicas del mando
+layout="${TUNA_PAD_LAYOUT:-}"
+[ -z "$layout" ] && [ -f layout.txt ] && layout="$(tr -d '\r\n' < layout.txt)"
+case "${layout,,}" in
+  nintendo|xbox) layout="${layout,,}" ;;
+  *) [ "$TUNA_SS_ESPADA" = natural ] && layout=nintendo || layout=xbox ;;
+esac
+base=xbox; [ "$TUNA_SS_ESPADA" = natural ] && base=nintendo
+[ "$layout" = "$base" ] && export TUNA_PAD_SWAP_AB=0 || export TUNA_PAD_SWAP_AB=1
+export TUNA_PAD_LAYOUT="$layout"
+
+[ "${BIZNAGA_RELOJES:-1}" = 0 ] || bash "$GAMEDIR/gpu.sh" subir
+export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}"
+visor="$GAMEDIR/ayuda-mpls/visor"
+ultimo=-100
+while true; do
+  rc=0
+  if [ -x "$visor" ]; then "$visor" --juego "$BIN" || rc=$?; else "$BIN" || rc=$?; fi
+  echo "código de salida: $rc"
+  [ "$rc" -eq 86 ] || exit "$rc"          # 86: el juego pide la guía de MotionPlus
+  (( SECONDS - ultimo < 10 )) && falla "La guía se pidió dos veces seguidas; se detiene."
+  [ -x "$visor" ] && { "$visor" --guia; [ $? -ge 130 ] && exit 0; }
+  ultimo=$SECONDS
+done

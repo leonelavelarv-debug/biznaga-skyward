@@ -1,0 +1,531 @@
+// Pruebas de Biznaga sobre Mesa: comandos GX sintéticos -> píxeles.
+#include <stdlib.h>
+
+#include <algorithm>
+#include <random>
+#include <string>
+
+#include "contexto.h"
+#include "gxe.h"
+using namespace prueba;
+
+static int fallos = 0;
+#define VER(c, ...) do { if (!(c)) { fallos++; printf("  FALLA %s:%d %s  ", __FILE__, __LINE__, #c); printf(__VA_ARGS__); puts(""); } } while (0)
+
+static void orientacion() {
+    puts("orientación, recorte y caras");
+    limpiar();
+    quad(10, 20, 30, 40, 0xFF0000FF);
+    quad(600, 440, 40, 16, 0x00FF00FF);
+    recorte(100, 100, 10, 10);
+    quad(0, 0, 640, 456, 0x0000FFFF);
+    recorte(0, 0, 640, 456);
+    bp(0x00, 1 << 4 | 1 << 14);  // sin traseras; el quad es horario = delantero
+    quad(200, 200, 20, 20, 0xFFFFFFFF);
+    bp(0x00, 1 << 4 | 2 << 14);  // sin delanteras
+    quad(300, 200, 20, 20, 0xFFFFFFFF);
+    copiaXfb(false);
+    auto im = cuadroListo();
+    VER(cerca(im.en(10, 20), 0xFF0000) && cerca(im.en(39, 59), 0xFF0000) && cerca(im.en(9, 20), 0) && cerca(im.en(40, 60), 0), "rojo");
+    VER(cerca(im.en(639, 455), 0x00FF00), "abajo a la derecha");
+    VER(cerca(im.en(100, 100), 0x0000FF) && cerca(im.en(109, 109), 0x0000FF) && cerca(im.en(110, 110), 0), "recorte");
+    VER(cerca(im.en(210, 210), 0xFFFFFF), "delantera %d", im.en(210, 210)[0]);
+    VER(cerca(im.en(310, 210), 0), "trasera");
+}
+
+static void texturasGx() {
+    puts("formatos de textura");
+    limpiar();
+    uvSi();
+    auto& r = ram;
+    // 8x8 de cada formato, dos mitades: arriba A, abajo B.
+    auto pon16 = [&](u32 d, u16 v) { r[d] = u8(v >> 8), r[d + 1] = u8(v); };
+    struct Caso { u32 fmt; u32 arriba, abajo; } casos[] = {{0, 0xAAAAAA, 0x333333}, {1, 0x808080, 0x202020}, {2, 0x555555, 0xCCCCCC}, {3, 0x646464, 0xC8C8C8},
+                                                           {4, 0xFF0000, 0x00FF00}, {5, 0x0000FF, 0xFFFF00}, {6, 0x123456, 0x654321}, {14, 0xFF0000, 0x0000FF}, {9, 0x00FF00, 0xFF00FF}};
+    u32 dir = 0x1000;
+    int x = 0;
+    for (auto& c : casos) {
+        const u32 bytes = bz::u32(8 * 8 * 4);
+        (void)bytes;
+        for (int y = 0; y < 8; y++)
+            for (int px = 0; px < 8; px++) {
+                const bool ab = y >= 4;
+                switch (c.fmt) {
+                case 0: r[dir + y * 4 + px / 2] = ab ? 0x33 : 0xAA; break;
+                case 1: r[dir + (y / 4) * 32 + (y & 3) * 8 + px] = ab ? 0x20 : 0x80; break;
+                case 2: r[dir + (y / 4) * 32 + (y & 3) * 8 + px] = ab ? 0xFC : 0xF5; break;
+                case 3: pon16(dir + ((y / 4) * 2 + px / 4) * 32 + ((y & 3) * 4 + (px & 3)) * 2, ab ? 0xFFC8 : 0xFF64); break;
+                case 4: pon16(dir + ((y / 4) * 2 + px / 4) * 32 + ((y & 3) * 4 + (px & 3)) * 2, ab ? 0x07E0 : 0xF800); break;
+                case 5: pon16(dir + ((y / 4) * 2 + px / 4) * 32 + ((y & 3) * 4 + (px & 3)) * 2, ab ? 0xFFE0 : 0x801F); break;
+                case 6: {
+                    const u32 b = dir + ((y / 4) * 2 + px / 4) * 64, i = (y & 3) * 4 + (px & 3), v = ab ? 0x654321 : 0x123456;
+                    r[b + 2 * i] = 255, r[b + 2 * i + 1] = u8(v >> 16), r[b + 32 + 2 * i] = u8(v >> 8), r[b + 33 + 2 * i] = u8(v);
+                    break;
+                }
+                case 14: {
+                    const u32 b = dir + ((y / 4) * 2 + px / 4) * 8;
+                    pon16(b, 0xF800), pon16(b + 2, 0x001F);
+                    r[b + 4 + (y & 3)] = ab ? 0x55 : 0x00;
+                    break;
+                }
+                case 9: r[dir + (y / 4) * 32 + (y & 3) * 8 + px] = ab ? 7 : 3; break;
+                }
+            }
+        u32 tl = 0;
+        if (c.fmt == 9) {
+            pon16(0x800 + 6, 0x07E0), pon16(0x800 + 14, 0xF81F);
+            bp(0x64, 0x800 >> 5), bp(0x65, 0 | 1 << 10);
+            tl = 1 << 10;
+        }
+        tex(0, dir, 8, 8, c.fmt, 0, tl);
+        quadUv(float(x), 0, 16, 16);
+        x += 20, dir += 0x400;
+    }
+    // Mipmaps: el nivel 1 debe verse al reducir a la mitad.
+    for (int i = 0; i < 256; i++) r[0x8000 + i] = 0xFF;
+    for (int i = 0; i < 64; i++) r[0x8100 + i] = 0x40;
+    tex(0, 0x8000, 16, 16, 1, 5 << 5 | 1 << 4), bp(0x84, 16 << 8);
+    quadUv(0, 100, 8, 8);
+    copiaXfb(false);
+    auto im = cuadroListo();
+    x = 0;
+    for (auto& c : casos) {
+        VER(cerca(im.en(x + 8, 3), c.arriba, 4), "fmt %u arriba %02x%02x%02x", c.fmt, im.en(x + 8, 3)[0], im.en(x + 8, 3)[1], im.en(x + 8, 3)[2]);
+        VER(cerca(im.en(x + 8, 12), c.abajo, 4), "fmt %u abajo %02x%02x%02x", c.fmt, im.en(x + 8, 12)[0], im.en(x + 8, 12)[1], im.en(x + 8, 12)[2]);
+        x += 20;
+    }
+    VER(cerca(im.en(4, 104), 0x404040), "mip %d", im.en(4, 104)[0]);
+}
+
+// ------------------------------------------------------ TEV de referencia --
+// Aritmética entera del hardware, sin nada en común con tev.cpp.
+struct Tev {
+    int reg[4][4], k[4][4], ras[4], tx[4];
+    static int s8b(int v) { return v & 255; }
+};
+static void tevSoft(const std::vector<u32>& C, const std::vector<u32>& A, const std::vector<u32>& K, Tev t, int out[4]) {
+    int dc = 0, da = 0;
+    for (size_t s = 0; s < C.size(); s++) {
+        const u32 c = C[s], a = A[s];
+        int kc[3], ka;
+        const int sc = K[s] & 31, sa = K[s] >> 5 & 31;
+        static const int fr[8] = {255, 223, 191, 159, 128, 96, 64, 32};
+        for (int i = 0; i < 3; i++) kc[i] = sc < 8 ? fr[sc] : sc < 12 ? 0 : sc < 16 ? t.k[sc - 12][i] : t.k[sc & 3][(sc - 16) >> 2];
+        ka = sa < 8 ? fr[sa] : sa < 16 ? 0 : t.k[sa & 3][(sa - 16) >> 2];
+        auto ec = [&](int f, int i) {
+            switch (f) {
+            case 8: return t.tx[i];
+            case 9: return t.tx[3];
+            case 10: return t.ras[i];
+            case 11: return t.ras[3];
+            case 12: return 255;
+            case 13: return 128;
+            case 14: return kc[i];
+            case 15: return 0;
+            default: return f & 1 ? t.reg[f >> 1][3] : t.reg[f >> 1][i];
+            }
+        };
+        auto ea = [&](int f) { return f < 4 ? t.reg[f][3] : f == 4 ? t.tx[3] : f == 5 ? t.ras[3] : f == 6 ? ka : 0; };
+        auto op = [](int A, int B, int C, int D, int sg, int rs, int cl, int es) {
+            A &= 255, B &= 255, C &= 255;
+            C += C >> 7;
+            int m = A * (256 - C) + B * C;
+            const int bias = sg == 1 ? 128 : sg == 2 ? -128 : 0, sh = es == 3 ? 0 : es;
+            int r = m << sh;
+            r = (r + (es == 3 ? 0 : rs ? 127 : 128)) >> 8;
+            int v = ((D + bias) << sh) + (rs ? -r : r);
+            if (es == 3) v >>= 1;
+            return cl ? std::clamp(v, 0, 255) : std::clamp(v, -1024, 1023);
+        };
+        int ca[3], cb[3], n[4];
+        for (int i = 0; i < 3; i++) ca[i] = ec(c >> 12 & 15, i) & 255, cb[i] = ec(c >> 8 & 15, i) & 255;
+        auto cmp = [&](u32 v, int i, bool alfa) {
+            const int m = v >> 20 & 3, eq = v >> 18 & 1;
+            int x, y;
+            if (m == 0) x = ca[0], y = cb[0];
+            else if (m == 1) x = ca[0] | ca[1] << 8, y = cb[0] | cb[1] << 8;
+            else if (m == 2) x = ca[0] | ca[1] << 8 | ca[2] << 16, y = cb[0] | cb[1] << 8 | cb[2] << 16;
+            else if (alfa) x = ea(v >> 13 & 7) & 255, y = ea(v >> 10 & 7) & 255;
+            else x = ca[i], y = cb[i];
+            return eq ? x == y : x > y;
+        };
+        for (int i = 0; i < 3; i++) {
+            const int D = ec(c & 15, i), CC = ec(c >> 4 & 15, i);
+            if ((c >> 16 & 3) == 3) {
+                const int v = D + (cmp(c, i, false) ? CC & 255 : 0);
+                n[i] = c >> 19 & 1 ? std::clamp(v, 0, 255) : std::clamp(v, -1024, 1023);
+            } else {
+                n[i] = op(ca[i], cb[i], CC, D, c >> 16 & 3, c >> 18 & 1, c >> 19 & 1, c >> 20 & 3);
+            }
+        }
+        {
+            const int D = ea(a >> 4 & 7), CC = ea(a >> 7 & 7);
+            if ((a >> 16 & 3) == 3) {
+                const int v = D + (cmp(a, 0, true) ? CC & 255 : 0);
+                n[3] = a >> 19 & 1 ? std::clamp(v, 0, 255) : std::clamp(v, -1024, 1023);
+            } else {
+                n[3] = op(ea(a >> 13 & 7), ea(a >> 10 & 7), CC, D, a >> 16 & 3, a >> 18 & 1, a >> 19 & 1, a >> 20 & 3);
+            }
+        }
+        dc = c >> 22 & 3, da = a >> 22 & 3;
+        for (int i = 0; i < 3; i++) t.reg[dc][i] = n[i];
+        t.reg[da][3] = n[3];
+    }
+    for (int i = 0; i < 3; i++) out[i] = t.reg[dc][i] & 255;
+    out[3] = t.reg[da][3] & 255;
+}
+
+static void tevAzar(int casos) {
+    printf("TEV al azar contra la referencia entera (%d casos)\n", casos);
+    std::mt19937 g(1234);
+    auto R = [&](int n) { return int(g() % u32(n)); };
+    int malos = 0, pares = 0, bordes = 0;
+    for (int caso = 0; caso < casos;) {
+        limpiar();
+        struct Esp { int o[4]; bool fragil; std::string d; };
+        std::vector<Esp> esp;
+        for (int q = 0; q < 24 && caso < casos; q++, caso++) {
+            const int n = 1 + R(4);
+            // Las comparaciones y los desbordes de 8 bits dependen del último
+            // bit: se generan con valores separados.
+            Tev t;
+            for (auto& r : t.reg)
+                for (int& v : r) v = R(4) ? R(256) : R(1400) - 700;
+            for (auto& r : t.k)
+                for (int& v : r) v = R(256);
+            for (int& v : t.ras) v = R(256);
+            for (int& v : t.tx) v = R(256);
+            std::vector<u32> C, A, K;
+            for (int s = 0; s < n; s++) {
+                TevC c{u32(R(16)), u32(R(16)), u32(R(16)), u32(R(16))}, a{u32(R(8)), u32(R(8)), u32(R(8)), u32(R(8))};
+                for (TevC* p : {&c, &a}) p->sesgo = u32(R(10) == 0 ? 3 : R(3)), p->resta = u32(R(2)), p->recorta = u32(R(4) != 0), p->escala = u32(R(4)), p->dest = u32(R(4));
+                C.push_back(tevC(c)), A.push_back(tevA(a)), K.push_back(u32(R(32)) | u32(R(32)) << 5);
+            }
+            Esp e;
+            tevSoft(C, A, K, t, e.o);
+            // ¿Un cambio de ±1 en las entradas mueve mucho la salida? Entonces
+            // la media precisión también puede: no es un error del compilador.
+            e.fragil = false;
+            for (int z = 0; z < 48 && !e.fragil; z++) {
+                Tev v = t;
+                auto mueve = [&](int& x) { x = std::clamp(x + R(3) - 1, x < 0 ? -1024 : 0, x > 255 ? 1023 : 255); };
+                for (auto& r : v.reg) for (int& x : r) mueve(x);
+                for (auto& r : v.k) for (int& x : r) mueve(x);
+                for (int& x : v.ras) mueve(x);
+                for (int& x : v.tx) mueve(x);
+                int o[4];
+                tevSoft(C, A, K, v, o);
+                for (int i = 0; i < 4; i++) e.fragil |= abs(o[i] - e.o[i]) > 24;
+            }
+            const u32 d = 0x100000 + u32(q) * 0x100;
+            for (int i = 0; i < 16; i++) ram[d + 2 * i] = u8(t.tx[3]), ram[d + 2 * i + 1] = u8(t.tx[0]), ram[d + 32 + 2 * i] = u8(t.tx[1]), ram[d + 33 + 2 * i] = u8(t.tx[2]);
+            uvSi();
+            tex(0, d, 4, 4, 6);
+            bp(0x00, 1 | 1 << 4 | u32(n - 1) << 10);
+            for (int i = 0; i < 4; i++) {
+                regTev(i, t.reg[i][0], t.reg[i][1], t.reg[i][2], t.reg[i][3]);
+                regTev(i, t.k[i][0], t.k[i][1], t.k[i][2], t.k[i][3], true);
+            }
+            for (int s = 0; s < 4; s++) {
+                const u32 sw[2] = {4, 14};
+                bp(0x28 + s / 2, 0x40 | 0x40 << 12);
+                bp(0xC0 + 2 * s, s < n ? C[s] : 0), bp(0xC1 + 2 * s, s < n ? A[s] : 0);
+                const int b = s & ~1;
+                bp(0xF6 + s / 2, sw[(s / 2) & 1] | (b < n ? K[b] << 4 : 0) | (b + 1 < n ? K[b + 1] << 14 : 0));
+            }
+            const float x = float(q % 6) * 16, y = float(q / 6) * 16;
+            const u32 col = u32(t.ras[0]) << 24 | u32(t.ras[1]) << 16 | u32(t.ras[2]) << 8 | u32(t.ras[3]);
+            quadUv(x, y, 8, 8, col);
+            char b[256];
+            { int k = snprintf(b, sizeof b, "n=%d", n); for (int s = 0; s < n; s++) k += snprintf(b + k, sizeof b - size_t(k), " [%06x %06x %03x]", C[size_t(s)], A[size_t(s)], K[size_t(s)]); }
+            e.d = b;
+            esp.push_back(e);
+        }
+        copiaXfb(false);
+        auto im = cuadroListo();
+        pintor().olvidarProgramas();
+        for (size_t q = 0; q < esp.size(); q++) {
+            const u8* p = im.en(int(q % 6) * 16 + 4, int(q / 6) * 16 + 4);
+            int dif = 0;
+            for (int i = 0; i < 4; i++) dif = std::max(dif, abs(p[i] - esp[q].o[i]));
+            pares++;
+            if (dif <= 6) continue;
+            if (esp[q].fragil) {
+                bordes++;
+                continue;
+            }
+            if (malos++ < 6) printf("  %s: esperado %d,%d,%d,%d salió %d,%d,%d,%d\n", esp[q].d.c_str(), esp[q].o[0], esp[q].o[1], esp[q].o[2], esp[q].o[3], p[0], p[1], p[2], p[3]);
+        }
+    }
+    printf("  %d comparados, %d distintos, %d en un borde de 8 bits\n", pares, malos, bordes);
+    // Un desborde sin recorte (255 -> 256) depende del último bit de la suma:
+    // en casos extremos al azar se tolera uno de cada 500.
+    VER(malos * 500 <= pares, "%d", malos);
+}
+
+static void mallas3d() {
+    puts("mallas indexadas, matrices, luz y caché");
+    auto cuadroMalla = [&](bool cambia) {
+        base();
+        // Rejilla de 8x8 en s16 con normales y color por índice.
+        const u32 vp = 0x20000, vn = 0x21000, dl = 0x22000;
+        auto p16 = [&](u32 d, int v) { ram[d] = u8(v >> 8), ram[d + 1] = u8(v); };
+        for (int y = 0; y < 9; y++)
+            for (int x = 0; x < 9; x++) {
+                const u32 d = vp + u32(y * 9 + x) * 6;
+                p16(d, (x - 4) * 64), p16(d + 2, (y - 4) * 64), p16(d + 4, cambia && x == 4 && y == 4 ? 2000 : 0);
+            }
+        ram[vn] = 0, ram[vn + 1] = 0, ram[vn + 2] = 64;
+        u32 d = dl;
+        for (int y = 0; y < 8; y++) {
+            ram[d++] = 0x99, ram[d++] = 0, ram[d++] = 18;  // tira, formato 1
+            for (int x = 0; x < 9; x++)
+                for (int k = 1; k >= 0; k--) p16(d, (y + k) * 9 + x), d += 2, ram[d++] = 0;
+        }
+        while (d & 31) ram[d++] = 0;
+        cp(0x50, 3u << 9 | 2u << 11);
+        cp(0x71, 1 | 3 << 1 | 6 << 4 | 1 << 10 | 1u << 30), cp(0x81, 0x80000000), cp(0x91, 0);
+        cp(0xA0, vp), cp(0xB0, 6), cp(0xA1, vn), cp(0xB1, 3);
+        persp(1.0f, 640.f / 456, 1, 1000);
+        matriz(0, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -10});
+        xff(0x400, {1, 0, 0, 0, 1, 0, 0, 0, 1});
+        // Una luz difusa blanca de frente, material gris, ambiente negro.
+        xf(0x100A, {0x000000FF, 0x000000FF, 0x808080FF, 0x808080FF});
+        xf(0x100E, {2 | 1 << 2 | 2 << 7, 0, 0, 0});
+        xf(0x603, {0xFFFFFFFF}), xff(0x604, {1, 0, 0, 1, 0, 0, 0, 0, 1000, 0, 0, 0});
+        bp(0x40, 1 | 3 << 1 | 1 << 4);
+        b8(0x40), b32(dl), b32(d - dl);
+        copiaXfb();
+        return cuadroListo();
+    };
+    limpiar();
+    auto a = cuadroMalla(false);
+    VER(cerca(a.en(320, 228), 0x808080, 3), "centro %d", a.en(320, 228)[0]);
+    VER(pintor().cuenta.mallasNuevas == 1 && pintor().cuenta.triangulos == 128, "nuevas %u tri %u", pintor().cuenta.mallasNuevas, pintor().cuenta.triangulos);
+    a = cuadroMalla(false);
+    VER(pintor().cuenta.mallasFijas == 1 && pintor().cuenta.mallasNuevas == 0 && cerca(a.en(320, 228), 0x808080, 3), "fija %u nuevas %u px %d", pintor().cuenta.mallasFijas, pintor().cuenta.mallasNuevas, a.en(320, 228)[0]);
+    VER(pintor().cuenta.bytesSubidos < 4096, "subidos %u", pintor().cuenta.bytesSubidos);
+    a = cuadroMalla(true);
+    VER(pintor().cuenta.mallasNuevas == 1, "el cambio de vértices se detecta");
+}
+
+static void pielYEnvmap() {
+    puts("paleta de matrices y coordenada desde la normal");
+    limpiar();
+    // Dos matrices: la ranura 1 desplaza 100 a la derecha.
+    matriz(3, {1, 0, 0, 100, 0, 1, 0, 0, 0, 0, 1, 0});
+    cp(0x50, 1 | 1u << 9 | 1u << 13);
+    b8(0x80), b16(4);
+    const float p[4][2] = {{10, 10}, {20, 10}, {20, 20}, {10, 20}};
+    for (int i = 0; i < 4; i++) b8(3), bf(p[i][0]), bf(p[i][1]), bf(0), b32(0xFF8000FF);
+    // Entorno: normal (0,0,1) normalizada y matriz post que la lleva a (.75,.25).
+    cp(0x50, 1u << 9 | 1u << 11 | 1u << 13);
+    cp(0x70, 1 | 4 << 1 | 4 << 10 | 1 << 13 | 5 << 14 | 1u << 30);
+    for (int i = 0; i < 32; i++) ram[0x30000 + i] = 0;
+    for (int y = 0; y < 4; y++) for (int x = 0; x < 8; x++) ram[0x30000 + y * 8 + x] = u8(y * 40 + x * 4);
+    xf(0x103F, {1}), xf(0x1040, {1u << 1 | 1u << 2 | 1u << 7}), xf(0x1012, {1}), xf(0x1050, {0x100 | 0});
+    xf(0x1018, {60u << 6, 0}), identidad(60);
+    xff(0x500, {.5f, 0, 0, .75f + .01f, 0, .5f, 0, .25f + .05f, 0, 0, 0, 1});
+    bp(0x00, 1 | 1 << 4), bp(0x28, 1 << 6), bp(0xC0, tevC({15, 15, 15, 8})), bp(0xC1, tevA({7, 7, 7, 4}));
+    tex(0, 0x30000, 8, 4, 1);
+    b8(0x80), b16(4);
+    for (int i = 0; i < 4; i++) bf(p[i][0] + 200), bf(p[i][1]), bf(0), bf(0), bf(0), bf(5), b32(~0u);
+    copiaXfb();
+    auto im = cuadroListo();
+    VER(cerca(im.en(115, 15), 0xFF8000) && cerca(im.en(15, 15), 0), "piel");
+    const int v = 1 * 40 + 6 * 4;
+    VER(cerca(im.en(215, 15), u32(v) * 0x010101), "entorno %d quería %d", im.en(215, 15)[0], v);
+}
+
+// Lo que hace EGG con sus mapas de luz: en la fila 456, 13 losas de 32x32
+// dibujadas por capas y copiadas, y la escena leyéndolas.
+static void mapasDeLuz(int cuadros, bool conEscena) {
+    for (int n = 0; n < cuadros; n++) {
+        base();
+        if (conEscena) quad(0, 0, 640, 228, 0x204060FF);
+        bp(0x43, 0);
+        vista(0, 456, 640, 72), recorte(0, 456, 640, 72), orto(640, 72);
+        for (int i = 0; i < 13; i++) {
+            quad(float(i * 32), 0, 32, 32, u32(i * 16) << 24 | 0x004000FF);
+            bp(0x41, 0x18 | 1 | 1 << 5 | 1 << 8);
+            quad(float(i * 32 + 8), 8, 16, 16, 0x000080FF);
+            bp(0x41, 0x18);
+            copiaTex(i * 32, 456, 32, 32, 0x40000 + u32(i) * 0x1000, 6, false);
+        }
+        bp(0x43, 1);
+        vista(0, 0, 640, 456), recorte(0, 0, 640, 456), orto(640, 456);
+        uvSi();
+        for (int i = 0; i < 13; i++) {
+            tex(0, 0x40000 + u32(i) * 0x1000, 32, 32, 6);
+            quadUv(float(i * 40), 300, 32, 32);
+        }
+        copiaXfb();
+    }
+}
+static void franja() {
+    puts("mapas de luz en la franja invisible");
+    limpiar();
+    mapasDeLuz(1, true);
+    auto im = cuadroListo();
+    if (getenv("VERBOSO"))
+        for (int i = 0; i < 13; i++) printf("%d: %02x%02x%02x / %02x%02x%02x\n", i, im.en(i * 40 + 2, 302)[0], im.en(i * 40 + 2, 302)[1], im.en(i * 40 + 2, 302)[2], im.en(i * 40 + 16, 316)[0], im.en(i * 40 + 16, 316)[1], im.en(i * 40 + 16, 316)[2]);
+    for (int i = 0; i < 13; i++) {
+        VER(cerca(im.en(i * 40 + 2, 302), u32(i * 16) << 16 | 0x4000), "losa %d", i);
+        VER(cerca(im.en(i * 40 + 16, 316), u32(i * 16) << 16 | 0x4080), "centro %d", i);
+    }
+    VER(cerca(im.en(300, 100), 0x204060), "la escena sigue");
+    // 1 pase de franja + 13 copias + 1 de escena (abrir la escena cuenta).
+    VER(pintor().cuenta.pases <= 15 && pintor().cuenta.taller == 26, "pases %u taller %u", pintor().cuenta.pases, pintor().cuenta.taller);
+    VER(pintor().cuenta.formatosHechos == 0, "conversiones %u", pintor().cuenta.formatosHechos);
+    mapasDeLuz(1, true);
+    im = cuadroListo();
+    VER(pintor().cuenta.copias == 0 && pintor().cuenta.pases == 1, "repetido: copias %u pases %u", pintor().cuenta.copias, pintor().cuenta.pases);
+    VER(cerca(im.en(5 * 40 + 16, 316), 0x504080), "repetido, contenido");
+}
+
+static void formatosEfb() {
+    puts("RGB8 <-> RGBA6, OR y alfa de destino");
+    limpiar();
+    bp(0x43, 0);
+    quad(0, 0, 640, 456, 0xA355C1FF);
+    // OR de 0x3E sobre el azul en una zona.
+    bp(0x41, 0x18 | 2 | 7 << 12);
+    quad(0, 0, 100, 100, 0x00003EFF);
+    bp(0x41, 0x18);
+    // Al pasar a RGBA6 el alfa son los 6 bits bajos del azul.
+    bp(0x43, 1);
+    copiaTex(0, 0, 64, 64, 0x50000, 7, false);     // A8 dentro de la zona
+    copiaTex(200, 200, 64, 64, 0x54000, 7, false);  // y fuera
+    bp(0x43, 0);
+    copiaTex(200, 200, 64, 64, 0x58000, 6, false);  // de vuelta: el RGB original
+    uvSi();
+    tex(0, 0x50000, 64, 64, 1), quadUv(300, 0, 32, 32);
+    tex(0, 0x54000, 64, 64, 1), quadUv(340, 0, 32, 32);
+    tex(0, 0x58000, 64, 64, 6), quadUv(380, 0, 32, 32);
+    copiaXfb();
+    auto im = cuadroListo();
+    auto seis = [](u32 v) { v &= 63; return (v << 2 | v >> 4) * 0x010101u; };
+    if (lecturaDst != LD_NADA) VER(cerca(im.en(310, 10), seis(0xC1 | 0x3E), 1), "OR %d", im.en(310, 10)[0]);
+    VER(cerca(im.en(350, 10), seis(0xC1), 1), "alfa %d", im.en(350, 10)[0]);
+    VER(cerca(im.en(390, 10), 0xA355C1, 1), "vuelta %02x%02x%02x", im.en(390, 10)[0], im.en(390, 10)[1], im.en(390, 10)[2]);
+    // Ida y vuelta sin dibujar en medio: ninguna conversión.
+    limpiar();
+    bp(0x43, 0), quad(0, 0, 640, 456, 0xA355C1FF);
+    bp(0x43, 1), bp(0x43, 0), quad(0, 0, 10, 10, 0xFFFFFFFF);
+    copiaXfb();
+    im = cuadroListo();
+    VER(pintor().cuenta.formatosHechos == 0 && cerca(im.en(50, 50), 0xA355C1), "ida y vuelta");
+}
+
+static void copiasZ() {
+    puts("copias de profundidad, mitad e intensidad");
+    limpiar();
+    bp(0x40, 1 | 7 << 1 | 1 << 4);
+    // Orto: z de ventana = 1 - z (proyección -1, 0 con lejos 1).
+    quad(0, 0, 640, 456, 0xFFFFFFFF, .5f);
+    bp(0x40, 0);
+    bp(0x43, 3);
+    copiaTex(0, 0, 64, 64, 0x60000, 6, false);
+    copiaTex(0, 0, 64, 64, 0x64000, 1, false);
+    bp(0x43, 1);
+    quad(0, 0, 64, 64, 0xFF0000FF), quad(64, 0, 64, 64, 0x0000FFFF);
+    copiaTex(0, 0, 128, 64, 0x68000, 6, false, true);
+    uvSi();
+    tex(0, 0x60000, 64, 64, 6), quadUv(300, 0, 32, 32);
+    tex(0, 0x64000, 64, 64, 1), quadUv(340, 0, 32, 32);
+    tex(0, 0x68000, 64, 32, 6), quadUv(400, 0, 64, 32);
+    copiaXfb();
+    auto im = cuadroListo();
+    VER(abs(im.en(310, 10)[0] - 127) <= 1, "z alto %d,%d,%d", im.en(310, 10)[0], im.en(310, 10)[1], im.en(310, 10)[2]);
+    VER(abs(im.en(350, 10)[0] - 127) <= 1, "z8 %d", im.en(350, 10)[0]);
+    VER(cerca(im.en(410, 10), 0xFF0000) && cerca(im.en(450, 10), 0x0000FF), "mitad");
+}
+
+static void resolucion() {
+    puts("escala interna y HUD nítido");
+    limpiar();
+    pintor().escala(.5f);
+    auto escena = [] {
+        base();
+        persp(1.f, 640.f / 456, 1, 1000);
+        matriz(0, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -10});
+        bp(0x40, 1 | 3 << 1 | 1 << 4);
+        quad(-3, 1, 6, -2, 0x00FF00FF);
+        bp(0x40, 0), identidad(0), orto(640, 456);
+        quad(101, 51, 1, 1, 0xFF0000FF);  // un píxel de HUD
+        copiaXfb();
+    };
+    escena();
+    auto im = cuadroListo();
+    VER(cerca(im.en(101, 51), 0xFF0000) && cerca(im.en(102, 51), 0) && cerca(im.en(100, 51), 0), "HUD a tamaño nativo");
+    VER(cerca(im.en(320, 228), 0x00FF00), "escena");
+    limpiar(), mapasDeLuz(1, true);
+    im = cuadroListo();
+    VER(cerca(im.en(5 * 40 + 16, 316), 0x504080), "mapas de luz a escala");
+    pintor().escala(1);
+    limpiar();
+}
+
+static void alfaYNiebla() {
+    puts("prueba de alfa, mezcla y niebla");
+    limpiar();
+    bp(0xF3, 128 | 4 << 16 | 7 << 19);  // alfa > 128
+    quad(0, 0, 10, 10, 0xFFFFFF80), quad(10, 0, 10, 10, 0xFFFFFF81);
+    bp(0xF3, 0x3F0000);
+    quad(20, 0, 10, 10, 0x000000FF);
+    bp(0x41, 0x18 | 1 | 5 << 5 | 4 << 8);
+    quad(20, 0, 10, 10, 0xFFFFFF40);
+    bp(0x41, 0x18);
+    // Niebla lineal ortográfica: ze = a*z - c con a=1 c=0, color azul.
+    bp(0xEE, 127 << 11), bp(0xF1, 1 << 20 | 2 << 21), bp(0xF2, 0x0000FF);
+    quad(30, 0, 10, 10, 0xFF0000FF, .75f);
+    copiaXfb();
+    auto im = cuadroListo();
+    VER(cerca(im.en(5, 5), 0) && cerca(im.en(15, 5), 0xFFFFFF), "alfa");
+    VER(cerca(im.en(25, 5), 0x404040), "mezcla %d", im.en(25, 5)[0]);
+    VER(cerca(im.en(35, 5), 0xBF0040, 3), "niebla %02x%02x%02x", im.en(35, 5)[0], im.en(35, 5)[1], im.en(35, 5)[2]);
+}
+
+static void colaCuadros() {
+    puts("cuadros saltados con copias de una sola vez");
+    limpiar();
+    quad(0, 0, 32, 32, 0xFF00FFFF);
+    copiaTex(0, 0, 32, 32, 0x70000, 6, true);
+    copiaXfb();
+    base(), copiaXfb();
+    base(), uvSi(), tex(0, 0x70000, 32, 32, 6), quadUv(0, 0, 32, 32), copiaXfb();
+    tuna_gx_flush();
+    VER(cola.pendientes() == 2, "pendientes %d", cola.pendientes());
+    auto im = cuadroListo();
+    VER(cerca(im.en(10, 10), 0xFF00FF), "la copia única llega");
+}
+
+int main(int argc, char** argv) {
+    setenv("BIZNAGA_SHADERS_ESPERA", "1", 1);
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    if (!contextoSinVentana()) return puts("sin EGL"), 77;
+    tuna_gx_set_memory(ram.data(), u32(ram.size()), nullptr, 0);
+    tuna_gx_init();
+    if (!pintor().iniciar(getenv("CACHE"))) return puts("no arrancó"), 1;
+    orientacion();
+    texturasGx();
+    alfaYNiebla();
+    mallas3d();
+    pielYEnvmap();
+    franja();
+    formatosEfb();
+    copiasZ();
+    resolucion();
+    colaCuadros();
+    const int casos = argc > 1 ? atoi(argv[1]) : 480;
+    tevAzar(casos);
+    puts("lo mismo, redondeando a media precisión como la Mali");
+    emularFp16 = true;
+    pintor().olvidarProgramas();
+    tevAzar(casos);
+    emularFp16 = false;
+    VER(glGetError() == GL_NO_ERROR, "error GL");
+    pintor().cerrar();
+    printf(fallos ? "%d FALLOS\n" : "TODO BIEN\n", fallos);
+    return fallos != 0;
+}

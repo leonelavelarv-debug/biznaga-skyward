@@ -1,0 +1,56 @@
+# Cómo funciona Biznaga
+
+```
+hilo del juego                         hilo de dibujo
+FIFO GX → fifo.cpp → grabador.cpp  →   plan.cpp → pintor.cpp → pantalla
+          (registros)  (geometría,     (orden de   (GLES 3.2)
+                        constantes)     pases)
+                          └ texturas.cpp    └ tev.cpp (shaders, otro hilo)
+```
+
+El hilo del juego entrega el cuadro ya resuelto. El de dibujo no vuelve a mirar
+registros de la Wii.
+
+## Para la GPU
+
+- **Color en media precisión.** El TEV se escribe en `mediump`. Un análisis de
+  rangos decide dónde hace falta recortar o envolver a 8 bits.
+- **Solo lo que se ve.** Se recorre el TEV hacia atrás y se quitan las etapas,
+  texturas y coordenadas que no llegan a la salida.
+- **Constantes en bloques UBO** de posición fija. Las matrices llegan
+  multiplicadas: el vértice no consulta texturas de datos.
+- **Mapas de luz aparte.** Las filas 456–527 del EFB son otra superficie. Se
+  dibujan juntas antes de la escena, y si no cambiaron se saltan enteras.
+- **Formato del EFB perezoso.** El cambio RGB8 ↔ RGBA6 se hace solo si algo lee o
+  dibuja en el formato nuevo. Ida y vuelta sin uso: no se hace nada.
+- **Borrados al abrir el pase**, profundidad descartada al final y presentación
+  directa desde la escena, sin copia a XFB.
+- **Resolución interna** de 50 a 100 %, automática o fija, con HUD nítido.
+
+## Para la CPU
+
+- **Mallas fijas.** La geometría de 48 vértices o más se decodifica y sube una vez. Cada
+  cuadro se comprueba con CRC32 por hardware si el juego la tocó.
+- Vértices de 16 bits cuando el juego los da así, y sin duplicados.
+- Texturas en R8, RG8, RGB565 o RGB5A1 cuando no se pierde nada.
+- Dibujos seguidos con el mismo estado, unidos en uno.
+
+## Límites conocidos
+
+- Las texturas CMPR se expanden a 16 bits: la Mali no lee ese formato. Cocinarlas
+  a ASTC en la PC es el siguiente paso lógico.
+- No están: relieve por coordenadas (*emboss*), ajuste lateral de niebla
+  y paletas aplicadas sobre copias del EFB.
+- `GXPeekZ` lo resuelve el runtime, no Biznaga.
+- Con índices de matriz de textura por vértice, todas las coordenadas comparten la escala
+  de la primera.
+
+## Pruebas
+
+`scripts/probar.sh` escribe comandos GX sintéticos y mira los píxeles: orientación,
+formatos de textura, luz, matrices, copias, conversiones, escala y cola. El TEV
+se compara con una referencia entera independiente, con configuraciones al azar,
+también redondeando a media precisión.
+
+Mesa no reproduce los fallos del driver de ARM ni su velocidad. Lo que diga la
+consola manda.

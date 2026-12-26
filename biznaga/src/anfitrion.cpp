@@ -1,0 +1,373 @@
+// Ventana, bucle de cuadro, eventos y medición (hilo principal).
+#include <SDL.h>
+
+#include <GLES3/gl32.h>
+#include <dirent.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <string>
+#include <vector>
+
+#include "pintor.h"
+#include "tuna_gx.h"
+#include "tuna_host.h"
+#include "tuna_stats.h"
+
+using namespace bz;
+
+namespace {
+SDL_Window* ventana;
+SDL_GLContext contexto;
+int anchoP = 640, altoP = 480;
+bool iniciada, voltear, estirar, vsync = true;
+std::string error, carpeta = ".";
+TunaHostEventCallback cbEvento;
+void* usuEvento;
+TunaHostInputCallback cbMando;
+void* usuMando;
+std::atomic<int> negro{0}, salir{0}, dibujando{0};
+std::atomic<uint64_t> presentados{0};
+std::atomic<uint32_t> esperas{0};
+std::atomic<int> pideCaptura{0};
+GLuint progPant, vaoPant;
+
+double seg() { return double(ahoraNs()) * 1e-9; }
+
+bool programaPantalla() {
+    const char* vs = "#version 300 es\nuniform vec4 r;\nuniform float vol;\nout highp vec2 v;\nvoid main() {\n"
+                     "  vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1);\n  v = mix(r.xy, r.zw, vec2(p.x, vol > 0.5 ? p.y : 1.0 - p.y));\n"
+                     "  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n";
+    const char* fs = "#version 300 es\nprecision mediump float;\nuniform sampler2D t;\nin highp vec2 v;\nout vec4 o;\nvoid main() { o = vec4(texture(t, v).rgb, 1.0); }\n";
+    progPant = glCreateProgram();
+    for (auto [t, s] : {std::pair<GLenum, const char*>{GL_VERTEX_SHADER, vs}, {GL_FRAGMENT_SHADER, fs}}) {
+        const GLuint x = glCreateShader(t);
+        glShaderSource(x, 1, &s, nullptr), glCompileShader(x), glAttachShader(progPant, x), glDeleteShader(x);
+    }
+    glLinkProgram(progPant);
+    GLint ok = 0;
+    glGetProgramiv(progPant, GL_LINK_STATUS, &ok);
+    glGenVertexArrays(1, &vaoPant);
+    return ok;
+}
+
+void presentar(const Pantalla* p) {
+    SDL_GL_GetDrawableSize(ventana, &anchoP, &altoP);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, anchoP, altoP);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (!p || !p->tex) return;
+    int w = anchoP, h = anchoP * 3 / 4;
+    if (h > altoP) h = altoP, w = altoP * 4 / 3;
+    if (estirar) w = anchoP, h = altoP;
+    glViewport((anchoP - w) / 2, (altoP - h) / 2, w, h);
+    glUseProgram(progPant);
+    static const GLint lr = glGetUniformLocation(progPant, "r"), lv = glGetUniformLocation(progPant, "vol");
+    glUniform4f(lr, p->u0, p->v0, p->u1, p->v1);
+    glUniform1f(lv, voltear ? 1.f : 0.f);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, p->tex);
+    glBindVertexArray(vaoPant);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glBindVertexArray(0);
+}
+
+// Captura en BMP (se abre en cualquier Windows sin nada más).
+void capturar() {
+    const int w = anchoP, h = altoP;
+    std::vector<u8> px(size_t(w) * h * 4), f(54 + size_t(w) * h * 4);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    auto p32 = [&](int d, u32 v) { memcpy(&f[size_t(d)], &v, 4); };
+    f[0] = 'B', f[1] = 'M';
+    p32(2, u32(f.size())), p32(10, 54), p32(14, 40), p32(18, u32(w)), p32(22, u32(h));
+    f[26] = 1, f[28] = 32;
+    for (size_t i = 0; i < px.size(); i += 4) f[54 + i] = px[i + 2], f[55 + i] = px[i + 1], f[56 + i] = px[i], f[57 + i] = 255;
+    const std::string dir = carpeta + "/Capturas";
+    mkdir(dir.c_str(), 0755);
+    char n[64];
+    const time_t t = time(nullptr);
+    tm l{};
+    localtime_r(&t, &l);
+    strftime(n, sizeof n, "/biznaga_%Y%m%d_%H%M%S.bmp", &l);
+    if (FILE* o = fopen((dir + n).c_str(), "wb")) {
+        fwrite(f.data(), 1, f.size(), o);
+        fclose(o);
+        registro("captura: %s%s", dir.c_str(), n);
+    }
+}
+
+// --------------------------------------------------------- escala y sonda --
+struct Escala {
+    bool automatica = false;
+    static constexpr float nivel[6] = {1.f, .9f, .8f, .7f, .6f, .5f};
+    int i = 0, cuadros = 0, bueno = 0;
+    double suma = 0;
+    void iniciar() {
+        const std::string e = opcionTexto("BIZNAGA_ESCALA", "auto");
+        automatica = e == "auto";
+        float f = float(atof(e.c_str()));
+        if (f > 1) f /= 100;  // también vale "75"
+        pintor().escala(automatica || f <= 0 ? 1.f : f);
+    }
+    // `ms`: lo que tardó el cuadro en el hilo de dibujo y la GPU.
+    void medir(double ms) {
+        if (!automatica) return;
+        suma += ms;
+        if (++cuadros < 20) return;
+        const double m = suma / cuadros;
+        cuadros = 0, suma = 0;
+        static const double meta = 1000.0 / std::max(10, opcion("BIZNAGA_META_FPS", 30));
+        if (m > meta * 1.05 && i < 5) i++, bueno = 0;
+        else if (m < meta * .7 && i > 0) {
+            if (++bueno >= 4) i--, bueno = 0;  // subir cuesta más que bajar: no oscila
+        } else bueno = 0;
+        pintor().escala(nivel[i]);
+    }
+};
+Escala escala;
+
+// Cambia de modo cada pocos segundos con la escena quieta y dice qué parte
+// del trabajo manda. Una sola corrida sustituye a muchas comparaciones A/B.
+struct Prueba {
+    bool activa = false;
+    int modo = 0, vuelta = 0, n = 0;
+    double t0 = 0, suma = 0;
+    double ms[SO_N] = {};
+    int cuenta[SO_N] = {};
+    void iniciar() { activa = opcion("BIZNAGA_SONDA", 0); }
+    void medir(double m) {
+        if (!activa) return;
+        const double t = seg();
+        if (t0 == 0) t0 = t;
+        if (t - t0 > 1) suma += m, n++;  // primer segundo: asentarse
+        if (t - t0 < 4 || n < 3) return;
+        ms[modo] += suma / n, cuenta[modo]++;
+        registro("[sonda] %-18s %6.1f ms por cuadro (%d cuadros)", nombreSonda(modo), suma / n, n);
+        suma = 0, n = 0, t0 = t;
+        if (++modo == SO_N) modo = 0, veredicto();
+        pintor().sonda(modo);
+    }
+    void veredicto() {
+        double v[SO_N];
+        for (int i = 0; i < SO_N; i++) v[i] = ms[i] / std::max(1, cuenta[i]);
+        const double px = v[0] - v[SO_SIN_PIXELES], geo = v[SO_SIN_PIXELES] - v[SO_SIN_GEOMETRIA], cop = v[0] - v[SO_SIN_COPIAS], resto = v[SO_SIN_GEOMETRIA];
+        registro("[sonda] vuelta %d: normal %.1f ms = píxeles %.1f + geometría %.1f + resto (CPU, driver, pases) %.1f; copias de escena %.1f; a media resolución %.1f",
+                 ++vuelta, v[0], px, geo, resto, cop, v[SO_MEDIA]);
+        const char* q = px >= geo && px >= resto ? "los PÍXELES: baja BIZNAGA_ESCALA" : geo >= resto ? "la GEOMETRÍA" : "la CPU y el driver: bajar la resolución no ayudará";
+        registro("[sonda] manda %s", q);
+    }
+};
+Prueba prueba;
+
+// Frecuencia real de la Mali en MHz (-1 si el sistema no la muestra).
+int mhzGpu() {
+    static const std::string ruta = [] {
+        std::string r;
+        if (DIR* d = opendir("/sys/class/devfreq")) {
+            while (dirent* e = readdir(d))
+                if (strstr(e->d_name, "gpu") || strstr(e->d_name, "mali")) r = std::string("/sys/class/devfreq/") + e->d_name + "/cur_freq";
+            closedir(d);
+        }
+        return r;
+    }();
+    long long hz = 0;
+    FILE* f = ruta.empty() ? nullptr : fopen(ruta.c_str(), "r");
+    if (!f) return -1;
+    const bool ok = fscanf(f, "%lld", &hz) == 1;
+    fclose(f);
+    return ok ? int(hz / 1000000) : -1;
+}
+
+void alSenal(int) { salir.store(1); }
+}  // namespace
+
+extern "C" {
+int tuna_host_init(const TunaHostConfig* c) {
+    if (iniciada) return 1;
+    vsync = c ? c->vsync != 0 : true;
+    SDL_SetHint(SDL_HINT_VIDEO_X11_FORCE_EGL, "1");
+    SDL_SetHint(SDL_HINT_OPENGL_ES_DRIVER, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    auto falla = [](const char* q) {
+        error = std::string(q) + ": " + SDL_GetError();
+        registro("%s", error.c_str());
+        return 0;
+    };
+    if (SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER)) return falla("SDL");
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
+    if (c && c->width > 0) anchoP = c->width;
+    if (c && c->height > 0) altoP = c->height;
+    Uint32 f = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN;
+    if (c && c->fullscreen) {
+        SDL_DisplayMode m;
+        if (!SDL_GetDesktopDisplayMode(0, &m)) anchoP = m.w, altoP = m.h;
+        f |= SDL_WINDOW_FULLSCREEN;
+    } else {
+        f |= SDL_WINDOW_RESIZABLE;
+    }
+    ventana = SDL_CreateWindow("Biznaga Skyward", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, anchoP, altoP, f);
+    if (!ventana) return falla("ventana");
+    contexto = SDL_GL_CreateContext(ventana);
+    if (!contexto) return falla("contexto OpenGL ES 3.2");
+    SDL_GL_MakeCurrent(ventana, contexto);
+    SDL_GL_SetSwapInterval(vsync);
+    SDL_ShowCursor(SDL_DISABLE);
+    voltear = opcion("BIZNAGA_VOLTEAR", opcion("TUNA_FLIP", 0));
+    estirar = opcion("BIZNAGA_ESTIRAR", opcion("TUNA_STRETCH", 0));
+    std::string cache = c && c->cacheDir && *c->cacheDir ? c->cacheDir : "cache";
+    mkdir(cache.c_str(), 0755);
+    while (cache.size() > 1 && cache.back() == '/') cache.pop_back();
+    const size_t b = cache.rfind('/');
+    carpeta = b == std::string::npos ? "." : cache.substr(0, b);
+    if (!programaPantalla() || !pintor().iniciar(cache.c_str())) {
+        error = "el driver no aceptó los shaders de Biznaga (ver el registro)";
+        for (int i = 0; i < 3; i++) glClearColor(.5f, 0, .4f, 1), glClear(GL_COLOR_BUFFER_BIT), SDL_GL_SwapWindow(ventana);
+        SDL_Delay(3000);
+        return 0;
+    }
+    escala.iniciar(), prueba.iniciar();
+    signal(SIGTERM, alSenal), signal(SIGINT, alSenal);
+    presentar(nullptr);
+    SDL_GL_SwapWindow(ventana);
+    registro("pantalla %dx%d, escala %s, vsync %s", anchoP, altoP, opcionTexto("BIZNAGA_ESCALA", "auto"), vsync ? "sí" : "no");
+    iniciada = true;
+    return 1;
+}
+const char* tuna_host_error(void) { return error.c_str(); }
+void tuna_host_shutdown(void) {
+    if (!iniciada) return;
+    iniciada = false;
+    pintor().cerrar();
+    SDL_GL_DeleteContext(contexto);
+    SDL_DestroyWindow(ventana);
+}
+void tuna_host_set_event_callback(TunaHostEventCallback f, void* u) { cbEvento = f, usuEvento = u; }
+void tuna_host_set_input_callback(TunaHostInputCallback f, void* u) { cbMando = f, usuMando = u; }
+void tuna_host_request_quit(void) { salir.store(1); }
+int tuna_host_quit_requested(void) { return salir.load(); }
+void tuna_host_set_black(int b) { negro.store(b != 0); }
+void tuna_host_debug_buttons(int l3, int r3) {
+    static const bool dep = opcion("TUNA_DEBUG", 0);
+    static bool a, b;
+    if (dep && r3 && !b) pideCaptura.store(1);
+    if (dep && l3 && !a) {
+        // L3 recorre las resoluciones a mano.
+        static int i = 0;
+        i = (i + 1) % 6;
+        escala.automatica = false;
+        pintor().escala(Escala::nivel[i]);
+        registro("escala %.0f %%", double(Escala::nivel[i]) * 100);
+    }
+    a = l3, b = r3;
+}
+void tuna_host_surface_size(uint32_t* w, uint32_t* h) {
+    if (w) *w = uint32_t(anchoP);
+    if (h) *h = uint32_t(altoP);
+}
+uint64_t tuna_host_presented_frames(void) { return presentados.load(); }
+
+int tuna_host_run(volatile int* done) {
+    port_tuna_prof_thread("dibujo");
+    double tLog = seg();
+    unsigned nuevos = 0, vueltas = 0;
+    double sPinta = 0, sSwap = 0, sPeor = 0, sGpu = 0, sGx = 0;
+    unsigned nGpu = 0;
+    BiznagaCuenta acum{};
+    std::vector<float> lapsos;
+    double tNuevo = 0;
+    bool hay = false, eraNegro = false;
+    uint64_t grab0 = tuna_gx_recording_frame();
+    while (true) {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_QUIT) salir.store(1);
+            if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F12) pideCaptura.store(1);
+            if (cbEvento) cbEvento(&ev, usuEvento);
+        }
+        if (cbMando) cbMando(usuMando);
+        if (salir.load()) return 1;
+        if (*done) return 0;
+        if (!iniciada) {
+            usleep(20000);
+            continue;
+        }
+        const bool esNegro = negro.load();
+        const double t0 = seg();
+        bool nuevo = false;
+        // Los cuadros intermedios con copias únicas se ejecutan todos; se ve
+        // el último.
+        for (int i = 0; i < 4; i++) {
+            auto c = cola.tomar();
+            if (!c) break;
+            dibujando.store(1);
+            pintor().pintar(c);
+            sGx += double(c->nsGx) * 1e-6;
+            nuevo = hay = true;
+        }
+        const double t1 = seg();
+        if (!nuevo && esNegro == eraNegro && !pideCaptura.load()) {
+            // Nada que enseñar: la pantalla conserva la imagen. Repetirla
+            // gastaría la GPU y el ancho de banda que el juego necesita.
+            SDL_Delay(1);
+            continue;
+        }
+        presentar(!esNegro && hay ? &pintor().pantalla() : nullptr);
+        if (pideCaptura.exchange(0)) capturar();
+        SDL_GL_SwapWindow(ventana);
+        dibujando.store(0);
+        const double t2 = seg();
+        eraNegro = esNegro;
+        presentados++, vueltas++;
+        if (nuevo) {
+            nuevos++;
+            const double ms = (t2 - t0) * 1e3;
+            // La espera del vsync no es trabajo: con reloj de GPU se usa ese.
+            const double trabajo = pintor().msGpu > 0 ? std::max(pintor().msGpu, (t1 - t0) * 1e3) : ms;
+            escala.medir(trabajo), prueba.medir(trabajo);
+            sPinta += (t1 - t0) * 1e3, sSwap += (t2 - t1) * 1e3, sPeor = std::max(sPeor, ms);
+            if (pintor().msGpu > 0) sGpu += pintor().msGpu, nGpu++;
+            if (tNuevo > 0) lapsos.push_back(float((t2 - tNuevo) * 1e3));
+            tNuevo = t2;
+            const BiznagaCuenta& q = pintor().cuenta;
+            for (size_t i = 0; i < sizeof q / 4; i++) reinterpret_cast<uint32_t*>(&acum)[i] += reinterpret_cast<const uint32_t*>(&q)[i];
+        }
+        if (t2 - tLog >= 10) {
+            const double dt = t2 - tLog, n = nuevos ? nuevos : 1;
+            const uint64_t g = tuna_gx_recording_frame();
+            std::sort(lapsos.begin(), lapsos.end());
+            const float p95 = lapsos.empty() ? 0 : lapsos[lapsos.size() * 95 / 100];
+            registro("%.1f fps (juego %.1f/s) | escala %.0f %% | dibujo %.1f ms, swap %.1f, peor %.0f, p95 entre cuadros %.0f | GPU %.1f ms a %d MHz | GX del juego %.1f ms",
+                     nuevos / dt, double(g - grab0) / dt, double(pintor().escala()) * 100, sPinta / n, sSwap / n, sPeor, double(p95), nGpu ? sGpu / nGpu : -1.0, mhzGpu(), sGx / n);
+            registro("por cuadro: %.0f dibujos, %.0f triángulos, %.1f pases, %.1f copias (%.1f evitadas), formatos %.1f (%.1f evitados), mallas %.0f fijas y %.1f nuevas, %.0f KiB, sin shader %.1f",
+                     acum.dibujos / n, acum.triangulos / n, acum.pases / n, acum.copias / n, acum.copiasOmitidas / n, acum.formatosHechos / n, acum.formatosEvitados / n,
+                     acum.mallasFijas / n, acum.mallasNuevas / n, acum.bytesSubidos / n / 1024, acum.sinPrograma / n);
+            tLog = t2, nuevos = vueltas = 0, sPinta = sSwap = sPeor = sGpu = sGx = 0, nGpu = 0, acum = {}, grab0 = g;
+            lapsos.clear();
+        }
+    }
+}
+
+// ------------------------------------------------------ freno del juego --
+void port_tuna_prof_thread(const char* n) { pthread_setname_np(pthread_self(), n); }
+void port_tuna_prof_report(double) {}
+int port_tuna_renderer_lag(void) { return iniciada ? cola.pendientes() + dibujando.load() : 0; }
+int port_tuna_sync_lag(void) {
+    static const int n = std::max(1, opcion("TUNA_SYNC_LAG", 3));
+    return n;
+}
+void port_tuna_note_wait(void) { esperas++; }
+uint32_t port_tuna_renderer_waits(void) { return esperas.load(); }
+}

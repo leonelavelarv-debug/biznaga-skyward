@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Compila Biznaga Skyward para la RG35XX H (ARM64, KNULLI) con Docker.
+#   bash scripts/construir.sh
+#
+# Dos caminos; el guion elige:
+#   rápido    ya compilaste tuna-skyward: se clona su volumen de Docker y solo
+#             se compilan Biznaga y lo que la toca. tuna-skyward no cambia.
+#   completo  corriste scripts/preparar.sh: compila las ~77 000 funciones
+#             (muchas horas emulando ARM; si se corta, sigue donde iba).
+# CAMINO=rapido|completo lo fuerza. LIMPIAR=1 borra el volumen de Biznaga.
+# JOBS y SHARD_JOBS limitan las compilaciones a la vez.
+set -euo pipefail
+source "$(dirname "$0")/comun.sh"
+command -v docker >/dev/null || falla "falta Docker Desktop con integración WSL"
+[ -d "$WS" ] || falla "no existe $WS (WS=/ruta/wiicompiled-tuna)"
+WS="$(cd "$WS" && pwd)"
+RAIZ="$(cd "$WS/../.." && pwd)"
+hay_vol() { docker volume inspect "$1" >/dev/null 2>&1; }
+
+NUEVO="biznaga-$MIN"; VIEJO="skyward-$MIN"
+if [ -z "${CAMINO:-}" ]; then
+  if [ -d "$WS/runtime-$NUEVO/src" ] && [ -f "$WS/generated-$NUEVO/build_shards/shards.cmake" ]; then CAMINO=completo
+  elif [ -d "$WS/runtime-$VIEJO/src" ] && [ -f "$WS/generated-$VIEJO/build_shards/shards.cmake" ] && hay_vol "$VOL_ANT"; then CAMINO=rapido
+  else falla "no hay nada traducido. Corre antes: bash scripts/preparar.sh"; fi
+fi
+[ "$CAMINO" = rapido ] && ID="$VIEJO" || ID="$NUEVO"
+RT="runtime-$ID"; GEN="generated-$ID"; GX="$WS/$RT/tuna_gx"
+aviso "camino $CAMINO ($RT)"
+
+if ! docker image inspect "$IMG" >/dev/null 2>&1; then
+  docker run --privileged --rm tonistiigi/binfmt --install arm64 >/dev/null
+  docker build --platform linux/arm64 -t "$IMG" - <<'D'
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    clang-18 lld-18 llvm-18 cmake ninja-build pkg-config git ca-certificates python3 patch file \
+    libsdl2-dev libgles-dev libegl-dev && rm -rf /var/lib/apt/lists/*
+D
+fi
+[ "${LIMPIAR:-0}" = 1 ] && docker volume rm -f "$VOL" >/dev/null 2>&1 || true
+if ! hay_vol "$VOL"; then
+  docker volume create "$VOL" >/dev/null
+  if [ "$CAMINO" = rapido ]; then
+    aviso "clonando la compilación anterior (unos minutos; ocupa lo mismo que ella)"
+    docker run --rm --platform linux/arm64 -v "$VOL_ANT:/a:ro" -v "$VOL:/b" "$IMG" cp -a /a/. /b/ \
+      || { docker volume rm -f "$VOL" >/dev/null; falla "no se pudo clonar el volumen (¿espacio en disco?)"; }
+  fi
+fi
+# En el camino rápido Biznaga se monta encima de la carpeta de la GPU anterior,
+# solo dentro del contenedor: las rutas no cambian y el juego no se recompila.
+MONTA=()
+if [ "$CAMINO" = rapido ]; then
+  [ -d "$GX" ] || falla "falta $GX"
+  MONTA=(-v "$REPO/biznaga:$GX:ro")
+else
+  rm -rf "$GX" && cp -r "$REPO/biznaga" "$GX"
+fi
+find "$REPO/biznaga" -type f -exec touch {} +   # más nuevos que los objetos clonados
+mkdir -p "$SALIDA"
+aviso "compilando"; date
+docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/build" -v "$SALIDA:/salida" \
+  -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" \
+  -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
+  set -eo pipefail
+  J=${JOBS:-$(nproc)}
+  GB=$(awk "/MemTotal/ {print int(\$2/1048576)}" /proc/meminfo)
+  SJ=${SHARD_JOBS:-$(( GB / 3 ))}; [ "$SJ" -ge 1 ] || SJ=1
+  cmake -G Ninja -S "$WS/$RT" -B /build -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+        -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld-18 -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld-18 \
+        -DMKW_TUNA_GX=ON -DMKW_BUILD_PRODUCTS=ON -DMKW_AARCH64_CPU=cortex-a53 -DTUNA_GX_DIR="$GX" \
+        -DMKW_ENABLE_OPENXR=OFF -DMKW_ENABLE_VOICECHAT=OFF -DMKW_TRANSLATED_COMPILE_JOBS=$SJ \
+        -DMKW_GENERATED_DIR="$WS/$GEN" -DMKW_TRANSLATED_SHARD_MANIFEST="$WS/$GEN/build_shards/shards.cmake" > /salida/cmake.log 2>&1 \
+        || { tail -25 /salida/cmake.log; exit 1; }
+  grep -q "tuna_gx" /salida/cmake.log || true
+  echo "archivos por compilar: $(ninja -C /build -n WiiCompiled 2>/dev/null | grep -c "Building" || true)"
+  rc=0; cmake --build /build --target WiiCompiled -j"$J" > /salida/build.log 2>&1 || rc=$?
+  if [ $rc -ne 0 ]; then
+    echo "falló; primeros errores (todo en salida/build.log):"
+    grep -m 15 -E "error:|undefined|FAILED" /salida/build.log || tail -20 /salida/build.log
+    exit $rc
+  fi
+  BIN=$(find /build -maxdepth 2 -type f -name WiiCompiled -print -quit); D=$(dirname "$BIN")
+  grep -qa "biznaga" "$BIN" || { echo "el ejecutable no lleva Biznaga"; exit 1; }
+  cp "$BIN" /salida/biznagaskyward
+  for f in dsp_coef.bin cacert.pem; do [ -f "$D/$f" ] && cp "$D/$f" /salida/; done
+  [ -d "$D/wii_bootstrap" ] && rm -rf /salida/wii_bootstrap && cp -r "$D/wii_bootstrap" /salida/
+  mkdir -p /salida/ayuda-mpls
+  clang-18 -std=c11 -Os -mcpu=cortex-a53 /ayuda/visor.c -o /salida/ayuda-mpls/visor -ldl
+  file /salida/biznagaskyward'
+python3 "$REPO/plataforma/ayuda/paginas.py" "$SALIDA/ayuda-mpls" || echo "sin láminas de ayuda (python3-pil y fonts-dejavu-core)"
+date
+aviso "listo: salida/biznagaskyward. En PowerShell: powershell -ExecutionPolicy Bypass -File scripts\\desplegar.ps1"

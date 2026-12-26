@@ -1,0 +1,14 @@
+{
+  "version": 3,
+  "name": "biznagaskyward.zip",
+  "items": ["Biznaga Skyward.sh", "biznagaskyward"],
+  "items_opt": [],
+  "attr": {
+    "title": "Biznaga Skyward",
+    "porter": ["Señor Cactus"],
+    "desc": "Port nativo de Skyward Sword (Europa, SOUP01) con Biznaga, una capa gráfica GLES 3.2 escrita para la Mali-G31. Hecho con ayuda de IA; experimental.",
+    "inst": "Extrae tu propio disco (sys/ y files/) en ports/biznagaskyward/data.",
+    "genres": ["adventure"],
+    "image": null, "rtr": false, "exp": true, "runtime": null, "reqs": [], "arch": ["aarch64"]
+  }
+}

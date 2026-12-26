@@ -1,0 +1,14 @@
+# nada del disco ni de lo que sale de él
+*.iso
+*.rvz
+*.wbfs
+*.dol
+*.rel
+*.arc
+*.pak
+config/*/
+salida/
+terceros/
+build*/
+__pycache__/
+!config/.gitkeep

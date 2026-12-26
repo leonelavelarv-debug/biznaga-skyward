@@ -1,0 +1,1163 @@
+#!/usr/bin/env python3
+"""Fase 2: copia del runtime de WiiCompiled-tuna para Zelda Skyward Sword.
+
+  ss_runtime.py --workspace /mnt/c/tuna-kart/third_party/wiicompiled-tuna \\
+                --symbols config/SOUP01/symbols.txt --xref config/SOUP01/xref.json \\
+                --mkw-symbols third_party/mkw/config/RMCP01/symbols.txt \\
+                --slots /mnt/c/juegos/SOUP01/tuna/rel_slots.json [--juego SOUP01]
+
+Hecho a partir de tools/galaxy2/sb4_runtime.py de Tuna (el port de Galaxy 2).
+Crea <workspace>/runtime-biznaga-<juego>/ (copia de runtime/; la de Mario
+Kart no se toca) y en ella:
+
+* cada sustitución nativa (PPC_NATIVE_OVERRIDE / REGISTER_NATIVE_*) con un
+  único símbolo del mismo nombre en tu disco, o con par por bytes/llamadas
+  (xref_gaddr.py), pasa a su dirección; las demás se apagan (TUNA_SS_OFF_*):
+  el traductor deja entonces el código original del juego;
+* cada MKW_GADDR(...) resuelto por nombre o por referencias (confianza alta o
+  media) pasa a su dirección; MKW_GUEST_FUNC/NEXT y MKW_KNOWN_* también;
+* los datos de arranque (kFacts) pasan a ser los de tu disco (mem1ArenaLo de
+  OSInit, por referencias) y el punto de entrada a su __start;
+* r13/r2 salen del RuntimeConfig.h de Skyward Sword, no del de Mario Kart;
+* la región de 2 MiB que Mario Kart reserva en 0x81800000 para mods crece a
+  12 MiB: es la ventana de los RELs pre-enlazados (rel_prelink.py);
+* tuna_rel: OSLink/OSLinkFixed/OSUnlink nativos. El juego sigue cargando cada
+  REL de rels.arc a su montículo como siempre, pero "enlazar" ya no reubica:
+  restaura los datos iniciales del módulo en su sitio fijo, pone a cero su
+  bss y escribe en el encabezado las direcciones fijas (secciones, prolog,
+  epilog). El prolog que llama el juego es el traducido.
+* tuna_ss: sustituciones propias de Skyward Sword (el video de Wii
+  MotionPlus del arranque y OSExecl, que aquí no pueden correr) y el Wii
+  Remote virtual con MotionPlus y Nunchuk (ss_input.py); las de WPAD/KPAD
+  heredadas de Mario Kart en esas direcciones se apagan.
+* PORT.md con todo lo hecho y lo que queda con direcciones de Mario Kart.
+Y cambia projects/biznaga-<juego>/recomp.yml para que el traductor use esa copia.
+
+Que un nombre coincida no prueba que la función haga lo mismo: es el punto
+de partida, no una garantía.
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hle_remap  # noqa: E402
+import ss_input  # noqa: E402
+
+
+def _rd(path):
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+
+
+def _wr(path, text):
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+OFF_DEFS = ("// tuna skyward: sustituciones desactivadas (ver PORT.md de la copia del runtime)\n"
+            "#define TUNA_SS_OFF_OVERRIDE(...)\n#define TUNA_SS_OFF_OVERRIDE_VOID(...)\n"
+            "#define TUNA_SS_OFF_REGISTER(...)\n#define TUNA_SS_OFF_REGISTER_AS(...)\n"
+            "#define TUNA_SS_OFF_TRANSLATED(...)\n")
+
+GX = re.compile(r'(?P<m>MKW_GADDR(?:_CT)?)(?P<sp>\(\s*)(?P<addr>[0-9A-Fa-f]{8})(?P<end>\s*\))')
+
+RX = re.compile(r'(?P<macro>PPC_NATIVE_OVERRIDE_VOID|PPC_NATIVE_OVERRIDE|REGISTER_NATIVE_FUNCTION_AS|'
+                r'REGISTER_NATIVE_WRAPPER_AS|REGISTER_NATIVE_REPLACEMENT_AS|'
+                r'REGISTER_NATIVE_FUNCTION|REGISTER_TRANSLATED_FUNCTION)(?P<sp>\s*\(\s*)(?P<ox>0x)?'
+                r'(?P<addr>[0-9A-Fa-f]{8})(?P<rest>\s*,\s*(?P<name>\w+))')
+
+OFF = {"PPC_NATIVE_OVERRIDE_VOID": "TUNA_SS_OFF_OVERRIDE_VOID", "PPC_NATIVE_OVERRIDE": "TUNA_SS_OFF_OVERRIDE",
+       "REGISTER_NATIVE_FUNCTION_AS": "TUNA_SS_OFF_REGISTER_AS", "REGISTER_NATIVE_FUNCTION": "TUNA_SS_OFF_REGISTER",
+       "REGISTER_NATIVE_WRAPPER_AS": "TUNA_SS_OFF_REGISTER_AS", "REGISTER_NATIVE_REPLACEMENT_AS": "TUNA_SS_OFF_REGISTER_AS",
+       "REGISTER_TRANSLATED_FUNCTION": "TUNA_SS_OFF_TRANSLATED"}
+
+FACTS_PAL = re.compile(r'\{"RMCP01", \'P\', 0x524D4350u, 1u, 0x[0-9A-Fa-f]+u, "EUR", "RVL-001\(EUR\)", "LEH", "PAL", "EU"\}')
+
+GUEST_RX = re.compile(r'\b(MKW_GUEST_(?:FUNC|NEXT))\(\s*([0-9A-Fa-f]{8})\s*\)')
+
+KNOWN_RX = re.compile(r'^([ \t]*)(MKW_KNOWN_\w+)\(\s*([0-9A-Fa-f]{8})(\s*,\s*)(\w+)', re.M)
+
+IOS_ANCHOR = 'entries.push_back({0x80003144u, kIos36Date, "IOS36 date"});'
+
+IOS_LINE = ('    // tuna skyward: versión de IOS que pide el disco (la deja el apploader). Los juegos con\n'
+            '    // SDK nuevo (Galaxy 2, Skyward Sword) la comparan con la de 0x80003140 y si no coinciden muestran\n'
+            '    // "Error #002". Aquí son la misma: no hay IOS de verdad.\n'
+            '    entries.push_back({0x80003188u, kIos36Version, "Apploader IOS version (= 0x80003140)"});\n')
+
+GX_MEM2_OLD = ("Memory::GetPointer(0x90000000u, 0x04000000u)", "tuna_gx_set_memory(mem1, 0x01800000u, mem2, 0x04000000u)")
+
+GX_MEM2_NEW = ("Memory::GetPointer(0x90000000u, 0x08000000u)", "tuna_gx_set_memory(mem1, 0x01800000u, mem2, 0x08000000u)")
+
+NAND_MOVE_OLD = """    if (PathExists(dstHost)) {
+        return NAND_RESULT_EXISTS;
+    }
+"""
+
+NAND_MOVE_NEW = """    // tuna skyward: rename reemplaza archivos del mismo volumen de forma atómica.
+    // Nunca borrar el destino antes de saber si el movimiento puede terminar:
+    // una falla de E/S o un movimiento entre volúmenes perdería la partida.
+    // Los directorios existentes no se reemplazan (pueden contener partidas).
+    if (PathExists(dstHost)) {
+        if (IsDirectory(srcHost) || IsDirectory(dstHost)) return NAND_RESULT_EXISTS;
+    }
+"""
+
+NAND_MOVE_UNSAFE = """    // tuna sb4: como IOS (y Dolphin), renombrar sobre algo del mismo tipo lo
+    // reemplaza; solo archivo contra carpeta es inválido. Galaxy 2 vuelve a
+    // crear /tmp/banner.bin en cada guardado y lo mueve encima del anterior.
+    if (PathExists(dstHost)) {
+        const bool srcIsDir = IsDirectory(srcHost);
+        if (srcIsDir != IsDirectory(dstHost)) {
+            return NAND_RESULT_INVALID;
+        }
+        std::error_code removeEc;
+        if (srcIsDir) {
+            std::filesystem::remove_all(dstHost, removeEc);
+        } else {
+            std::filesystem::remove(dstHost, removeEc);
+        }
+        if (removeEc) {
+            return NAND_RESULT_UNKNOWN;
+        }
+    }
+"""
+
+ENTRY_RX = re.compile(r'(inline constexpr uint32_t kDefaultEntryAddress = )0x([0-9A-Fa-f]{8})u;')
+
+
+def plan(regs, by_bytes=None):
+    """(archivo, PAL) -> ('mover', addr_juego) | ('apagar', motivo)."""
+    decision, used = {}, {}
+    for r in regs:
+        key = (r["file"], r["pal"])
+        if key == ("hle/storage/nand_isfs.cpp", 0x801938FC):
+            decision[key] = ("apagar", "hook interior IOS_Open+4 de MKW; el juego usa la entrada pública IOS_Open")
+            continue
+        b = (by_bytes or {}).get("%08X" % r["pal"])
+        if r["clase"] in ("sin nombre", "varios") and b:
+            r["clase"], r["destino"] = "único", [{"name": b["mkw"] + " (%s)" % b.get("por", "bytes"), "addr": "0x" + b["destino"]}]
+        if r["clase"] != "único":
+            decision[key] = ("apagar", r["clase"])
+            continue
+        addr = int(r["destino"][0]["addr"], 16)
+        if addr in used and used[addr] != r["name"]:
+            decision[key] = ("apagar", "misma dirección que %s" % used[addr])
+            continue
+        used[addr] = r["name"]
+        decision[key] = ("mover", addr)
+    return decision
+
+
+def rewrite_file(path, rel, decision, log, gmap=None):
+    with open(path, encoding="utf-8", errors="replace") as source:
+        text = source.read()
+    if "#define PPC_NATIVE_OVERRIDE" in text:
+        return False
+    changed = [False]
+
+    def sub(m):
+        pal = int(m.group("addr"), 16)
+        d = decision.get((rel, pal))
+        if d is None:
+            return m.group(0)
+        changed[0] = True
+        if d[0] == "mover":
+            log.append(("mover", rel, pal, d[1], m.group("name")))
+            return "%s%s%s%08X%s" % (m.group("macro"), m.group("sp"), m.group("ox") or "", d[1], m.group("rest"))
+        log.append(("apagar", rel, pal, d[1], m.group("name")))
+        return "%s%s%s%s%s" % (OFF[m.group("macro")], m.group("sp"), m.group("ox") or "", m.group("addr"), m.group("rest"))
+
+    new = RX.sub(sub, text)
+
+    def gsub(m):
+        target = (gmap or {}).get((rel, int(m.group("addr"), 16)))
+        if target is None:
+            return m.group(0)
+        changed[0] = True
+        log.append(("gaddr", rel, int(m.group("addr"), 16), target, m.group("m")))
+        return "%s%s%08X%s" % (m.group("m"), m.group("sp"), target, m.group("end"))
+
+    new = GX.sub(gsub, new)
+    if changed[0]:
+        if "TUNA_SS_OFF_" in new and "#define TUNA_SS_OFF_OVERRIDE" not in new:
+            new = OFF_DEFS + new
+        with open(path, "w", encoding="utf-8") as source:
+            source.write(new)
+    return changed[0]
+
+
+def remap_guest_refs(root, moved, index, mkw, by_bytes):
+    """Lo que el runtime llama por dirección de MKW sin registrar nada:
+      * MKW_GUEST_FUNC/NEXT(pal): la traducción del juego en esa dirección;
+      * MKW_KNOWN_*(pal, fn, ...): catálogo con el que lo traducido salta
+        directo a una nativa (guest_abi/native_cpu_calls.inc).
+    Con la dirección de MKW, en el juego apuntarían a otra función. Se llevan
+    al juego (la sustitución movida, o el mismo símbolo, o el par por bytes); las
+    entradas del catálogo sin dirección en el juego se quitan.
+    [(archivo, macro, PAL, dirección en el juego o None, cómo)]."""
+    by_pal = {pal: dst for _, _, pal, dst, _ in moved}
+    by_name = {name: dst for _, _, _, dst, name in moved}
+    exact = index.get("__exact__", {})
+    out = []
+
+    def resolve(pal):
+        if pal in by_pal:
+            return by_pal[pal], "sustitución movida"
+        hit = mkw.at(pal, exact=True) if mkw else None
+        if hit and len(exact.get(hit[0], [])) == 1:
+            return exact[hit[0]][0][1], "símbolo %s" % hit[0]
+        # El decomp de MKW antepone el archivo a algunos estáticos
+        # (OS_Alarm_InsertAlarm); vale el nombre corto si mide lo mismo.
+        name = hit[0] if hit else ""
+        while "_" in name.strip("_"):
+            name = name.split("_", 1)[1] if not name.startswith("_") else ""
+            hits = exact.get(name, [])
+            if name and len(hits) == 1 and hit[2] and hits[0][2] == hit[2]:
+                return hits[0][1], "símbolo %s = %s (mismo tamaño)" % (hit[0], name)
+        b = (by_bytes or {}).get("%08X" % pal)
+        if b:
+            return int(b["destino"], 16), "par por %s (%s)" % (b.get("por", "bytes"), b.get("mkw", ""))
+        return None, (hit[0] if hit else "sin símbolo MKW")
+
+    walks = [(d, p) for d in (root, os.path.join(os.path.dirname(root), "include"))
+             for p in os.walk(d)]
+    for base, (dp, _, fns) in walks:
+        for fn in fns:
+            if not fn.endswith((".cpp", ".cc", ".h", ".inc")):
+                continue
+            path = os.path.join(dp, fn)
+            rel = os.path.relpath(path, os.path.dirname(root)).replace("\\", "/")
+            text = _rd(path)
+            if "#define MKW_GUEST_FUNC" in text:
+                continue
+
+            def gsub(m):
+                pal = int(m.group(2), 16)
+                dst, how = resolve(pal)
+                out.append((rel, m.group(1), pal, dst, how))
+                return m.group(0) if dst is None else "%s(%08X)" % (m.group(1), dst)
+
+            def ksub(m):
+                if m.group(2).startswith("MKW_KNOWN") and m.string[max(0, m.start() - 8):m.start()].endswith("define "):
+                    return m.group(0)
+                pal, name = int(m.group(3), 16), m.group(5)
+                dst = by_name.get(name, by_pal.get(pal))
+                out.append((rel, m.group(2), pal, dst, name))
+                if dst is None:
+                    return "%s// tuna skyward: sin dirección en el juego, quitado: %s(%08X%s%s" % (
+                        m.group(1), m.group(2), pal, m.group(4), name)
+                return "%s%s(%08X%s%s" % (m.group(1), m.group(2), dst, m.group(4), name)
+
+            new = GUEST_RX.sub(gsub, text)
+            new = KNOWN_RX.sub(ksub, new)
+            if new != text:
+                _wr(path, new)
+    return out
+
+
+def patch_ios(dst_rt):
+    path = os.path.join(dst_rt, "src", "system_bridge.cpp")
+    if not os.path.isfile(path):
+        return "sin cambiar (no hay src/system_bridge.cpp)"
+    text = _rd(path)
+    if "0x80003188u" in text:
+        return "ya estaba"
+    if text.count(IOS_ANCHOR) != 1:
+        return "NO aplicado: system_bridge.cpp cambió"
+    _wr(path, text.replace(IOS_ANCHOR, IOS_ANCHOR + "\n" + IOS_LINE.rstrip("\n")))
+    return "0x80003188 = versión de 0x80003140"
+
+
+def patch_gx_mem2(dst_rt):
+    """El runtime da al juego 128 MiB de MEM2 (0x80003118) pero Tuna GX solo ve 64.
+
+    Mario Kart no pasa de los 64 MiB bajos; Galaxy 2 ponía texturas y datos de vértices
+    arriba (0x97040B00 en el primer arranque) y Tuna los leía como ceros
+    ("gx: dirección física 17040b00 fuera de MEM1/MEM2").
+    """
+    path = os.path.join(dst_rt, "src", "hle", "gx_tuna", "gx_tuna.cpp")
+    if not os.path.isfile(path):
+        return "sin cambiar (no hay hle/gx_tuna/gx_tuna.cpp)"
+    text = _rd(path)
+    if all(n in text for n in GX_MEM2_NEW):
+        return "ya estaba"
+    if any(text.count(o) != 1 for o in GX_MEM2_OLD):
+        raise ValueError("gx_tuna.cpp cambió: no se verificó el acceso a los 128 MiB de MEM2")
+    for o, n in zip(GX_MEM2_OLD, GX_MEM2_NEW):
+        text = text.replace(o, n)
+    _wr(path, text)
+    return "Tuna GX ve los 128 MiB de MEM2"
+
+
+# La GPU es Biznaga (biznaga/ de este repo): se copia dentro del runtime del
+# juego, donde cmake/TunaGx.cmake espera la biblioteca gráfica.
+GX_CMAKE_RX = re.compile(r'set\(TUNA_GX_DIR "\$\{CMAKE_CURRENT_LIST_DIR\}/[^"]*tuna_gx" CACHE PATH\s*\n\s*"[^"\n]*"(?: FORCE)?\)')
+GX_CMAKE_NEW = ('set(TUNA_GX_DIR "${CMAKE_CURRENT_LIST_DIR}/../tuna_gx" CACHE PATH\n'
+                '    "Biznaga, copiada dentro del runtime del juego" FORCE)')
+
+
+def poner_biznaga(dst_rt):
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "biznaga")
+    cmake = os.path.join(dst_rt, "cmake", "TunaGx.cmake")
+    if not os.path.isfile(os.path.join(src, "CMakeLists.txt")) or not os.path.isfile(cmake):
+        return "sin cambiar (falta biznaga/ o cmake/TunaGx.cmake)"
+    text = _rd(cmake)
+    if not GX_CMAKE_RX.search(text):
+        return "**no aplicado**: TunaGx.cmake con otra forma"
+    dst = os.path.join(dst_rt, "tuna_gx")
+    if os.path.isdir(dst):
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+    _wr(cmake, GX_CMAKE_RX.sub(lambda m: GX_CMAKE_NEW, text))
+    return "Biznaga en tuna_gx/"
+
+
+# En la consola (KNULLI) ports/ está en exFAT/FAT: no hay enlaces duros y link() falla,
+# así que el runtime no podía publicar NAND/.../setting.txt y se cerraba al arrancar
+# ("Cannot persist NAND setting.txt"). Es el mismo arreglo de Tuna Galaxy 2
+# (tools/galaxy2/fix_nand_settings.py): renameat2(RENAME_NOREPLACE) si link() no se puede.
+NAND_PUB_INCLUDE = '#include "tuna_nand_publish.h"\n'
+NAND_PUB_LINK = '        published = ::link(temporary.c_str(), path.c_str()) == 0;'
+NAND_PUB_EDITS = (
+    ('#pragma once\n', '#pragma once\n\n' + NAND_PUB_INCLUDE),
+    ('    bool published = false;\n',
+     '    std::string publishError = "check free space, permissions and filesystem support";\n'
+     '    bool published = false;\n'),
+    (NAND_PUB_LINK, '#if defined(__linux__) && !defined(__ANDROID__)\n'
+     '        published = TunaNandSettings::PublishNoReplace(temporary.c_str(), path.c_str());\n'
+     '        if (!published) publishError = std::error_code(errno, std::generic_category()).message();\n'
+     '#else\n' + NAND_PUB_LINK + '\n#endif'),
+    ('"Cannot persist NAND setting.txt; check NAND directory permissions";',
+     '"Cannot persist NAND setting.txt (write/link/rename): " + publishError;'),
+)
+
+
+def patch_nand_publish(dst_rt):
+    """setting.txt de la NAND sin enlaces duros (exFAT/FAT de la consola)."""
+    path = os.path.join(dst_rt, "include", "nand_settings.h")
+    if not os.path.isfile(path):
+        return "sin cambiar (no hay include/nand_settings.h)"
+    helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tuna_nand_publish.h")
+    with open(helper, "rb") as fh:
+        data = fh.read()
+    with open(os.path.join(dst_rt, "include", "tuna_nand_publish.h"), "wb") as fh:
+        fh.write(data)
+    text = _rd(path)
+    if NAND_PUB_INCLUDE in text:
+        return "ya estaba"
+    missing = [old[:40] for old, _new in NAND_PUB_EDITS if text.count(old) != 1]
+    if missing:
+        print("AVISO: nand_settings.h cambió; setting.txt sigue con link() (falla en exFAT)")
+        return "**no aplicado**: nand_settings.h con otra forma"
+    for old, new in NAND_PUB_EDITS:
+        text = text.replace(old, new)
+    _wr(path, text)
+    return "setting.txt sin enlaces duros (link() o renameat2 sin reemplazar)"
+
+
+# Dentro de Docker con emulación ARM, el file(GLOB) de CMake sobre third_party/cryptopp
+# (carpeta compartida de Windows, 408 archivos) sale vacío al configurar el proyecto,
+# aunque ls y un cmake -P con el mismo GLOB sí ven los 202 .cpp: "No SOURCES given to
+# target: mkw_cryptopp". La lista se escribe aquí, desde WSL, con los mismos nombres.
+CRYPTOPP_GLOB_RX = re.compile(r'file\(GLOB MKW_CRYPTOPP_SOURCES CONFIGURE_DEPENDS\s*\n\s*'
+                              r'"\$\{CMAKE_CURRENT_LIST_DIR\}/third_party/cryptopp/\*\.cpp"\)')
+
+
+def patch_cryptopp_list(dst_rt):
+    """Lista fija de los .cpp de Crypto++ en lugar del GLOB (falla en Docker ARM)."""
+    path = os.path.join(dst_rt, "CMakeLists.txt")
+    src = os.path.join(dst_rt, "third_party", "cryptopp")
+    if not os.path.isfile(path) or not os.path.isdir(src):
+        return "sin cambiar (no hay CMakeLists.txt o third_party/cryptopp)"
+    text = _rd(path)
+    if "tuna-skyward: lista fija de Crypto++" in text:
+        return "ya estaba"
+    names = sorted(n for n in os.listdir(src) if n.endswith(".cpp") and os.path.isfile(os.path.join(src, n)))
+    if not names or len(CRYPTOPP_GLOB_RX.findall(text)) != 1:
+        print("AVISO: CMakeLists.txt cambió; Crypto++ sigue con file(GLOB) (en Docker ARM puede salir vacío)")
+        return "**no aplicado**: CMakeLists.txt con otra forma"
+    body = "".join('        "${CMAKE_CURRENT_LIST_DIR}/third_party/cryptopp/%s"\n' % n for n in names)
+    lst = ("# tuna-skyward: lista fija de Crypto++ (el GLOB sale vacío en Docker con emulación ARM)\n"
+           "    set(MKW_CRYPTOPP_SOURCES\n" + body + "    )")
+    _wr(path, CRYPTOPP_GLOB_RX.sub(lambda m: lst, text))
+    return "lista fija de %d .cpp (sin GLOB)" % len(names)
+
+
+def patch_nand_move(dst_rt):
+    """NANDMove_HLE devolvía NAND_RESULT_EXISTS si el destino existía.
+
+    IOS reemplaza el destino del mismo tipo. En el segundo guardado de Galaxy 2
+    (SaveDataBannerCreator: /tmp/banner.bin → <home>/banner.bin) el juego
+    mostraba "An error occurred while accessing Wii system memory".
+    """
+    path = os.path.join(dst_rt, "src", "hle", "storage", "nand_api.cpp")
+    if not os.path.isfile(path):
+        return "sin cambiar (no hay hle/storage/nand_api.cpp)"
+    text = _rd(path)
+    if "tuna skyward: rename reemplaza archivos" in text:
+        return "ya estaba"
+    before = NAND_MOVE_OLD if text.count(NAND_MOVE_OLD) == 1 else NAND_MOVE_UNSAFE
+    if text.count(before) != 1:
+        raise ValueError("nand_api.cpp cambió: no se verificó el reemplazo seguro de NANDMove")
+    _wr(path, text.replace(before, NAND_MOVE_NEW, 1))
+    return "NANDMove reemplaza el destino como IOS"
+
+
+def patch_entry(dst_rt, symbols):
+    """El runtime arranca en el __start de MKW (0x800060A4); en el juego es otro."""
+    path = os.path.join(dst_rt, "include", "system_bridge.h")
+    start = [s for s in hle_remap.read_symbols(symbols) if s[1] == "__start"]
+    if not os.path.isfile(path):
+        return "sin cambiar (no hay include/system_bridge.h)"
+    if len(start) != 1:
+        return "NO aplicado: symbols.txt no tiene un único __start"
+    text = _rd(path)
+    new, n = ENTRY_RX.subn(lambda m: "%s0x%08Xu;" % (m.group(1), start[0][0]), text)
+    if n != 1:
+        return "NO aplicado: system_bridge.h cambió"
+    _wr(path, new)
+    return "__start 0x%08X (antes 0x%s)" % (start[0][0], ENTRY_RX.search(text).group(2).upper())
+
+
+def sync_tree(src, dst):
+    """Deja dst igual a src tocando solo los archivos distintos, para que ninja
+    no recompile todo (los fragmentos traducidos incluyen encabezados del runtime)."""
+    require_private_tree(dst)
+    changed = 0
+    seen = set()
+    for dp, _, fns in os.walk(src):
+        rel_dir = os.path.relpath(dp, src)
+        os.makedirs(os.path.join(dst, rel_dir), exist_ok=True)
+        for fn in fns:
+            rel = os.path.normpath(os.path.join(rel_dir, fn))
+            seen.add(rel)
+            s_path, d_path = os.path.join(src, rel), os.path.join(dst, rel)
+            if os.path.isfile(d_path):
+                with open(s_path, "rb") as fa, open(d_path, "rb") as fb:
+                    if fa.read() == fb.read():
+                        continue
+            shutil.copyfile(s_path, d_path)
+            changed += 1
+    for dp, dns, fns in os.walk(dst, topdown=False):
+        for fn in fns:
+            rel = os.path.normpath(os.path.relpath(os.path.join(dp, fn), dst))
+            if rel not in seen:
+                os.remove(os.path.join(dp, fn))
+                changed += 1
+        if dp != dst and not os.listdir(dp):
+            os.rmdir(dp)
+    return changed
+
+
+# ------------------------------------------------------ propias de Skyward --
+def require_private_tree(path):
+    """Nunca escribir en el runtime compartido ni a través de enlaces."""
+    path = os.path.abspath(path)
+    name = os.path.basename(path)
+    if not name.startswith("runtime-biznaga-"):
+        raise SystemExit("el destino debe llamarse runtime-biznaga-*: %s" % path)
+    p = path
+    while p and p != os.path.dirname(p):
+        if os.path.islink(p):
+            raise SystemExit("destino con enlace simbólico: %s" % p)
+        p = os.path.dirname(p)
+    if os.path.isdir(path):
+        for dp, dns, fns in os.walk(path):
+            for fn in fns + dns:
+                q = os.path.join(dp, fn)
+                if os.path.islink(q) or (os.path.isfile(q) and os.stat(q).st_nlink > 1):
+                    raise SystemExit("la copia del runtime no es independiente: %s" % q)
+
+
+def _edit(path, old, new, what):
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    if new in text:
+        return "ya estaba"
+    if text.count(old) != 1:
+        raise SystemExit("%s: forma desconocida (%s); no se cambió nada más" % (path, what))
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text.replace(old, new))
+    return "aplicado"
+
+
+STATICR_RX = re.compile(r'const uint32_t ctor(Start|End) = MKW_GADDR\(\s*[0-9A-Fa-f]{8}\s*\);')
+
+
+def patch_staticr(dst_rt):
+    """system_bridge.cpp corre a mano los constructores de StaticR.rel de MKW:
+    en Skyward Sword los RELs los llama su prolog (tuna_rel)."""
+    path = os.path.join(dst_rt, "src", "system_bridge.cpp")
+    if not os.path.isfile(path):
+        return "no aplica (no hay system_bridge.cpp)"
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    new, n = STATICR_RX.subn(lambda m: "constexpr uint32_t ctor%s = 0; // tuna skyward: sin StaticR.rel" % m[1], text)
+    if n == 0:
+        return "no aplica"
+    if n != 2:
+        raise SystemExit("system_bridge.cpp: forma desconocida de los ctors de StaticR")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(new)
+    return "sin ctors de StaticR.rel"
+
+
+REGION = {"P": ("1u", "EUR", "RVL-001(EUR)", "LEH", "PAL", "EU"),
+          "E": ("0u", "USA", "RVL-001(USA)", "LU", "NTSC", "US"),
+          "J": ("0u", "JPN", "RVL-001(JPN)", "LJ", "NTSC", "JP")}
+
+
+def patch_facts(dst_rt, arena, juego):
+    """La fila de la región 0 (identidad de direcciones) pasa a ser tu disco."""
+    if arena.get("confianza") not in ("alta", "media"):
+        raise SystemExit("falta mem1ArenaLo de %s con confianza alta o media en xref.json" % juego)
+    path = os.path.join(dst_rt, "include", "guest_abi", "guest_region.h")
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    letter = juego[3]
+    vi, area, model, code, video, reg = REGION[letter]
+    gamecode = "0x%02X%02X%02X%02Xu" % tuple(ord(c) for c in juego[:4])
+    row = '{"%s", \'%s\', %s, %s, 0x%su, "%s", "%s", "%s", "%s", "%s"}' % (
+        juego, letter, gamecode, vi, arena["destino"], area, model, code, video, reg)
+    if row in text:
+        return "ya estaba"
+    new, n = FACTS_PAL.subn(lambda _: row, text)
+    if n != 1:
+        raise SystemExit("guest_region.h cambió: no encuentro la fila de RMCP01")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(new)
+    return "%s, mem1ArenaLo 0x%s (%s)" % (juego, arena["destino"], arena["confianza"])
+
+
+def patch_sda(dst_rt, pid):
+    """r13/r2 (kSda1Base/kSda2Base) del RuntimeConfig.h de Skyward Sword.
+
+    compilar.sh da MKW_GENERATED_DIR=$WS/generated-<pid> y el runtime añade su
+    carpeta padre ($WS) a los includes: sin esto caería en el de Mario Kart."""
+    path = os.path.join(dst_rt, "game", "runtime_config_values.cpp")
+    old = '#include "generated/RuntimeConfig.h"'
+    new = '// tuna skyward: el RuntimeConfig.h de Skyward Sword, no el de MKW\n#include "generated-%s/RuntimeConfig.h"' % pid
+    return _edit(path, old, new, "include de RuntimeConfig.h")
+
+
+ROWOF_OLD = ': throw "PAL address outside guest_abi/guest_versions.inc";'
+ROWOF_NEW = (': Row{{pal, pal, pal}};  // tuna skyward: fuera de las tablas de MKW = la misma dirección '
+             '(Skyward Sword corre con la región de identidad)')
+
+
+def patch_region_identity(dst_rt):
+    """MKW_GADDR(x) y MKW_KNOWN_* validan x en COMPILACIÓN contra las tablas de
+    regiones de Mario Kart (guest_versions.inc) y fallan con las direcciones de
+    Skyward Sword que caen fuera ("constexpr variable 'row' must be initialized
+    by a constant expression"). Skyward Sword se traduce con la región PAL de
+    identidad (Address<x>() = x), así que fuera de las tablas vale x tal cual."""
+    path = os.path.join(dst_rt, "include", "guest_abi", "guest_region.h")
+    return _edit(path, ROWOF_OLD, ROWOF_NEW, "RowOf de guest_region.h")
+
+
+WINDOW_RX = re.compile(r'(\.name = "MEM1_KAMEK_OVERLAY",\s*\.baseAddress = 0x81800000,\s*\.sizeBytes = )0x200000,')
+
+
+def patch_window(dst_rt, lo, hi):
+    """La región de mods de MKW (2 MiB en 0x81800000) pasa a ser la ventana de los RELs."""
+    if lo != 0x81800000:
+        raise SystemExit("la ventana de los RELs debe empezar en 0x81800000 (rel_slots.json dice %08X)" % lo)
+    path = os.path.join(dst_rt, "src", "memory.cpp")
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    want = "0x%X, // tuna skyward: ventana de los RELs" % (hi - lo)
+    if want in text:
+        return "ya estaba"
+    new, n = WINDOW_RX.subn(lambda m: m[1] + want, text)
+    if n != 1:
+        raise SystemExit("memory.cpp cambió: no encuentro la región MEM1_KAMEK_OVERLAY de 2 MiB")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(new)
+    return "0x81800000-0x%08X (%d MiB)" % (hi, (hi - lo) >> 20)
+
+
+REL_CPP = r"""// Generado por tuna-skyward/tools/runtime/ss_runtime.py: no editar a mano.
+// tuna_rel: OSLink/OSLinkFixed/OSUnlink de Skyward Sword ({juego}).
+//
+// Los 636 RELs ya están enlazados en direcciones fijas (rel_prelink.py) y
+// traducidos dentro del main.dol. El juego los sigue cargando de rels.arc a
+// su montículo; enlazar solo restaura los datos iniciales del módulo en su
+// sitio, pone a cero su bss y escribe en el encabezado que cargó el juego las
+// direcciones fijas (secciones, prolog, epilog, unresolved).
+#include "hle_stubs.h"
+#include "memory.h"
+#include "ppc_runtime.h"
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <vector>
+
+namespace {{
+struct RelSec {{ uint32_t addr, size; uint8_t index, kind; }};   // kind: 0 código, 1 datos, 2 bss
+struct RelMod {{ uint32_t id, prolog, epilog, unresolved; uint16_t first, count; }};
+#include "tuna_rel_{pid}.inc"
+
+constexpr uint32_t kModuleListHead = 0x800030C8u;   // __OSModuleInfoList
+constexpr uint32_t kModuleListTail = 0x800030CCu;
+
+// El selector y el teclado comparten la escena de título. El actor de
+// fondo puede estar activo aunque aún no haya empezado la partida.
+std::atomic<uint32_t> g_fileSelect{{0}};
+std::once_flag g_snapOnce;
+std::vector<uint8_t> g_snap;   // datos de la ventana tal como los dejó el pre-enlazado
+
+void Snapshot() {{
+    std::call_once(g_snapOnce, [] {{
+        const uint32_t n = kRelDataHi - kRelDataLo;
+        g_snap.resize(n);
+        std::memcpy(g_snap.data(), Memory::GetPointer(kRelDataLo, n), n);
+    }});
+}}
+
+const RelMod* Find(uint32_t id) {{
+    size_t lo = 0, hi = sizeof(kRelMods) / sizeof(kRelMods[0]);
+    while (lo < hi) {{
+        const size_t mid = (lo + hi) / 2;
+        if (kRelMods[mid].id < id) lo = mid + 1; else hi = mid;
+    }}
+    return lo < sizeof(kRelMods) / sizeof(kRelMods[0]) && kRelMods[lo].id == id ? &kRelMods[lo] : nullptr;
+}}
+
+uint32_t LinkImpl(uint32_t info) {{
+    if (info == 0) return 0;
+    Snapshot();
+    const uint32_t id = Memory::Read32(info);
+    const RelMod* m = Find(id);
+    if (m == nullptr) {{
+        std::fprintf(stderr, "[tuna_rel] REL id %u no está en la ventana: ¿otro disco?\n", id);
+        return 0;
+    }}
+    uint32_t table = Memory::Read32(info + 0x10);
+    if (table < 0x80000000u) {{               // aún relativo al encabezado
+        table += info;
+        Memory::Write32(info + 0x10, table);
+    }}
+    for (uint16_t i = 0; i < m->count; ++i) {{
+        const RelSec& s = kRelSecs[m->first + i];
+        if (s.kind == 1) {{
+            std::memcpy(Memory::GetPointer(s.addr, s.size), g_snap.data() + (s.addr - kRelDataLo), s.size);
+        }} else if (s.kind == 2) {{
+            std::memset(Memory::GetPointer(s.addr, s.size), 0, s.size);
+        }}
+        Memory::Write32(table + 8u * s.index, s.addr | (s.kind == 0 ? 1u : 0u));
+    }}
+    Memory::Write32(info + 0x34, m->prolog);
+    Memory::Write32(info + 0x38, m->epilog);
+    Memory::Write32(info + 0x3C, m->unresolved);
+    // a la lista de módulos del OS (como OSLink)
+    const uint32_t tail = Memory::Read32(kModuleListTail);
+    if (tail == 0) Memory::Write32(kModuleListHead, info); else Memory::Write32(tail + 4, info);
+    Memory::Write32(info + 8, tail);
+    Memory::Write32(info + 4, 0);
+    Memory::Write32(kModuleListTail, info);
+    if (id == kFileSelectId) g_fileSelect.store(info, std::memory_order_relaxed);
+    return 1;
+}}
+
+uint32_t UnlinkImpl(uint32_t info) {{
+    if (info == 0) return 0;
+    const uint32_t next = Memory::Read32(info + 4), prev = Memory::Read32(info + 8);
+    if (next == 0) Memory::Write32(kModuleListTail, prev); else Memory::Write32(next + 8, prev);
+    if (prev == 0) Memory::Write32(kModuleListHead, next); else Memory::Write32(prev + 4, next);
+    uint32_t expected = info;
+    g_fileSelect.compare_exchange_strong(expected, 0, std::memory_order_relaxed);
+    return 1;
+}}
+}} // namespace
+
+extern "C" bool TunaSS_FileSelect() {{ return g_fileSelect.load(std::memory_order_relaxed) != 0; }}
+
+extern "C" void TunaRel_OSLink_{link_l}(CpuContext* ctx) {{ ctx->gpr[3] = LinkImpl(ctx->gpr[3]); }}
+extern "C" void TunaRel_OSLinkFixed_{fixed_l}(CpuContext* ctx) {{ ctx->gpr[3] = LinkImpl(ctx->gpr[3]); }}
+extern "C" void TunaRel_OSUnlink_{unlink_l}(CpuContext* ctx) {{ ctx->gpr[3] = UnlinkImpl(ctx->gpr[3]); }}
+
+PPC_NATIVE_OVERRIDE_VOID({link}, TunaRel_OSLink_{link_l}, (CpuContext* ctx), (ctx));
+PPC_NATIVE_OVERRIDE_VOID({fixed}, TunaRel_OSLinkFixed_{fixed_l}, (CpuContext* ctx), (ctx));
+PPC_NATIVE_OVERRIDE_VOID({unlink}, TunaRel_OSUnlink_{unlink_l}, (CpuContext* ctx), (ctx));
+"""
+
+KIND = {"codigo": 0, "datos": 1, "bss": 2}
+
+
+def write_tuna_rel(dst_rt, slots, symbols, juego, pid):
+    syms = {}
+    for addr, name, _size, typ in hle_remap.read_symbols(symbols):   # sin los "puerto:" dudosos
+        if typ == "function" and name in ("OSLink", "OSLinkFixed", "OSUnlink"):
+            if name in syms:
+                raise SystemExit("%s aparece dos veces en %s" % (name, symbols))
+            syms[name] = addr
+    missing = [n for n in ("OSLink", "OSLinkFixed", "OSUnlink") if n not in syms]
+    if missing:
+        raise SystemExit("no hay dirección confirmada para %s en %s" % (", ".join(missing), symbols))
+    mods = sorted(slots["modulos"], key=lambda m: m["id"])
+    file_select = next((m["id"] for m in mods if m["nombre"].lower() == "d_lyt_file_select"), 0xffffffff)
+    secs, rows = [], []
+    for m in mods:
+        first = len(secs)
+        for s in m["secciones"]:
+            secs.append("    {0x%su, 0x%Xu, %du, %du}," % (s["dir"], s["tam"], s["indice"], KIND[s["tipo"]]))
+        rows.append("    {%du, 0x%su, 0x%su, 0x%su, %du, %du}, // %s" % (
+            m["id"], m["prolog"], m["epilog"], m["unresolved"], first, len(secs) - first, m["nombre"]))
+    inc = ["// Generado de rel_slots.json (tu disco %s): no se sube a GitHub." % juego,
+           "constexpr uint32_t kRelDataLo = 0x%su;" % slots["codigo_hasta"],
+           "constexpr uint32_t kRelDataHi = 0x%su;" % slots["datos_hasta"],
+           "constexpr uint32_t kFileSelectId = %du;" % file_select,
+           "const RelSec kRelSecs[] = {"] + secs + ["};", "const RelMod kRelMods[] = {"] + rows + ["};"]
+    hdir = os.path.join(dst_rt, "src", "hle", "os")
+    with open(os.path.join(hdir, "tuna_rel_%s.inc" % pid), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(inc) + "\n")
+    cpp = REL_CPP.format(juego=juego, pid=pid,
+                         link="%08X" % syms["OSLink"], fixed="%08X" % syms["OSLinkFixed"],
+                         unlink="%08X" % syms["OSUnlink"], link_l="%08x" % syms["OSLink"],
+                         fixed_l="%08x" % syms["OSLinkFixed"], unlink_l="%08x" % syms["OSUnlink"])
+    with open(os.path.join(hdir, "tuna_rel_%s.cpp" % pid), "w", encoding="utf-8") as fh:
+        fh.write(cpp)
+    return syms, len(mods)
+
+
+SS_CPP = r"""// Generado por tuna-skyward/tools/runtime/ss_runtime.py: no editar a mano.
+// Sustituciones propias de Skyward Sword ({juego}).
+//
+// Al arrancar, main() llama a Mpls::tryLaunchMovie: si SCGetMplsMoviePlay()
+// dice que la consola nunca vio el video de Wii MotionPlus, el juego hace
+// OSExecl("/sys/mpls_movie/player.dol"). Eso apaga los dispositivos y espera
+// a que lo haga IOS, que aquí no existe: el hilo del juego se queda girando
+// en __OSShutdownDevices para siempre. El lanzador gestiona la ayuda manual con el código 86.
+#include "hle_stubs.h"
+#include "memory.h"
+#include "ppc_runtime.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+namespace {{
+[[maybe_unused]] std::string GuestString(uint32_t addr) {{
+    std::string out;
+    if (addr < 0x80000000u) return out;
+    for (uint32_t i = 0; i < 256; ++i) {{
+        const auto* ptr = Memory::GetPointer(addr + i, 1);
+        if (!ptr) return {{}};
+        const char c = static_cast<char>(*ptr);
+        if (c == 0) return out;
+        out.push_back(c);
+    }}
+    return {{}};  // cadena sin terminador
+}}
+}} // namespace
+
+{funcs}
+"""
+
+# Los valores son los de SC, no los de la tabla de idiomas de GameCube.
+# SOUP01 usa los archivos de idioma del disco extraído por el jugador.
+LANG_CPP = r"""
+#include <cstring>
+namespace {
+[[maybe_unused]] unsigned TunaSSLanguage() {
+    static const unsigned lang=[] {
+        const char* option=std::getenv("TUNA_SS_IDIOMA");
+        const bool en=option && (!std::strcmp(option,"en") || !std::strcmp(option,"EN"));
+        if (option && *option && !en && std::strcmp(option,"es") && std::strcmp(option,"ES"))
+            std::fprintf(stderr,"[ss-lang] idioma desconocido, usando es\n");
+        std::fprintf(stderr,"[ss-lang] idioma=%s SC=%u\n",en ? "en":"es",en ? 1u:4u);
+        return en ? 1u:4u;
+    }();
+    return lang;
+}
+}
+"""
+LANG_TARGETS = ("SCGetLanguage", "getCurrentLanguage__Fv", "getCurrentLanguage2__Fv", "getCurrentLanguage1__Fv")
+
+
+def language_target(symbols):
+    known = ss_addresses(symbols, set(LANG_TARGETS))
+    return next((name for name in LANG_TARGETS if name in known), None)
+
+
+SS_FUNCS = {
+    # nombre en symbols.txt: (función nativa, cuerpo)
+    "SCGetMplsMoviePlay": ("TunaSS_SCGetMplsMoviePlay",
+                           "ctx->gpr[3] = 1;   // el video de MotionPlus ya se vio"),
+    "tryLaunchMovie__4MplsFv": ("TunaSS_MplsTryLaunchMovie",
+                                "(void)ctx;\n    std::fprintf(stderr, \"[tuna-ss] Mpls::tryLaunchMovie: sin video de "
+                                "MotionPlus, sigue el arranque\\n\");"),
+    # El menú ya se fundió a negro y no espera que vuelva la llamada.
+    # Mismo cierre sin destructores que TunaEvents_ExitNow, con código propio.
+    "forceLaunchMovie__4MplsFv": ("TunaSS_MplsForceLaunchMovie",
+                                  "(void)ctx;\n    std::fprintf(stderr, \"[tuna-ss] ayuda MotionPlus solicitada (86)\\n\");\n"
+                                  "    std::fflush(stderr);\n    std::_Exit(86);"),
+    "OSExecl": ("TunaSS_OSExecl",
+                "std::fprintf(stderr, \"[tuna-ss] OSExecl(\\\"%s\\\"): el port no puede arrancar otro programa; "
+                "se cierra en vez de quedarse colgado\\n\", GuestString(ctx->gpr[3]).c_str());\n"
+                "    std::fflush(stderr);\n    std::_Exit(3);"),
+}
+
+
+# Al arrancar, dDyl copia rels.arc del disco a la NAND (/tmp/rels.arc) en trozos con
+# DVDReadAsyncPrio + NANDWriteAsync y espera a que terminen. Las lecturas "asíncronas"
+# del runtime llaman al callback antes de volver, el juego pisa después el estado con
+# "pendiente" y el hilo de carga se duerme para siempre: pantalla negra. Aquí la copia
+# se hace de una vez en el host.
+RELS_CPP = r"""
+// ---------------------------------------------------------------------------
+// rels.arc a la NAND sin lecturas asíncronas (dDyl, al arrancar).
+// ---------------------------------------------------------------------------
+#include <filesystem>
+#include <fstream>
+#include <system_error>
+#include <unistd.h>
+
+const std::filesystem::path& GetNandBasePath();
+extern "C" const char* DVDResolveHostPathForTest(const char* dvdPath);
+
+namespace {
+[[maybe_unused]] bool TunaSSCopyDiscToNand(const std::string& disc, const std::string& nand) {
+    const char* resolved = DVDResolveHostPathForTest(disc.c_str());
+    if (resolved == nullptr || *resolved == 0) {
+        std::fprintf(stderr, "[tuna-ss] %s no está en el disco\n", disc.c_str());
+        return false;
+    }
+    namespace fs = std::filesystem;
+    const fs::path src(resolved);
+    const auto relative = fs::path(nand).relative_path();
+    if (relative.empty() || !relative.has_filename()) return false;
+    std::error_code ec;
+    fs::path dst = GetNandBasePath();
+    if (dst.empty()) return false;
+    for (const auto& part : relative) {
+        if (part == ".." || part == ".") return false;
+        dst /= part;
+        if (fs::is_symlink(dst, ec) || (ec && ec != std::errc::no_such_file_or_directory)) return false;
+    }
+    const auto size = fs::file_size(src, ec);
+    if (ec || !size || !fs::is_regular_file(src, ec)) {
+        std::fprintf(stderr, "[tuna-ss] origen ausente o vacío: %s\n", disc.c_str());
+        return false;
+    }
+    fs::create_directories(dst.parent_path(), ec);
+    if (ec) return false;
+    // Crear el temporal junto al destino: solo publicar tras copiar, cerrar
+    // y comprobar el tamaño. Una interrupción conserva la copia anterior.
+    std::string tmp = dst.string() + ".tuna-XXXXXX";
+    const int fd = ::mkstemp(tmp.data());
+    if (fd < 0) {
+        std::fprintf(stderr, "[tuna-ss] no puedo crear el temporal de %s\n", nand.c_str());
+        return false;
+    }
+    std::ifstream in(src, std::ios::binary);
+    std::FILE* out = ::fdopen(fd, "wb");
+    if (!out) ::close(fd);
+    bool ok = in && out;
+    std::string buf(65536, '\0');
+    for (uintmax_t remaining = size; ok && remaining; ) {
+        const auto n = remaining > buf.size() ? buf.size() : static_cast<size_t>(remaining);
+        ok = in.read(buf.data(), n) && std::fwrite(buf.data(), 1, n, out) == n;
+        remaining -= n;
+    }
+    const char zeros[32]{};
+    const auto pad = (32 - size % 32) % 32;
+    if (ok && pad) ok = std::fwrite(zeros, 1, pad, out) == pad;
+    if (out && std::fclose(out) != 0) ok = false;
+    if (ok && fs::file_size(tmp, ec) == size + pad && !ec) {
+        fs::rename(tmp, dst, ec);
+        ok = !ec;
+    } else {
+        ok = false;
+    }
+    if (!ok) {
+        fs::remove(tmp, ec);
+        std::fprintf(stderr, "[tuna-ss] falló la copia de %s a %s\n", disc.c_str(), nand.c_str());
+        return false;
+    }
+    fs::remove(dst.string() + ".nandsafe.tmp", ec);
+    std::fprintf(stderr, "[tuna-ss] %s -> NAND %s (%llu KB) de una vez\n", disc.c_str(), nand.c_str(),
+                 static_cast<unsigned long long>(size / 1024));
+    return true;
+}
+} // namespace
+"""
+
+SS_FUNCS.update(ss_input.FUNCS)
+# Al final de cada cuadro d3d::fn_80017500 pregunta la profundidad de varios puntos de
+# la pantalla con GXPeekZ, que lee el EFB por memoria (0xC8400000 | y << 12 | x << 2).
+# El runtime no tiene esa ventana: cada lectura reserva 64 KB de ceros y vuelca el
+# estado de la CPU en el registro (y una Z de 0 dice "todo tapado"). Aquí responde
+# "nada delante" (0xFFFFFF, el fondo), lo mismo que el peekZ de Tuna GX.
+SS_FUNCS["GXPeekZ"] = ("TunaSS_GXPeekZ",
+                       "if (ctx->gpr[5] >= 0x80000000u) Memory::Write32(ctx->gpr[5], 0x00FFFFFFu);")
+SS_FUNCS["fn_80053240"] = ("TunaSS_CopyRelsArcToNand",
+                           "const std::string disc = GuestString(ctx->gpr[3]), nand = GuestString(ctx->gpr[4]);\n"
+                           "    ctx->gpr[3] = TunaSSCopyDiscToNand(disc, nand) ? 1u : 0u;")
+
+
+def ss_addresses(symbols, names):
+    """{nombre: dirección} de los nombres con una única dirección confirmada."""
+    found = {}
+    for addr, name, _size, typ in hle_remap.read_symbols(symbols):
+        if typ == "function" and name in names:
+            found.setdefault(name, []).append(addr)
+    return {n: a[0] for n, a in found.items() if len(a) == 1}
+
+
+def turn_off(root, addrs):
+    """Apaga las sustituciones heredadas en esas direcciones. -> [(archivo, nombre)]"""
+    out = []
+    for dp, _, fns in os.walk(root):
+        for fn in fns:
+            if not fn.endswith((".cpp", ".cc", ".h", ".inc")):
+                continue
+            path = os.path.join(dp, fn)
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+            if "#define PPC_NATIVE_OVERRIDE" in text:
+                continue
+            hit = []
+
+            def sub(m):
+                if int(m.group("addr"), 16) not in addrs:
+                    return m.group(0)
+                hit.append(m.group("name"))
+                return "%s%s%s%s%s" % (OFF[m.group("macro")], m.group("sp"), m.group("ox") or "",
+                                       m.group("addr"), m.group("rest"))
+
+            new = RX.sub(sub, text)
+            if hit:
+                if "#define TUNA_SS_OFF_OVERRIDE" not in new:
+                    new = OFF_DEFS + new
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(new)
+                out += [(os.path.relpath(path, root).replace("\\", "/"), n) for n in hit]
+    return out
+
+
+def write_ss_hle(dst_rt, symbols, juego, pid, taken):
+    """tuna_ss_<pid>.cpp: sustituciones propias del juego. Devuelve [(nombre, dir o motivo)]."""
+    found = {}
+    for addr, name, _size, typ in hle_remap.read_symbols(symbols):   # sin los "puerto:" dudosos
+        if typ == "function" and (name in SS_FUNCS or name in LANG_TARGETS):
+            found.setdefault(name, []).append(addr)
+    funcs, regs, rep = [], [], []
+    overrides = dict(SS_FUNCS)
+    lang = next((name for name in LANG_TARGETS if len(found.get(name, [])) == 1), None)
+    if lang:
+        overrides[lang] = ("TunaSS_Idioma", "ctx->gpr[3] = TunaSSLanguage();")
+    for name, (native, body) in overrides.items():
+        addrs = found.get(name, [])
+        if len(addrs) != 1:
+            rep.append((name, "sin dirección confirmada" if not addrs else "aparece %d veces" % len(addrs)))
+            continue
+        if addrs[0] in taken:
+            rep.append((name, "ya la sustituye %s" % ", ".join(taken[addrs[0]])))
+            continue
+        funcs.append('extern "C" void %s_%08x(CpuContext* ctx) {\n    %s\n}' % (native, addrs[0], body))
+        regs.append("PPC_NATIVE_OVERRIDE_VOID(%08X, %s_%08x, (CpuContext* ctx), (ctx));" % (addrs[0], native, addrs[0]))
+        rep.append((name, "%08X" % addrs[0]))
+    with open(os.path.join(dst_rt, "src", "hle", "os", "tuna_ss_%s.cpp" % pid), "w", encoding="utf-8") as fh:
+        head = SS_CPP.split("{funcs}")[0].replace("{{", "{").replace("}}", "}").replace("{juego}", juego)
+        fh.write(head + LANG_CPP + ss_input.CPP + RELS_CPP + "\n" + "\n\n".join(funcs) + "\n\n" + "\n".join(regs) + "\n")
+    return rep
+
+
+def point_project(ws, pid):
+    yml = os.path.join(ws, "projects", pid, "recomp.yml")
+    if not os.path.isfile(yml):
+        return False
+    with open(yml, encoding="utf-8") as fh:
+        s = fh.read()
+    s = re.sub(r'native_registration_root: .*', 'native_registration_root: runtime-%s/src' % pid, s)
+    s = re.sub(r'native_abi_directories: .*', 'native_abi_directories:\n    - runtime-%s/src/hle/gx_tuna' % pid, s)
+    with open(yml, "w", encoding="utf-8") as fh:
+        fh.write(s)
+    return True
+
+
+def taken_addresses(root):
+    rx = re.compile(r'(?:PPC_NATIVE_OVERRIDE(?:_VOID)?\(\s*|REGISTER_NATIVE_(?:FUNCTION(?:_AS)?|WRAPPER_AS|REPLACEMENT_AS)\(\s*0x)([0-9A-Fa-f]{8})')
+    out = {}
+    for dp, _, fns in os.walk(root):
+        for fn in fns:
+            if fn.endswith((".cpp", ".cc", ".h", ".inc")):
+                p = os.path.join(dp, fn)
+                with open(p, encoding="utf-8", errors="replace") as fh:
+                    for a in rx.findall(fh.read()):
+                        out.setdefault(int(a, 16), []).append(os.path.relpath(p, root))
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--workspace", required=True)
+    ap.add_argument("--symbols", required=True, help="config/SOUP01/symbols.txt")
+    ap.add_argument("--xref", required=True, help="config/SOUP01/xref.json (xref_gaddr.py)")
+    ap.add_argument("--mkw-symbols", required=True, help="third_party/mkw/config/RMCP01/symbols.txt")
+    ap.add_argument("--slots", required=True, help="rel_slots.json de rel_prelink.py")
+    ap.add_argument("--juego", default="SOUP01")
+    ap.add_argument("--estricto", action="store_true", help="no publicar una copia con parches esenciales pendientes")
+    a = ap.parse_args(argv)
+    if not re.fullmatch(r"SOU[PEJ]01", a.juego):
+        ap.error("identificador de disco no válido: %s" % a.juego)
+    pid = "biznaga-%s" % a.juego.lower()
+    src_rt = os.path.join(a.workspace, "runtime")
+    final_rt = os.path.join(a.workspace, "runtime-%s" % pid)
+    dst_rt = final_rt + ".nuevo"
+    require_private_tree(final_rt)
+    require_private_tree(dst_rt)
+    if not os.path.isdir(os.path.join(src_rt, "src")):
+        raise SystemExit("%s: no hay runtime/src (¿corriste fetch_sources.sh de Tuna Kart?)" % src_rt)
+    with open(a.slots, encoding="utf-8") as fh:
+        slots = json.load(fh)
+    with open(a.xref, encoding="utf-8") as fh:
+        xref = json.load(fh)
+    if os.path.isdir(dst_rt):
+        shutil.rmtree(dst_rt)
+    shutil.copytree(src_rt, dst_rt)
+    root = os.path.join(dst_rt, "src")
+    staticr = patch_staticr(dst_rt)
+    regs, gaddrs = hle_remap.scan_runtime(root, include_public=True)
+    index = hle_remap.load_symbols(a.symbols)
+    mkw = hle_remap.MkwNames(a.mkw_symbols)
+    hle_remap.remap(regs, index, mkw)
+    hle_remap.remap_gaddr(gaddrs, index, mkw)
+    decision = plan(regs, xref.get("__funciones_por_bytes__"))
+    gmap = {(g["file"], g["pal"]): g["destino"] for g in gaddrs if g.get("clase") == "único"}
+    for g in gaddrs:
+        x = xref.get("%08X" % g["pal"], {})
+        if g.get("clase") not in ("único", "MKW") and x.get("confianza") in ("alta", "media"):
+            g["clase"], g["destino"] = "único", int(x["destino"], 16)
+            g["mkw"] = (g.get("mkw") or "") + " (referencias: %s)" % x["confianza"]
+            gmap[(g["file"], g["pal"])] = g["destino"]
+        elif x.get("clase", "").startswith("MKW"):
+            g["clase"] = x["clase"]
+    log = []
+    for base in (root, os.path.join(dst_rt, "include")):
+        for dp, _, fns in os.walk(base):
+            for fn in fns:
+                if fn.endswith((".cpp", ".cc", ".h", ".inc")):
+                    p = os.path.join(dp, fn)
+                    rewrite_file(p, os.path.relpath(p, root).replace("\\", "/"), decision, log, gmap)
+    moved = [x for x in log if x[0] == "mover"]
+    off = [x for x in log if x[0] == "apagar"]
+    gmoved = [x for x in log if x[0] == "gaddr"]
+    guest = remap_guest_refs(root, moved, index, mkw, xref.get("__funciones_por_bytes__"))
+    facts = patch_facts(dst_rt, xref.get("ARENA_LO", {}), a.juego)
+    identity = patch_region_identity(dst_rt)
+    entry = patch_entry(dst_rt, a.symbols)
+    ios = patch_ios(dst_rt)
+    sda = patch_sda(dst_rt, pid)
+    window = patch_window(dst_rt, int(slots["ventana"][0], 16), int(slots["ventana"][1], 16))
+    gxm2 = patch_gx_mem2(dst_rt)
+    nmove = patch_nand_move(dst_rt)
+    gpu = poner_biznaga(dst_rt)
+    nandpub = patch_nand_publish(dst_rt)
+    cryptopp = patch_cryptopp_list(dst_rt)
+    if a.estricto:
+        required = {"entrada": entry, "IOS": ios, "MEM2": gxm2, "Biznaga": gpu,
+                    "NANDMove": nmove, "NAND": nandpub, "Crypto++": cryptopp}
+        failed = [f"{k}: {v}" for k, v in required.items()
+                  if v.startswith(("NO aplicado", "**no aplicado**", "sin cambiar"))]
+        if failed:
+            raise SystemExit("Runtime anterior intacto. Parches pendientes:\n" + "\n".join(failed))
+    pad = ss_input.patch_pad(dst_rt)
+    lang = language_target(a.symbols)
+    replace = set(ss_input.REPLACES)
+    if lang:
+        replace.add(lang)
+    inherited = turn_off(root, set(ss_addresses(a.symbols, replace).values()))
+    taken = taken_addresses(root)
+    rel_syms, nmods = write_tuna_rel(dst_rt, slots, a.symbols, a.juego, pid)
+    clash = {n: taken[v] for n, v in rel_syms.items() if v in taken}
+    if clash:
+        raise SystemExit("tuna_rel choca con sustituciones que ya existen: %s" % clash)
+    ss_hle = write_ss_hle(dst_rt, a.symbols, a.juego, pid, taken)
+    if not any(n == lang and re.fullmatch("[0-9A-F]{8}", v) for n,v in ss_hle):
+        note = "Falta un símbolo de idioma confirmado en " + str(a.symbols)
+        if a.estricto:
+            raise SystemExit(note + ". Runtime anterior intacto.")
+        print("AVISO: " + note)
+    if not any(n in ("tryLaunchMovie__4MplsFv", "SCGetMplsMoviePlay") and v[:1].isdigit() for n, v in ss_hle):
+        if a.estricto:
+            raise SystemExit("Falta la sustitución de arranque de MotionPlus. Runtime anterior intacto.")
+        print("AVISO: ni Mpls::tryLaunchMovie ni SCGetMplsMoviePlay tienen sustitución: el arranque "
+              "se colgará en OSExecl (video de MotionPlus)")
+    if not any(n == "forceLaunchMovie__4MplsFv" and v[:1].isdigit() for n, v in ss_hle):
+        print("AVISO: sin dirección confirmada del video manual de MotionPlus. No se modifica ninguna dirección dudosa.")
+    pending = [g for g in gaddrs if not hle_remap.MKW_ONLY.search(g["file"]) and g.get("clase") != "único"]
+    real = [g for g in pending if not g.get("clase", "").startswith("MKW")]
+    md = ["# runtime-%s: WiiCompiled llevado a Skyward Sword (%s)" % (pid, a.juego), "",
+          "Generado por `tuna-skyward/tools/runtime/ss_runtime.py`. No editar a mano: se rehace.", "",
+          "| | |", "|---|---|",
+          "| sustituciones movidas a tu disco | %d |" % len(moved),
+          "| sustituciones apagadas (corre el código del juego) | %d |" % len(off),
+          "| `MKW_GADDR` movidos | %d |" % len(gmoved),
+          "| `MKW_GADDR` pendientes (con dirección de MKW) | %d |" % len(real),
+          "| datos de arranque (kFacts) | %s |" % facts,
+          "| direcciones fuera de las tablas de MKW | %s |" % identity,
+          "| punto de entrada | %s |" % entry,
+          "| IOS del apploader | %s |" % ios,
+          "| r13/r2 | %s |" % sda,
+          "| ventana de los RELs | %s |" % window,
+          "| MEM2 de Tuna GX | %s |" % gxm2,
+          "| NANDMove | %s |" % nmove,
+          "| GPU | %s |" % gpu,
+          "| NAND en exFAT (setting.txt de la consola) | %s |" % nandpub,
+          "| Crypto++ en Docker ARM (CMakeLists.txt) | %s |" % cryptopp,
+          "| StaticR.rel de MKW | %s |" % staticr,
+          "| tuna_rel | %d módulos; OSLink %08X, OSLinkFixed %08X, OSUnlink %08X |" % (
+              nmods, rel_syms["OSLink"], rel_syms["OSLinkFixed"], rel_syms["OSUnlink"]),
+          "| tuna_ss (video de MotionPlus, OSExecl, Wii Remote virtual, rels.arc a la NAND, GXPeekZ) | %s |" % "; ".join("%s %s" % x for x in ss_hle),
+          "| Wii Remote virtual: instantánea en pad.cpp | %s |" % pad,
+          "| heredadas de MKW apagadas por el Wii Remote virtual | %s |" % (
+              ", ".join("`%s` (%s)" % (n, f) for f, n in inherited) or "ninguna"), "",
+          "## Movidas", "", "| Archivo | MKW PAL | Skyward Sword | Función |", "|---|---|---|---|"]
+    md += ["| `%s` | %08X | %08X | `%s` |" % (f, p, n, nm) for _, f, p, n, nm in moved]
+    md += ["", "## Apagadas", "", "| Archivo | MKW PAL | Motivo | Función |", "|---|---|---|---|"]
+    md += ["| `%s` | %08X | %s | `%s` |" % (f, p, why, nm) for _, f, p, why, nm in off]
+    md += ["", "## Llamadas directas del runtime y catálogo de nativas", "",
+           "| Archivo | Macro | MKW PAL | Skyward Sword | Cómo |", "|---|---|---|---|---|"]
+    md += ["| `%s` | `%s` | %08X | %s | %s |" % (f, mac, p, ("%08X" % t) if t is not None else
+           ("**quitada**" if mac.startswith("MKW_KNOWN") else "**pendiente**"), how)
+           for f, mac, p, t, how in guest]
+    md += ["", "## MKW_GADDR pendientes", "",
+           "Siguen con la dirección de Mario Kart Wii: si el juego pasa por ahí, leerá o escribirá donde no debe.", "",
+           "| Archivo | MKW PAL | Símbolo MKW | Motivo | Contexto |", "|---|---|---|---|---|"]
+    md += ["| `%s` | %08X | `%s` | %s | `%s` |" % (g["file"], g["pal"], g.get("mkw", ""), g.get("clase", ""),
+                                                g["context"]) for g in real]
+    md += ["", "## MKW_GADDR movidos", "", "| Archivo | MKW PAL | Skyward Sword |", "|---|---|---|"]
+    md += ["| `%s` | %08X | %08X |" % (f, p, n) for _, f, p, n, _ in gmoved]
+    with open(os.path.join(dst_rt, "PORT.md"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(md) + "\n")
+    changed = sync_tree(dst_rt, final_rt)
+    shutil.rmtree(dst_rt)
+    pointed = point_project(a.workspace, pid)
+    gp = [g for g in guest if g[3] is None and g[1].startswith("MKW_GUEST")]
+    print("runtime-%s: %d movidas, %d apagadas, %d MKW_GADDR movidos, %d pendientes"
+          % (pid, len(moved), len(off), len(gmoved), len(real)))
+    print("llamadas directas: %d llevadas, %d sin dirección" % (
+        sum(1 for g in guest if g[1].startswith("MKW_GUEST") and g[3] is not None), len(gp)))
+    for k, v in (("kFacts", facts), ("región de identidad", identity), ("entrada", entry), ("r13/r2", sda), ("ventana", window),
+                 ("IOS", ios), ("MEM2 GX", gxm2), ("NANDMove", nmove), ("StaticR", staticr),
+                 ("GPU", gpu), ("NAND exFAT", nandpub), ("Crypto++", cryptopp)):
+        print("%s: %s" % (k, v))
+    print("tuna_rel: %d módulos" % nmods)
+    print("tuna_ss: %s" % "; ".join("%s %s" % x for x in ss_hle))
+    print("Wii Remote virtual: pad.cpp %s; heredadas apagadas: %s" % (pad, ", ".join(n for _, n in inherited) or "ninguna"))
+    print("archivos cambiados: %d; informe: %s" % (changed, os.path.join(final_rt, "PORT.md")))
+    print("recomp.yml de %s %s" % (pid, "apunta a la copia" if pointed else "NO encontrado (corre traducir.sh)"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
