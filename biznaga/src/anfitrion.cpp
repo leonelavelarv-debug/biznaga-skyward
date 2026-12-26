@@ -6,15 +6,19 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <string>
 #include <vector>
 
+#include "cuadro.h"
 #include "efectos.h"
 #include "perfil.h"
 #include "pintor.h"
@@ -105,6 +109,48 @@ void capturar() {
         fclose(o);
         registro("captura: %s%s", dir.c_str(), n);
     }
+}
+
+// Ocupación de cada hilo desde la última vez: dice si el juego está calculando
+// o esperando, y si sobra algún núcleo.
+std::string usoCpu(double dt) {
+    static std::map<int, long> antes;
+    static const double tick = double(sysconf(_SC_CLK_TCK));
+    std::vector<std::pair<double, std::string>> v;
+    if (DIR* d = opendir("/proc/self/task")) {
+        while (dirent* e = readdir(d)) {
+            const int id = atoi(e->d_name);
+            if (!id) continue;
+            char r[64], b[512] = {};
+            snprintf(r, sizeof r, "/proc/self/task/%d/stat", id);
+            FILE* f = fopen(r, "r");
+            if (!f) continue;
+            const size_t k = fread(b, 1, sizeof b - 1, f);
+            fclose(f);
+            char *a = strchr(b, '('), *z = strrchr(b, ')');
+            long u = 0, s = 0;
+            if (!k || !a || !z || sscanf(z + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %ld %ld", &u, &s) != 2) continue;
+            const long total = u + s, previo = antes.count(id) ? antes[id] : 0;
+            antes[id] = total;
+            const double p = double(total - previo) / tick / dt * 100;
+            if (p >= 2) v.push_back({p, (id == hiloJuego.load() ? "JUEGO " : "") + std::string(a + 1, z)});
+        }
+        closedir(d);
+    }
+    std::sort(v.rbegin(), v.rend());
+    std::string o = "CPU por hilo:";
+    char b[96];
+    for (size_t i = 0; i < v.size() && i < 9; i++) snprintf(b, sizeof b, "%s %s %.0f %%", i ? "," : "", v[i].second.c_str(), v[i].first), o += b;
+    auto leer = [](const char* r) {
+        long x = 0;
+        if (FILE* f = fopen(r, "r")) {
+            if (fscanf(f, "%ld", &x) != 1) x = 0;
+            fclose(f);
+        }
+        return x;
+    };
+    snprintf(b, sizeof b, " | %ld MHz, %ld C", leer("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq") / 1000, leer("/sys/class/thermal/thermal_zone0/temp") / 1000);
+    return o + b;
 }
 
 // Brillo medio (0-255) de lo que se va a mostrar: una pantalla negra se nota
@@ -372,8 +418,10 @@ int tuna_host_run(volatile int* done) {
             nuevos++;
             const double ms = (t2 - t0) * 1e3;
             // La espera del vsync no es trabajo: con reloj de GPU se usa ese.
-            const double trabajo = pintor().msGpu > 0 ? std::max(pintor().msGpu, (t1 - t0) * 1e3) : ms;
-            escala.medir(trabajo), prueba.medir(trabajo);
+            // Bajar la resolución solo alivia a la GPU: si manda la CPU no
+            // sirve de nada y se ve peor.
+            const double gpu = pintor().msGpu;
+            escala.medir(gpu > 0 ? gpu : ms), prueba.medir(gpu > 0 ? std::max(gpu, (t1 - t0) * 1e3) : ms);
             sPinta += (t1 - t0) * 1e3, sSwap += (t2 - t1) * 1e3, sPeor = std::max(sPeor, ms);
             if (pintor().msGpu > 0) sGpu += pintor().msGpu, nGpu++;
             if (tNuevo > 0) lapsos.push_back(float((t2 - tNuevo) * 1e3));
@@ -386,8 +434,8 @@ int tuna_host_run(volatile int* done) {
             const uint64_t g = tuna_gx_recording_frame();
             std::sort(lapsos.begin(), lapsos.end());
             const float p95 = lapsos.empty() ? 0 : lapsos[lapsos.size() * 95 / 100];
-            registro("%.1f fps (juego %.1f/s) | escala %.0f %% | dibujo %.1f ms, swap %.1f, peor %.0f, p95 entre cuadros %.0f | GPU %.1f ms a %d MHz | GX del juego %.1f ms",
-                     nuevos / dt, double(g - grab0) / dt, double(pintor().escala()) * 100, sPinta / n, sSwap / n, sPeor, double(p95), nGpu ? sGpu / nGpu : -1.0, mhzGpu(), sGx / n);
+            registro("%.1f fps (juego %.1f/s) | escala %.0f %% | dibujo %.1f ms, swap %.1f, peor %.0f, p95 entre cuadros %.0f | GPU %.1f ms a %d MHz | GX %.1f ms (el juego espera %.1f)",
+                     nuevos / dt, double(g - grab0) / dt, double(pintor().escala()) * 100, sPinta / n, sSwap / n, sPeor, double(p95), nGpu ? sGpu / nGpu : -1.0, mhzGpu(), sGx / n, double(esperaGx.exchange(0)) * 1e-6 / n);
             registro("por cuadro: %.0f dibujos, %.0f triángulos, %.1f pases, %.1f copias (%.1f evitadas), formatos %.1f (%.1f evitados), mallas %.0f fijas y %.1f nuevas, %.0f KiB, sin shader %.1f",
                      acum.dibujos / n, acum.triangulos / n, acum.pases / n, acum.copias / n, acum.copiasOmitidas / n, acum.formatosHechos / n, acum.formatosEvitados / n,
                      acum.mallasFijas / n, acum.mallasNuevas / n, acum.bytesSubidos / n / 1024, acum.sinPrograma / n);
@@ -396,6 +444,7 @@ int tuna_host_run(volatile int* done) {
             registro("shaders: %u listos, %u en espera, %u preparados por adelantado | brillo de la pantalla %d de 255%s", sl, se, sp, luz,
                      negroAhora ? " (el juego pide pantalla negra)" : "");
             if (const u32 v = thpCuadros.exchange(0)) registro("video: %.1f cuadros/s, %.1f ms cada uno", v / dt, double(thpNs.exchange(0)) * 1e-6 / v);
+            registro("%s", usoCpu(dt).c_str());
             perfilInforme(dt);
             luz = -1;
             tLog = t2, nuevos = vueltas = 0, sPinta = sSwap = sPeor = sGpu = sGx = 0, nGpu = 0, acum = {}, grab0 = g;

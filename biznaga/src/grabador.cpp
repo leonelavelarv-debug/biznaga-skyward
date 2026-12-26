@@ -5,12 +5,11 @@
 #include <time.h>
 
 #include <algorithm>
+#include <atomic>
 #include <unordered_map>
 #include <unordered_set>
 
 #include "cuadro.h"
-#include "efectos.h"
-#include "perfil.h"
 #include "gx.h"
 #include "texturas.h"
 
@@ -102,7 +101,7 @@ int Cola::pendientes() {
 
 namespace {
 std::unique_ptr<Cuadro> cuadro = std::make_unique<Cuadro>();
-u64 numero = 1;
+std::atomic<u64> numero{1};
 u32 sucio = S_TODO;
 
 // ------------------------------------------------------ copias del EFB --
@@ -1110,8 +1109,6 @@ void finDeCuadro() {
     if (cuadro->ops.empty()) return;
     cuadro->numero = numero;
     numero++;
-    aplicarEfectos(numero);
-    perfilHiloJuego();
     cuadro = cola.publicar(std::move(cuadro));
     bloques.clear();
     clavesCuadro.clear();
@@ -1122,6 +1119,7 @@ void finDeCuadro() {
     if (copiasVivas.size() > 512) copiasVivas.clear();
 }
 void sumarTiempoGx(long long ns) { cuadro->nsGx += ns; }
+void sumarEsperaGx(long long ns) { esperaGx.fetch_add(ns, std::memory_order_relaxed); }
 
 void reiniciarGrabador() {
     corrida.clear();

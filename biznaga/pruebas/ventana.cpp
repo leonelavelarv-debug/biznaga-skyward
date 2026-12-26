@@ -12,7 +12,7 @@
 using namespace prueba;
 
 int main(int argc, char** argv) {
-    const int seg = argc > 1 ? atoi(argv[1]) : 6;
+    const int seg = argc > 1 ? atoi(argv[1]) : 6, carga = argc > 2 ? atoi(argv[2]) : 1;
     TunaHostConfig c{};
     c.width = 640, c.height = 480, c.vsync = 1, c.cacheDir = "/tmp/biznaga-prueba/cache";
     if (system("mkdir -p /tmp/biznaga-prueba")) return 1;
@@ -25,7 +25,7 @@ int main(int argc, char** argv) {
             base();
             persp(1, 1.4f, 1, 1000);
             bp(0x40, 1 | 3 << 1 | 1 << 4);
-            for (int k = 0; k < 60; k++) {
+            for (int k = 0; k < 60 * carga; k++) {
                 const float b = a + float(k) * .105f;
                 matriz(0, {cosf(b), 0, sinf(b), 6 * cosf(b), 0, 1, 0, sinf(b * 3), -sinf(b), 0, cosf(b), -15 + 6 * sinf(b)});
                 quad(-1, 1, 2, -2, u32(k * 4) << 24 | 0x80C0FF, 0);
@@ -46,5 +46,5 @@ int main(int argc, char** argv) {
     biznaga_cuenta(&q);
     printf("dibujos %u triángulos %u pases %u\n", q.dibujos, q.triangulos, q.pases);
     tuna_host_shutdown();
-    return tuna_host_presented_frames() > 10 && q.dibujos == 61 ? 0 : 1;
+    return tuna_host_presented_frames() > 10 && q.dibujos == u32(60 * carga + 1) ? 0 : 1;
 }

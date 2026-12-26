@@ -2,6 +2,7 @@
 // Ya viene resuelto (geometría decodificada, constantes en bloques UBO,
 // estado GL empacado): dibujar no vuelve a mirar registros GX.
 #pragma once
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -123,7 +124,7 @@ struct Cuadro {
     u32 copiasTex = 0;
     bool tieneXfb = false;
     u32 mallasFijas = 0, mallasNuevas = 0;
-    long long nsGx = 0;
+    long long nsGx = 0;  // interpretar los comandos, en el hilo que sea
     void limpiar();
 };
 
@@ -156,4 +157,6 @@ u32 tamVertice(int vat);
 u64 cuadroEnGrabacion();
 // Para pruebas: olvida mallas, texturas y estado.
 void reiniciarGrabador();
+// Lo que el hilo del juego se queda parado en tuna_gx_flush.
+inline std::atomic<long long> esperaGx{0};
 }  // namespace bz

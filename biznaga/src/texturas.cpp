@@ -181,14 +181,19 @@ std::shared_ptr<Imagen> Texturas::buscar(const TexPedida& p, u64 cuadro) {
     e.usada = cuadro;
     if (e.img && e.revisada == cuadro) return e.img;
     e.revisada = cuadro;
-    if (!escrituras.empty()) {
-        auto w = escrituras.find(p.dir & 0x1FFFFFFF);
-        if (w != escrituras.end()) {
+    u32 escrita = 0;
+    {
+        std::lock_guard<std::mutex> l(cerrojo);
+        if (!escrituras.empty())
+            if (auto w = escrituras.find(p.dir & 0x1FFFFFFF); w != escrituras.end()) escrita = w->second;
+    }
+    if (escrita) {
+        {
             // Cuadro de video: se sabe si cambió sin mirar los datos.
-            if (e.img && e.escritura == w->second) return e.img;
+            if (e.img && e.escritura == escrita) return e.img;
             auto img = std::make_shared<Imagen>();
             if (!decodificarTextura(*img, p, src, bytes)) return nullptr;
-            e.escritura = w->second, e.hMuestra = 0;
+            e.escritura = escrita, e.hMuestra = 0;
             e.bytes = u32(img->px.size());
             return e.img = img;
         }
@@ -215,6 +220,7 @@ std::shared_ptr<Imagen> Texturas::buscar(const TexPedida& p, u64 cuadro) {
 }
 
 void Texturas::anotarEscritura(u32 dir) {
+    std::lock_guard<std::mutex> l(cerrojo);
     if (escrituras.size() > 64) escrituras.clear();  // otro video, otras direcciones
     escrituras[dir & 0x1FFFFFFF] = ++version;
 }

@@ -1,6 +1,7 @@
 // Texturas de la Wii -> formatos que la Mali lee sin convertir.
 #pragma once
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 
 #include "cuadro.h"
@@ -33,6 +34,7 @@ private:
     std::unordered_map<u64, Entrada> mapa;
     std::unordered_map<u32, u32> escrituras;  // dirección física -> versión
     u32 version = 0;
+    std::mutex cerrojo;  // de `escrituras`: avisa el hilo del juego
 };
 Texturas& texturas();
 }  // namespace bz

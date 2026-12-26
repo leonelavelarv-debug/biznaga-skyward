@@ -613,7 +613,9 @@ struct Gl {
         // Un dibujo 2D o de la franja no se salta: puede ser una textura que
         // el juego hace una sola vez.
         static const bool espera = opcion("BIZNAGA_SHADERS_ESPERA", 0);
-        const GLuint p = prog.pedir(c.claves[d.clave], enTaller || d.orto || espera);
+        // Una vez por clave y cuadro: buscarlo es calcular la huella de la clave.
+        GLuint& p = progCache[d.clave];
+        if (!p) p = prog.pedir(c.claves[d.clave], enTaller || d.orto || espera);
         if (!p) {
             if (n) n->sinPrograma++;
             return;
@@ -678,6 +680,7 @@ struct Gl {
         if (n) n->dibujos++, n->triangulos += cuenta / 3;
     }
     std::vector<int> dispCache;
+    std::vector<GLuint> progCache;
     int disposicion(const Cuadro& c, u32 clave) {
         if (dispCache[clave] < 0) dispCache[clave] = disponer(c.claves[clave]).total;
         return dispCache[clave];
@@ -1002,6 +1005,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     g.n = &cuenta;
     cuenta.mallasFijas = c.mallasFijas, cuenta.mallasNuevas = c.mallasNuevas;
     g.dispCache.assign(c.claves.size(), -1);
+    g.progCache.assign(c.claves.size(), 0);
     // Los shaders que faltan se piden de una vez, antes de dibujar.
     for (const ClaveTev& k : c.claves) g.prog.pedir(k, false);
 
@@ -1042,7 +1046,8 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
             GLuint64 ns = 0;
             g.getQ(g.reloj[i], GL_QUERY_RESULT, &ns);
             g.relojVivo[i] = false;
-            msGpu = double(ns) * 1e-6;
+            // El reloj de la Mali devuelve a veces un número absurdo.
+            if (ns < 1000000000ull) msGpu = double(ns) * 1e-6;
         }
         if (!g.relojVivo[g.relojI]) g.begQ(GL_TIME_ELAPSED_EXT, g.reloj[g.relojI]), midiendo = true;
     }

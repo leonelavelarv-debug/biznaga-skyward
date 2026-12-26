@@ -44,6 +44,18 @@ registros de la Wii.
   10 cuadros por segundo. `src/thp.cpp` lo sustituye al enlazar (`--wrap`): no hay
   que retraducir ni recompilar el juego, y el original queda de reserva.
 
+- **La FIFO, en otro núcleo.** El juego escribe comandos y el hilo `biznaga-gx` los
+  interpreta a la vez. `GXFlush`, `GXDrawDone` y `GXCopyDisp` esperan a que acabe, así
+  que el juego nunca cambia un dato que aún falte por leer.
+
+## Lo que dice la consola (0.1.3)
+
+De 71 tramos de juego en 3D: cuadro medio 75 ms, casi todo en el hilo del juego.
+El dibujo cuesta 7 ms + 3,7 ms por cada 100 dibujos en la CPU, y la GPU 13 ms. Interpretar
+la FIFO, 1,1 ms por cada 100 dibujos y otro tanto por cada 10 000 triángulos. La escala
+automática miraba también el tiempo de CPU y bajaba a 50 % sin ganar nada; ahora
+solo mira la GPU.
+
 ## Dos errores de la 0.1.2
 
 - *Skyward Sword* copia 608x456 a la pantalla, no 640x456. Biznaga tomaba esa copia
