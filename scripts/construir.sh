@@ -58,6 +58,18 @@ else
   rm -rf "$GX" && cp -r "$REPO/biznaga" "$GX"
 fi
 SIMB="$CFG/symbols.txt"; [ -f "$SIMB" ] || SIMB="$ANTERIOR/config/$JUEGO/symbols.txt"
+# Listas de comandos que el juego fabrica (plataforma/runtime/listas.py). En el
+# camino rápido el archivo de tuna-skyward no se toca: se monta la copia encima.
+mkdir -p "$SALIDA"
+LISTAS="$WS/$RT/src/hle/gx_tuna/gx_tuna.cpp"
+if [ "$CAMINO" = rapido ]; then
+  if python3 "$REPO/plataforma/runtime/listas.py" "$LISTAS" --symbols "$SIMB" -o "$SALIDA/gx_tuna.cpp"; then
+    touch "$SALIDA/gx_tuna.cpp"   # más nuevo que el objeto clonado
+    MONTA+=(-v "$SALIDA/gx_tuna.cpp:$LISTAS:ro")
+  fi
+else
+  python3 "$REPO/plataforma/runtime/listas.py" "$LISTAS" --symbols "$SIMB" || echo "sigo sin ese cambio"
+fi
 # Dirección del decodificador de video en este disco, solo si está confirmada.
 THP=$([ -f "$SIMB" ] && grep -v "puerto:" "$SIMB" | sed -n 's/^THPVideoDecode = \.text:0x\([0-9A-Fa-f]\{8\}\);.*/\1/p' | tr a-f A-F | head -1 || true)
 THP="${THP:-00000000}"

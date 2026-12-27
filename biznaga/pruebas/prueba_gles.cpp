@@ -621,12 +621,19 @@ static void restauraEfb() {
         else bp(0xC0, tevC({15, 15, 15, 10})), bp(0xC1, tevA({7, 7, 7, 5}));
         bp(0x40, 0);
     };
+    // Igual que DL_16 y DL_17: una lista cuyo tamaño no es múltiplo de 32.
+    // Detrás hay basura, que no debe leerse.
     auto cuadroPantalla = [](bool conTex) {
-        b8(0x80), b16(4);
+        const u32 dir = conTex ? 0x3100 : 0x3180;
+        u8* l = &ram[dir];
+        memset(l, 0x98, 64);
+        u32 n = 0;
+        l[n++] = 0x80, l[n++] = 0, l[n++] = 4;
         for (u8 i = 0; i < 4; i++) {
-            b8(i);
-            if (conTex) b8(i);
+            l[n++] = i;
+            if (conTex) l[n++] = i;
         }
+        b8(0x40), b32(dir), b32(n);
     };
     for (int pf : {0, 1}) {
         limpiar();

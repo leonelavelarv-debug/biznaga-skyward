@@ -64,6 +64,15 @@ solo mira la GPU.
 - Subir varias texturas nuevas en un mismo dibujo dejaba la unidad 0 con la última.
   Afectaba a los videos, que estrenan tres por cuadro.
 
+## Las listas de comandos (0.1.6)
+
+EGG graba al arrancar una lista (`GXBeginDisplayList`) con cada rectángulo de pantalla
+completa, y la usa para casi todos sus efectos. El runtime devolvía su largo real, 11
+bytes, y Biznaga lo recortaba a múltiplos de 32 como hace la GPU de la Wii: quedaba en 0
+y no se dibujaba ninguno. Se veía la zona de trabajo de los efectos sin restaurar (cajas
+negra y verde) y las franjas del 4:3 sin pintar. Ahora la lista se rellena a 32 bytes,
+como en el SDK, y Biznaga lee el tamaño tal cual.
+
 ## Dos errores de la 0.1.4
 
 - Un canal de color sin luces y con el material en registro se confundía con un canal

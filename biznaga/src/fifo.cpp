@@ -149,7 +149,7 @@ void procesar(const u8* d, size_t n, size_t* usados) {
         }
         case 0x40: {
             if (queda < 9) goto fin;
-            const u32 dir = be32(d + i + 1), tam = be32(d + i + 5) & ~31u;
+            const u32 dir = be32(d + i + 1), tam = be32(d + i + 5);
             const u8* p = memoria.ver(dir, tam);
             if (p && profundidad < 4) {
                 profundidad++;
