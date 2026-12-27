@@ -492,10 +492,15 @@ int tuna_host_run(volatile int* done) {
                      negroAhora ? " (el juego pide pantalla negra)" : "");
             if (const u32 pasos = cuentaPasos.pasos.exchange(0)) {
                 const u32 sal = cuentaPasos.saltos.exchange(0), dib = cuentaPasos.dibujados.exchange(0);
+                const auto ms = [](std::atomic<long long>& ns) { return double(ns.exchange(0)) * 1e-6; };
                 const double con = double(cuentaPasos.nsConLista.exchange(0)) * 1e-6, sin = double(cuentaPasos.nsSinLista.exchange(0)) * 1e-6;
-                registro("pasos: %.1f/s de 30 (%.0f %% de velocidad) | salto %s, %u de %u imágenes | un paso: mover y apuntar %.1f ms, solo mover %.1f, mandar el dibujo %.1f",
+                const double hud = ms(cuentaPasos.nsDibujo), esc = ms(cuentaPasos.nsEscena), vacia = ms(cuentaPasos.nsEscenaVacia), huesos = ms(cuentaPasos.nsHuesos);
+                registro("pasos: %.1f/s de 30 (%.0f %% de velocidad) | salto %s, %u de %u imágenes | un paso: mover y apuntar %.1f ms, solo mover %.1f",
                          pasos / dt, pasos / dt / .2997, saltoEncendido() ? "encendido" : "apagado", sal, pasos,
-                         pasos > sal ? con / (pasos - sal) : 0., sal ? sin / sal : 0., dib ? double(cuentaPasos.nsDibujo.exchange(0)) * 1e-6 / dib : 0.);
+                         pasos > sal ? con / (pasos - sal) : 0., sal ? sin / sal : 0.);
+                registro("lo demás del paso: escena %.1f ms (sin imagen %.1f), HUD %.1f, huesos %.1f, resto %.1f",
+                         dib ? esc / dib : 0., sal ? vacia / sal : 0., dib ? hud / dib : 0., huesos / pasos,
+                         (dt * 1000 - con - sin - hud - esc - vacia - huesos) / pasos);
             }
             if (const u32 v = thpCuadros.exchange(0)) registro("video: %.1f cuadros/s, %.1f ms cada uno", v / dt, double(thpNs.exchange(0)) * 1e-6 / v);
             registro("%s", usoCpu(dt).c_str());

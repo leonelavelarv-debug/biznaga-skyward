@@ -417,6 +417,25 @@ static void mapaDeLuzEsfera() {
     VER(peor <= 6, "difiere hasta %d", peor);
 }
 
+// Paleta en MEM2 (los iconos del HUD): la dirección lleva 24 bits, no 21.
+static void paletaMem2() {
+    puts("paleta en MEM2");
+    limpiar();
+    uvSi();
+    static std::vector<u8> mem2(4u << 20);
+    tuna_gx_set_memory(ram.data(), u32(ram.size()), mem2.data(), u32(mem2.size()));
+    const u32 dir = 0x90000, pal = 0x2A0800;
+    for (int i = 0; i < 64; i++) ram[dir + i] = 5;
+    ram[pal + 10] = 0xF8, ram[pal + 11] = 0x00;    // la misma dirección en MEM1: rojo
+    mem2[pal + 10] = 0x07, mem2[pal + 11] = 0xE0;  // verde
+    bp(0x64, (0x10000000 | pal) >> 5), bp(0x65, 0 | 1 << 10);
+    tex(0, dir, 8, 8, 9, 0, 1 << 10), quadUv(0, 0, 32, 32);
+    copiaXfb();
+    auto im = cuadroListo();
+    VER(cerca(im.en(16, 16), 0x00FF00), "salió %02x%02x%02x", im.en(16, 16)[0], im.en(16, 16)[1], im.en(16, 16)[2]);
+    tuna_gx_set_memory(ram.data(), u32(ram.size()), nullptr, 0);
+}
+
 // Salto de dibujo: el cuadro marcado no llega a la GPU y el siguiente sale bien.
 static void cuadroDescartado() {
     puts("cuadro sin dibujar: se queda la imagen anterior");
@@ -970,6 +989,7 @@ int main(int argc, char** argv) {
     matrizPorVertice();
     mapaDeLuzEsfera();
     cuadroDescartado();
+    paletaMem2();
     for (float e : {1.f, .9f}) reposicionEstrecha(e);
     franja();
     formatosEfb();

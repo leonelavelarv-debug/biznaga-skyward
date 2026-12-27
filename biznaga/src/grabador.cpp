@@ -1198,7 +1198,9 @@ void grabarCopia(u32 ctrl) {
 }
 
 void cargarPaleta(u32 reg) {
-    const u32 dir = (gx.bp[0x64] & 0x1FFFFF) << 5, dst = (reg & 0x3FF) << 9, n = (reg >> 10 & 0x7FF) * 32;
+    // 24 bits como en la Wii: con los 21 de GameCube, las paletas de MEM2 (los
+    // iconos del HUD) salían de otro sitio.
+    const u32 dir = (gx.bp[0x64] & 0xFFFFFF) << 5, dst = (reg & 0x3FF) << 9, n = (reg >> 10 & 0x7FF) * 32;
     if (0x80000 + dst + n > sizeof gx.tmem) return;
     if (const u8* p = memoria.ver(dir, n)) memcpy(gx.tmem + 0x80000 + dst, p, n);
     ensuciar(S_TEX);

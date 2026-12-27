@@ -64,6 +64,17 @@ solo mira la GPU.
 - Subir varias texturas nuevas en un mismo dibujo dejaba la unidad 0 con la última.
   Afectaba a los videos, que estrenan tres por cuadro.
 
+## Iconos del HUD y eco del sonido (0.2.1)
+
+- **Iconos con colores rotos** (la rupia, el botón +). Son texturas con paleta, y su
+  dirección se cortaba a los 21 bits de GameCube. En la Wii son 24: lo que estaba en
+  MEM2 se leía de otro sitio.
+- **Eco.** `AXFXReverbStdExpCallback` era lo que más gastaba en el hilo del juego (4 %).
+  `tuna_eco.h` hace lo mismo por tandas de 96 muestras, con vectores. Resultado
+  idéntico bit a bit en 300 configuraciones al azar.
+- El registro separa la escena, el HUD, los huesos y el resto de cada paso, y el perfil
+  ya nombra las funciones débiles (antes salían como `TunaSSLanguage`).
+
 ## Velocidad: salto de dibujo (0.2.0)
 
 La 0.1.9 en la consola: 13,7 fps de mediana con el hilo del juego al 98 %. El juego
@@ -74,7 +85,8 @@ avanza un paso por imagen, así que a 14 fps va a menos de la mitad de su veloci
   segundo a cambio de menos imágenes. A 30 no salta nada. Los eventos, el sonido y la
   lógica corren todos los pasos. `BIZNAGA_SALTO=0` o L3 + R3 a la vez lo apagan.
   En la simulación, un paso de 35 ms de lógica y 38 de imagen pasa de 13,6 a 18,2
-  pasos por segundo, con 9,2 imágenes. Falta la medida de la consola. Si el
+  pasos por segundo, con 9,2 imágenes. En la consola, 20,6 pasos de mediana (de 12 a
+  30) y unas 10 imágenes. Si el
   registro dice «se descarta desde el bucle», el compilador integró `drawBefore` en
   quien la llama: el salto funciona igual y ahorra un poco menos.
 - **Vía rápida de comandos.** El runtime escribe cada dato gráfico directo en el búfer

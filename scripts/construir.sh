@@ -70,6 +70,16 @@ if [ "$CAMINO" = rapido ]; then
 else
   python3 "$REPO/plataforma/runtime/listas.py" "$LISTAS" --symbols "$SIMB" || echo "sigo sin ese cambio"
 fi
+# El eco del sonido, por tandas (plataforma/runtime/eco.py). Igual que arriba.
+ECO="$WS/$RT/src/hle/audio/ax_effects.cpp"
+if [ "$CAMINO" = rapido ]; then
+  if python3 "$REPO/plataforma/runtime/eco.py" "$ECO" -o "$SALIDA/ax_effects.cpp"; then
+    touch "$SALIDA/ax_effects.cpp"
+    MONTA+=(-v "$SALIDA/ax_effects.cpp:$ECO:ro")
+  fi
+else
+  python3 "$REPO/plataforma/runtime/eco.py" "$ECO" || echo "sigo sin ese cambio"
+fi
 # Dirección del decodificador de video en este disco, solo si está confirmada.
 THP=$([ -f "$SIMB" ] && grep -v "puerto:" "$SIMB" | sed -n 's/^THPVideoDecode = \.text:0x\([0-9A-Fa-f]\{8\}\);.*/\1/p' | tr a-f A-F | head -1 || true)
 THP="${THP:-00000000}"
@@ -81,13 +91,14 @@ dir_de() {
 }
 D_LISTA=$(dir_de drawBefore__3d2dFv); D_BUCLE=$(dir_de mainLoop__10fManager_cFv)
 D_PARO=$(dir_de m_StopProcInf__10fManager_c); D_MATRIZ=$(dir_de PSMTXConcat)
-echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ"
+D_ESCENA=$(dir_de someGfxThingCallback__9dScGame_cFv); D_HUESOS=$(dir_de calcWorld__3m3dFi)
+echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ | medidas: $D_ESCENA $D_HUESOS"
 find "$REPO/biznaga" -type f -exec touch {} +   # más nuevos que los objetos clonados
 mkdir -p "$SALIDA"
 aviso "compilando"; date
 docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/build" -v "$SALIDA:/salida" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
-  -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" \
+  -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" \
   -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
   set -eo pipefail
   J=${JOBS:-$(nproc)}
@@ -98,6 +109,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
         -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld-18 -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld-18 \
         -DMKW_TUNA_GX=ON -DMKW_BUILD_PRODUCTS=ON -DMKW_AARCH64_CPU=cortex-a53 -DTUNA_GX_DIR="$GX" -DBIZNAGA_THP_DIR="$THP" \
         -DBIZNAGA_LISTA_DIR="$D_LISTA" -DBIZNAGA_BUCLE_DIR="$D_BUCLE" -DBIZNAGA_PARO_DIR="$D_PARO" -DBIZNAGA_MATRIZ_DIR="$D_MATRIZ" \
+        -DBIZNAGA_ESCENA_DIR="$D_ESCENA" -DBIZNAGA_HUESOS_DIR="$D_HUESOS" \
         -DMKW_ENABLE_OPENXR=OFF -DMKW_ENABLE_VOICECHAT=OFF -DMKW_TRANSLATED_COMPILE_JOBS=$SJ \
         -DMKW_GENERATED_DIR="$WS/$GEN" -DMKW_TRANSLATED_SHARD_MANIFEST="$WS/$GEN/build_shards/shards.cmake" > /salida/cmake.log 2>&1 \
         || { tail -25 /salida/cmake.log; exit 1; }
@@ -121,7 +133,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   cp "$BIN" /salida/biznagaskyward
   grep -qa "video THP nativo" "$BIN" && echo "video del juego: decodificador nativo" || echo "aviso: el video sigue con el decodificador traducido (lento)"
   # Nombres de las funciones para BIZNAGA_PERFIL=1
-  llvm-nm-18 -n --defined-only "$BIN" | sed -n "s/^0*\([0-9a-f]\{1,16\}\) [tT] \([^$].*\)/\1 \2/p" > /salida/simbolos.txt || true
+  llvm-nm-18 -n --defined-only "$BIN" | sed -n "s/^0*\([0-9a-f]\{1,16\}\) [tTwWvV] \([^$].*\)/\1 \2/p" > /salida/simbolos.txt || true
   for f in dsp_coef.bin cacert.pem; do [ -f "$D/$f" ] && cp "$D/$f" /salida/; done
   [ -d "$D/wii_bootstrap" ] && rm -rf /salida/wii_bootstrap && cp -r "$D/wii_bootstrap" /salida/
   mkdir -p /salida/ayuda-mpls

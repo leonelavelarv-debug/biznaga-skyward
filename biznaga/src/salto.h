@@ -32,6 +32,8 @@ struct Salto {
 struct CuentaPasos {
     std::atomic<u32> pasos{0}, saltos{0}, dibujados{0};
     std::atomic<long long> nsConLista{0}, nsSinLista{0}, nsDibujo{0};
+    // La escena 3D (con y sin nada que dibujar) y el cálculo de huesos.
+    std::atomic<long long> nsEscena{0}, nsEscenaVacia{0}, nsHuesos{0};
 };
 extern CuentaPasos cuentaPasos;
 extern std::atomic<int> saltoActivo;  // -1: aún sin leer BIZNAGA_SALTO

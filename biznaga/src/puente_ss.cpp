@@ -24,6 +24,12 @@ using namespace bz;
 #ifndef BIZNAGA_MATRIZ_DIR
 #define BIZNAGA_MATRIZ_DIR 00000000
 #endif
+#ifndef BIZNAGA_ESCENA_DIR
+#define BIZNAGA_ESCENA_DIR 00000000
+#endif
+#ifndef BIZNAGA_HUESOS_DIR
+#define BIZNAGA_HUESOS_DIR 00000000
+#endif
 #ifndef BIZNAGA_PARO
 #define BIZNAGA_PARO 0
 #endif
@@ -90,6 +96,22 @@ extern "C" void DESVIO(BIZNAGA_LISTA_DIR)(CpuContext* c) {
     REAL(BIZNAGA_LISTA_DIR)(c);
     cuentaPasos.nsDibujo += ahoraNs() - t0, cuentaPasos.dibujados++;
 }
+#ifdef BIZNAGA_CON_ESCENA
+// Solo miden: la escena 3D va aparte de drawBefore(), en una función que el juego
+// registra, y m3d::calcWorld() coloca los huesos después de mover.
+extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_ESCENA_DIR);
+extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_HUESOS_DIR);
+extern "C" void DESVIO(BIZNAGA_ESCENA_DIR)(CpuContext* c) {
+    const long long t0 = ahoraNs();
+    REAL(BIZNAGA_ESCENA_DIR)(c);
+    (imagenSobra ? cuentaPasos.nsEscenaVacia : cuentaPasos.nsEscena) += ahoraNs() - t0;
+}
+extern "C" void DESVIO(BIZNAGA_HUESOS_DIR)(CpuContext* c) {
+    const long long t0 = ahoraNs();
+    REAL(BIZNAGA_HUESOS_DIR)(c);
+    cuentaPasos.nsHuesos += ahoraNs() - t0;
+}
+#endif
 // fManager_c::mainLoop(): crea, mueve y apunta los actores. El juego tiene su
 // propia bandera para no apuntarlos, y él nunca la enciende.
 extern "C" void DESVIO(BIZNAGA_BUCLE_DIR)(CpuContext* c) {
