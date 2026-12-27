@@ -8,6 +8,8 @@ arrancar. La versión heredada de Mario Kart las dejaba vacías si no encontraba
 alguna de sus variables del SDK, y no rellenaba la longitud a 32 bytes como el
 SDK. Esta guarda su estado en el propio runtime y solo usa `__GXData`.
 
+También deja las escrituras sueltas de comandos en una sola llamada.
+
 Se puede correr las veces que haga falta; solo escribe si algo cambia.
 """
 import argparse
@@ -73,7 +75,41 @@ extern "C" uint32_t GX__EndDisplayList_80172eb4() {
 '''
 
 
+PIPE_VIEJO = """void pipeWrite(uint32_t val, uint32_t sizeBytes) {
+    if (sDl.active) {
+"""
+# Miles de escrituras por cuadro, casi todas de 1 a 4 bytes: si hay sitio, se
+# escriben aquí mismo. `tope` es nulo hasta que Biznaga arranca.
+PIPE_NUEVO = """void pipeLento(uint32_t val, uint32_t sizeBytes);
+__attribute__((always_inline)) inline void pipeWrite(uint32_t val, uint32_t sizeBytes) {
+    if (__builtin_expect(!sDl.active && tuna_gx_libre < tuna_gx_tope, 1)) {
+        uint8_t* const p = tuna_gx_libre;
+        if (sizeBytes == 1) {
+            *p = static_cast<uint8_t>(val);
+            tuna_gx_libre = p + 1;
+        } else if (sizeBytes == 2) {
+            const uint16_t v = __builtin_bswap16(static_cast<uint16_t>(val));
+            std::memcpy(p, &v, 2);
+            tuna_gx_libre = p + 2;
+        } else {
+            const uint32_t v = __builtin_bswap32(val);
+            std::memcpy(p, &v, 4);
+            tuna_gx_libre = p + 4;
+        }
+        return;
+    }
+    pipeLento(val, sizeBytes);
+}
+__attribute__((noinline)) void pipeLento(uint32_t val, uint32_t sizeBytes) {
+    if (sDl.active) {
+"""
+
+
 def cambiar(texto, symbols):
+    if "tuna_gx_libre" not in texto:
+        if texto.count(PIPE_VIEJO) != 1:
+            raise ValueError("no encuentro pipeWrite")
+        texto = texto.replace(PIPE_VIEJO, PIPE_NUEVO)
     if MARCA not in texto:
         for nombre, nuevo in (("BeginDisplayList_80172e00", INICIO), ("EndDisplayList_80172eb4", FIN)):
             rx = re.compile(r'extern "C" \w+ GX__' + nombre + r'\(.*?\n}\n(?=PPC_NATIVE_OVERRIDE)', re.S)

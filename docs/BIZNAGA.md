@@ -64,6 +64,27 @@ solo mira la GPU.
 - Subir varias texturas nuevas en un mismo dibujo dejaba la unidad 0 con la última.
   Afectaba a los videos, que estrenan tres por cuadro.
 
+## Velocidad: salto de dibujo (0.2.0)
+
+La 0.1.9 en la consola: 13,7 fps de mediana con el hilo del juego al 98 %. El juego
+avanza un paso por imagen, así que a 14 fps va a menos de la mitad de su velocidad.
+
+- **Salto de dibujo** (`salto.cpp`, `puente_ss.cpp`). Con retraso, uno de cada dos
+  pasos como mucho mueve el juego sin apuntar ni mandar su imagen. Más pasos por
+  segundo a cambio de menos imágenes. A 30 no salta nada. Los eventos, el sonido y la
+  lógica corren todos los pasos. `BIZNAGA_SALTO=0` o L3 + R3 a la vez lo apagan.
+  En la simulación, un paso de 35 ms de lógica y 38 de imagen pasa de 13,6 a 18,2
+  pasos por segundo, con 9,2 imágenes. Falta la medida de la consola. Si el
+  registro dice «se descarta desde el bucle», el compilador integró `drawBefore` en
+  quien la llama: el salto funciona igual y ahorra un poco menos.
+- **Vía rápida de comandos.** El runtime escribe cada dato gráfico directo en el búfer
+  de Biznaga, sin llamar a una función (`listas.py` cambia `pipeWrite`).
+- **Matrices** (`matrices.h`). `PSMTXConcat` va con NEON sobre la memoria del juego,
+  incluida la caché bloqueada.
+
+El registro lleva una línea nueva, `pasos:`, con la velocidad real del juego y lo que
+cuesta un paso con imagen y sin ella.
+
 ## Mapas de luz: ondas y granulado (0.1.9)
 
 Las ondas de la estatua y el pelo, y el granulado que la 0.1.8 dejó en los personajes,

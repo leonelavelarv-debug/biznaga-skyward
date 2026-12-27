@@ -64,6 +64,10 @@ void ponerBp(u32 v) {
         gx.bpMascara = v & 0xFFFFFF;
         return;
     }
+    if (r == 0xFF) {  // no existe en la Wii: lo manda saltarDibujo()
+        descartarCuadro();
+        return;
+    }
     const u32 viejo = gx.bp[r], nuevo = (viejo & ~gx.bpMascara) | (v & 0xFFFFFF & gx.bpMascara);
     gx.bpMascara = 0xFFFFFF;
     switch (r) {
@@ -179,10 +183,15 @@ fin:
 // hacía la GPU de la Wii. tuna_gx_flush() espera a que todo esté leído: el
 // runtime lo llama en GXFlush, GXDrawDone y GXCopyDisp, que es cuando el juego
 // puede volver a tocar los datos que ya mandó. BIZNAGA_HILO_GX=0 lo apaga.
+extern "C" {
+uint8_t* tuna_gx_libre = nullptr;
+uint8_t* tuna_gx_tope = nullptr;
+}
 namespace {
 constexpr size_t kFifo = 8u << 20, kEntrega = 12u << 10;
 bz::u8* fifo;
-size_t lleno;                       // solo el hilo del juego
+// Lo escrito acaba en tuna_gx_libre. El runtime escribe ahí directamente
+// mientras no llegue a tuna_gx_tope, donde toca entregar o hacer sitio.
 size_t entregado;                   // copia propia de `publicado`
 std::atomic<size_t> publicado{0};   // hasta dónde puede leer el lector
 std::atomic<bz::u32> aviso{0};
@@ -190,6 +199,13 @@ std::atomic<bool> quiere{false};    // el juego espera el turno
 std::mutex& turno = *new std::mutex;  // protege `leido` y todo el grabador
 size_t leido;
 bool hayLector, vaciando;
+inline size_t lleno() { return size_t(tuna_gx_libre - fifo); }
+// Solo el hilo del juego, y siempre que cambie `libre` a saltos o `entregado`.
+inline void ponerLleno(size_t n) {
+    tuna_gx_libre = fifo + n;
+    const size_t fin = kFifo - 8;
+    tuna_gx_tope = fifo + (hayLector ? std::min(fin, entregado + kEntrega) : fin);
+}
 
 // Con el turno tomado: interpreta lo que haya hasta `hasta`.
 bool leerHasta(size_t hasta) {
@@ -218,17 +234,18 @@ void vaciar() {
     if (!fifo || vaciando) return;
     static bz::u64 ultimo = 0;
     vaciando = true;
-    if (lleno) {
+    if (lleno()) {
         const long long t0 = bz::ahoraNs();
         quiere.store(true, std::memory_order_release);
         {
             std::lock_guard<std::mutex> l(turno);
-            leerHasta(lleno);  // lo que falte lo hace este hilo
+            leerHasta(lleno());  // lo que falte lo hace este hilo
             bz::cerrarCorrida();  // las corridas apuntan a este búfer
-            memmove(fifo, fifo + leido, lleno - leido);
-            lleno -= leido, leido = 0;
-            entregado = lleno;
-            publicado.store(lleno, std::memory_order_release);
+            const size_t queda = lleno() - leido;
+            memmove(fifo, fifo + leido, queda);
+            leido = 0, entregado = queda;
+            ponerLleno(queda);
+            publicado.store(queda, std::memory_order_release);
         }
         quiere.store(false, std::memory_order_release);
         bz::sumarEsperaGx(bz::ahoraNs() - t0);
@@ -238,26 +255,31 @@ void vaciar() {
     vaciando = false;
 }
 inline void entregar() {
-    if (lleno - entregado < kEntrega || !hayLector) return;
-    entregado = lleno;
-    publicado.store(lleno, std::memory_order_release);
+    if (lleno() - entregado < kEntrega || !hayLector) return;
+    entregado = lleno();
+    ponerLleno(entregado);
+    publicado.store(entregado, std::memory_order_release);
     aviso.fetch_add(1, std::memory_order_release);
     aviso.notify_one();
 }
 void hacerSitio(size_t n) {
     vaciar();
-    if (lleno + n <= kFifo) return;
+    if (lleno() + n <= kFifo - 8) return;
     bz::registro("comando mayor que la FIFO: se descarta");
     std::lock_guard<std::mutex> l(turno);
-    lleno = leido = entregado = 0, publicado.store(0);
+    leido = entregado = 0, ponerLleno(0), publicado.store(0);
+}
+template <class T>
+__attribute__((noinline)) void escribirLento(T v) {
+    if (!fifo) return;
+    if (lleno() + sizeof v > kFifo - 8) hacerSitio(sizeof v);
+    memcpy(tuna_gx_libre, &v, sizeof v), tuna_gx_libre += sizeof v;
+    entregar();
 }
 template <class T>
 inline void escribirValor(T v) {
-    if (__builtin_expect(lleno + sizeof v > kFifo, 0)) hacerSitio(sizeof v);
-    if (__builtin_expect(!fifo, 0)) return;
-    memcpy(fifo + lleno, &v, sizeof v);
-    lleno += sizeof v;
-    entregar();
+    if (__builtin_expect(tuna_gx_libre >= tuna_gx_tope, 0)) return escribirLento(v);
+    memcpy(tuna_gx_libre, &v, sizeof v), tuna_gx_libre += sizeof v;
 }
 }  // namespace
 
@@ -266,8 +288,9 @@ void tuna_gx_set_memory(uint8_t* m1, uint32_t t1, uint8_t* m2, uint32_t t2) { bz
 void tuna_gx_init(void) {
     if (fifo) return;
     fifo = static_cast<bz::u8*>(malloc(kFifo));
-    if (!bz::opcion("BIZNAGA_HILO_GX", 1)) return;
-    hayLector = true;
+    hayLector = bz::opcion("BIZNAGA_HILO_GX", 1);
+    ponerLleno(0);
+    if (!hayLector) return;
     std::thread(lector).detach();
     // Al salir, que el lector no toque objetos ya destruidos.
     atexit([] { turno.lock(); });
@@ -279,9 +302,9 @@ void tuna_gx_pipe_f32(float v) { tuna_gx_pipe_u32(bz::comoU32(v)); }
 void tuna_gx_pipe_bytes(const uint8_t* d, size_t n) {
     while (n) {
         const size_t k = n < 65536 ? n : 65536;
-        if (lleno + k > kFifo) hacerSitio(k);
         if (!fifo) return;
-        memcpy(fifo + lleno, d, k), lleno += k;
+        if (lleno() + k > kFifo - 8) hacerSitio(k);
+        memcpy(tuna_gx_libre, d, k), tuna_gx_libre += k;
         entregar();
         d += k, n -= k;
     }

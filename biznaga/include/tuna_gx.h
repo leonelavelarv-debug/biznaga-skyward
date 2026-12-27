@@ -8,6 +8,9 @@ extern "C" {
 #endif
 void tuna_gx_set_memory(uint8_t* mem1, uint32_t mem1Size, uint8_t* mem2, uint32_t mem2Size);
 void tuna_gx_init(void);
+// Vía rápida: mientras libre < tope hay sitio para 4 bytes en `libre`.
+extern uint8_t* tuna_gx_libre;
+extern uint8_t* tuna_gx_tope;
 void tuna_gx_pipe_u8(uint8_t v);
 void tuna_gx_pipe_u16(uint16_t v);
 void tuna_gx_pipe_u32(uint32_t v);

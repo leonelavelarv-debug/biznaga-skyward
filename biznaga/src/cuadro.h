@@ -159,6 +159,8 @@ void cerrarCorrida();
 void grabarCopia(u32 control);
 void cargarPaleta(u32 reg);
 void finDeCuadro();
+// El cuadro en curso no se enseña: el juego no lo dibujó (salto.h).
+void descartarCuadro();
 void ensuciar(u32 bits);
 u32 tamVertice(int vat);
 u64 cuadroEnGrabacion();

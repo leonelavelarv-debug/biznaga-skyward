@@ -73,11 +73,21 @@ fi
 # Dirección del decodificador de video en este disco, solo si está confirmada.
 THP=$([ -f "$SIMB" ] && grep -v "puerto:" "$SIMB" | sed -n 's/^THPVideoDecode = \.text:0x\([0-9A-Fa-f]\{8\}\);.*/\1/p' | tr a-f A-F | head -1 || true)
 THP="${THP:-00000000}"
+# Lo mismo para el salto de dibujo y las matrices nativas: 00000000 los deja fuera.
+dir_de() {
+  local d=""
+  [ -f "$SIMB" ] && d=$(grep -v "puerto:" "$SIMB" | sed -n "s/^$1 = \\.[a-z0-9]*:0x\\([0-9A-Fa-f]\\{8\\}\\);.*/\\1/p" | tr a-f A-F | head -1 || true)
+  echo "${d:-00000000}"
+}
+D_LISTA=$(dir_de drawBefore__3d2dFv); D_BUCLE=$(dir_de mainLoop__10fManager_cFv)
+D_PARO=$(dir_de m_StopProcInf__10fManager_c); D_MATRIZ=$(dir_de PSMTXConcat)
+echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ"
 find "$REPO/biznaga" -type f -exec touch {} +   # más nuevos que los objetos clonados
 mkdir -p "$SALIDA"
 aviso "compilando"; date
 docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/build" -v "$SALIDA:/salida" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
+  -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" \
   -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
   set -eo pipefail
   J=${JOBS:-$(nproc)}
@@ -87,6 +97,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
         -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
         -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld-18 -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld-18 \
         -DMKW_TUNA_GX=ON -DMKW_BUILD_PRODUCTS=ON -DMKW_AARCH64_CPU=cortex-a53 -DTUNA_GX_DIR="$GX" -DBIZNAGA_THP_DIR="$THP" \
+        -DBIZNAGA_LISTA_DIR="$D_LISTA" -DBIZNAGA_BUCLE_DIR="$D_BUCLE" -DBIZNAGA_PARO_DIR="$D_PARO" -DBIZNAGA_MATRIZ_DIR="$D_MATRIZ" \
         -DMKW_ENABLE_OPENXR=OFF -DMKW_ENABLE_VOICECHAT=OFF -DMKW_TRANSLATED_COMPILE_JOBS=$SJ \
         -DMKW_GENERATED_DIR="$WS/$GEN" -DMKW_TRANSLATED_SHARD_MANIFEST="$WS/$GEN/build_shards/shards.cmake" > /salida/cmake.log 2>&1 \
         || { tail -25 /salida/cmake.log; exit 1; }

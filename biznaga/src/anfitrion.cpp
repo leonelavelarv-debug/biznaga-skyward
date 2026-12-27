@@ -22,6 +22,7 @@
 #include "efectos.h"
 #include "perfil.h"
 #include "pintor.h"
+#include "salto.h"
 #include "thp.h"
 #include "tuna_gx.h"
 #include "tuna_host.h"
@@ -408,6 +409,14 @@ int tuna_host_run(volatile int* done) {
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_QUIT) salir.store(1);
             if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F12) pideCaptura.store(1);
+            // L3 y R3 a la vez: enciende o apaga el salto de dibujo.
+            if (ev.type == SDL_CONTROLLERBUTTONDOWN || ev.type == SDL_CONTROLLERBUTTONUP) {
+                static bool l3, r3;
+                const bool baja = ev.type == SDL_CONTROLLERBUTTONDOWN;
+                if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) l3 = baja;
+                if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) r3 = baja;
+                if (l3 && r3) l3 = r3 = false, saltoCambiar();
+            }
             if (cbEvento) cbEvento(&ev, usuEvento);
         }
         if (cbMando) cbMando(usuMando);
@@ -438,11 +447,12 @@ int tuna_host_run(volatile int* done) {
             continue;
         }
         presentar(!esNegro && hay ? &pintor().pantalla() : nullptr);
-        // BIZNAGA_FOTOS=1: una captura cada diez segundos, hasta 30.
+        // BIZNAGA_FOTOS=1: una captura cada medio minuto, hasta 30.
         static int fotos = opcion("BIZNAGA_FOTOS", 0) ? 30 : 0;
         if (nuevo && t1 - tLog >= 10) {
             luz = brillo(), negroAhora = esNegro;
-            if (fotos > 0) fotos--, pideCaptura.store(1);
+            static unsigned turno = 0;
+            if (fotos > 0 && turno++ % 3 == 0) fotos--, pideCaptura.store(1);
         }
         if (pideCaptura.exchange(0)) capturar(ultimo.get());
         ultimo.reset();
@@ -480,6 +490,13 @@ int tuna_host_run(volatile int* done) {
             pintor().shaders(sl, se, sp);
             registro("shaders: %u listos, %u en espera, %u preparados por adelantado | brillo de la pantalla %d de 255%s", sl, se, sp, luz,
                      negroAhora ? " (el juego pide pantalla negra)" : "");
+            if (const u32 pasos = cuentaPasos.pasos.exchange(0)) {
+                const u32 sal = cuentaPasos.saltos.exchange(0), dib = cuentaPasos.dibujados.exchange(0);
+                const double con = double(cuentaPasos.nsConLista.exchange(0)) * 1e-6, sin = double(cuentaPasos.nsSinLista.exchange(0)) * 1e-6;
+                registro("pasos: %.1f/s de 30 (%.0f %% de velocidad) | salto %s, %u de %u imágenes | un paso: mover y apuntar %.1f ms, solo mover %.1f, mandar el dibujo %.1f",
+                         pasos / dt, pasos / dt / .2997, saltoEncendido() ? "encendido" : "apagado", sal, pasos,
+                         pasos > sal ? con / (pasos - sal) : 0., sal ? sin / sal : 0., dib ? double(cuentaPasos.nsDibujo.exchange(0)) * 1e-6 / dib : 0.);
+            }
             if (const u32 v = thpCuadros.exchange(0)) registro("video: %.1f cuadros/s, %.1f ms cada uno", v / dt, double(thpNs.exchange(0)) * 1e-6 / v);
             registro("%s", usoCpu(dt).c_str());
             perfilInforme(dt);

@@ -1204,12 +1204,25 @@ void cargarPaleta(u32 reg) {
     ensuciar(S_TEX);
 }
 
+namespace {
+bool descartar = false;
+}
+void descartarCuadro() { descartar = true; }
 void finDeCuadro() {
     cerrarCorrida();
     if (cuadro->ops.empty()) return;
     cuadro->numero = numero;
     numero++;
-    cuadro = cola.publicar(std::move(cuadro));
+    if (descartar) {
+        // Se queda en pantalla la imagen anterior. Lo que copiara a textura no
+        // existe en la GPU: que nadie lo busque ahí.
+        descartar = false;
+        for (const Copia& c : cuadro->copias)
+            if (!c.xfb) copiasVivas.erase(c.destino << 5);
+        cuadro->limpiar();
+    } else {
+        cuadro = cola.publicar(std::move(cuadro));
+    }
     bloques.clear();
     clavesCuadro.clear();
     act.luz = ~0u;
@@ -1230,5 +1243,6 @@ void reiniciarGrabador() {
     sucio = S_TODO;
     lecturaLista = 0;
     gx = EstadoGx{};
+    descartar = false;
 }
 }  // namespace bz

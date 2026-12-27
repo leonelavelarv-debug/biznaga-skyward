@@ -7,14 +7,14 @@ cero para su Mali-G31.
 No contiene código, datos ni imágenes de Nintendo. Todo sale de tu propio
 disco, en tu PC, y ahí se queda.
 
-## Estado (0.1.9)
+## Estado (0.2.0)
 
 | Parte | Estado |
 |---|---|
-| Biznaga: comandos GX → OpenGL ES 3.2 | Corre en la RG35XX H, menús y mundo abierto incluidos (0.1.3: 10-24 fps) |
+| Biznaga: comandos GX → OpenGL ES 3.2 | Corre en la RG35XX H, menús y mundo abierto incluidos (0.1.9: 14 fps de mediana, de 8 a 27) |
 | Video THP | Decodificador propio: 4 ms por cuadro en la consola |
 | Enganche con el runtime | El runtime de WiiCompiled compila (x86) con Biznaga y no falta ningún símbolo |
-| Juego completo con Biznaga | SOUE01 se puede jugar; el hilo del juego es el freno |
+| Juego completo con Biznaga | SOUE01 se puede jugar; el hilo del juego es el freno. 0.2.0 añade el salto de dibujo (L3+R3), sin medir aún en la consola |
 | Lógica del juego, SOUP01 | La misma traducción que ya arranca en tuna-skyward |
 | Lógica del juego, SOUE01 | Traducida y arrancada en la consola |
 

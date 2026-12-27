@@ -417,6 +417,22 @@ static void mapaDeLuzEsfera() {
     VER(peor <= 6, "difiere hasta %d", peor);
 }
 
+// Salto de dibujo: el cuadro marcado no llega a la GPU y el siguiente sale bien.
+static void cuadroDescartado() {
+    puts("cuadro sin dibujar: se queda la imagen anterior");
+    limpiar();
+    quad(0, 0, 100, 100, 0xFF0000FF), copiaXfb();
+    VER(cerca(cuadroListo().en(50, 50), 0xFF0000), "el primero");
+    const u64 n = tuna_gx_recording_frame();
+    bp(0xFF, 1);  // lo que manda puente_ss.cpp
+    quad(0, 0, 100, 100, 0x00FF00FF), copiaTex(0, 0, 64, 64, 0x90000, 6, false), copiaXfb();
+    tuna_gx_flush();
+    VER(cola.pendientes() == 0, "llegaron %d a la cola", cola.pendientes());
+    VER(tuna_gx_recording_frame() == n + 1, "el paso del juego cuenta igual");
+    quad(0, 0, 100, 100, 0x0000FFFF), copiaXfb();
+    VER(cerca(cuadroListo().en(50, 50), 0x0000FF), "el siguiente");
+}
+
 // Una reposición de pantalla más estrecha que lo guardado se completa.
 static void reposicionEstrecha(float esc) {
     printf("reposición de pantalla encogida, escala %.0f %%\n", double(esc * 100));
@@ -953,6 +969,7 @@ int main(int argc, char** argv) {
     pielYEnvmap();
     matrizPorVertice();
     mapaDeLuzEsfera();
+    cuadroDescartado();
     for (float e : {1.f, .9f}) reposicionEstrecha(e);
     franja();
     formatosEfb();

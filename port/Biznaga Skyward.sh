@@ -47,6 +47,7 @@ done
 ID=$(disco_id "$DATA")
 [ "$ID" = "$JUEGO" ] || falla "Este ejecutable es para el disco $JUEGO (el tuyo es '$ID')."
 echo "disco: $ID en $DATA"
+echo "núcleo $(uname -r), páginas grandes: $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo no), $(awk '/MemTotal|MemAvailable|SwapTotal/ {printf "%s %d MB  ", $1, $2/1024}' /proc/meminfo)"
 BIN="$GAMEDIR/biznagaskyward"
 chmod +x "$BIN" "$GAMEDIR/ayuda-mpls/visor" 2>/dev/null
 [ -x "$BIN" ] || falla "Falta el ejecutable biznagaskyward."
