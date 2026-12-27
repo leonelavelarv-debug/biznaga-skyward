@@ -124,10 +124,11 @@ struct Imagen2 {
     int w = 0, h = 0;
     const u8* en(int x, int y) const { return &px[(size_t(y) * w + x) * 4]; }
 };
+inline std::shared_ptr<Cuadro> ultimoCuadro;
 inline Imagen2 cuadroListo() {
     tuna_gx_flush();
     Imagen2 r;
-    while (auto c = cola.tomar()) pintor().pintar(c);
+    while (auto c = cola.tomar()) pintor().pintar(c), ultimoCuadro = c;
     pintor().leer(r.px, r.w, r.h);
     return r;
 }

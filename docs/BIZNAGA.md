@@ -64,6 +64,19 @@ solo mira la GPU.
 - Subir varias texturas nuevas en un mismo dibujo dejaba la unidad 0 con la última.
   Afectaba a los videos, que estrenan tres por cuadro.
 
+## Dos errores de la 0.1.4
+
+- Un canal de color sin luces y con el material en registro se confundía con un canal
+  sin usar, y valía negro con alfa 0. Lo que se mezclaba por alfa no se veía (las
+  franjas negras del 4:3) y lo demás salía negro. EGG usa ese estado para casi todos
+  sus cuadros de pantalla completa.
+- Las copias de dos canales (RG8, GB8 y la profundidad Z16) llegaban con los canales
+  al revés: el primero va en I y el segundo en A. El enfoque leía el byte medio de la
+  profundidad en vez del alto.
+
+Cada captura guarda al lado un `.txt` con los dibujos y copias de ese cuadro, en
+orden, para saber qué pintó cada zona.
+
 ## Límites conocidos
 
 - Las texturas CMPR se expanden a 16 bits: la Mali no lee ese formato. Cocinarlas

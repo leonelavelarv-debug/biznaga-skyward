@@ -109,16 +109,27 @@ u32 sucio = S_TODO;
 // la Wii no se escribe: si el juego pone ahí otra cosa, su huella cambia.
 struct CopiaViva {
     u32 bytes = 0;
-    u64 huellaMem = 0;
+    u32 pasos = 0, huellas[16] = {};
 };
 std::unordered_map<u32, CopiaViva> copiasVivas;
-u64 huellaDispersa(u32 dir, u32 bytes) {
+// Muestras de la memoria que ocuparía la copia (que nunca se escribe ahí): si
+// cambian, la CPU puso otra textura en ese sitio.
+void muestrear(u32 dir, u32 bytes, CopiaViva& c) {
     const u8* p = memoria.ver(dir, bytes);
-    if (!p) return 0;
-    u64 h = bytes;
-    const u32 pasos = 16, salto = bytes > 64 * pasos ? (bytes / pasos) & ~31u : 32;
-    for (u32 i = 0; i < pasos && i * salto + 32 <= bytes; i++) h = huella(p + i * salto, 32, h);
-    return h;
+    c.bytes = bytes, c.pasos = 0;
+    if (!p) return;
+    const u32 salto = bytes > 64 * 16 ? (bytes / 16) & ~31u : 32;
+    for (u32 i = 0; i < 16 && i * salto + 32 <= bytes; i++) c.huellas[c.pasos++] = u32(huella(p + i * salto, 32, bytes));
+}
+bool sigueViva(u32 dir, const CopiaViva& c) {
+    CopiaViva h;
+    muestrear(dir, c.bytes, h);
+    if (h.pasos != c.pasos) return false;
+    u32 distintas = 0;
+    for (u32 i = 0; i < h.pasos; i++) distintas += h.huellas[i] != c.huellas[i];
+    // Una sola zona de 32 bytes puede ser un dato suelto de la CPU (cabeceras
+    // de EGG); la imagen de la GPU sigue siendo la buena.
+    return distintas <= (h.pasos >= 8 ? 1u : 0u);
 }
 
 // -------------------------------------------------------------- vértices --
@@ -902,7 +913,7 @@ void resolverTex() {
         const u32 m0 = gx.bp[0x80 + g], m1 = gx.bp[0x84 + g], im = gx.bp[0x88 + g], dir = (gx.bp[0x94 + g] & 0xFFFFFF) << 5, tl = gx.bp[0x98 + g];
         RefTex r;
         auto cv = copiasVivas.find(dir);
-        if (cv != copiasVivas.end() && huellaDispersa(dir, cv->second.bytes) == cv->second.huellaMem) {
+        if (cv != copiasVivas.end() && sigueViva(dir, cv->second)) {
             r.copia = dir >> 5 | 0x80000000u;
         } else {
             if (cv != copiasVivas.end()) copiasVivas.erase(cv);
@@ -1087,7 +1098,7 @@ void grabarCopia(u32 ctrl) {
         const u32 w = u32(c.origen.x1 - c.origen.x0) >> c.mitad, h = u32(c.origen.y1 - c.origen.y0) >> c.mitad;
         const u32 dir = c.destino << 5;
         const u32 bytes = bytesTextura(c.formato == 9 || c.formato == 10 || c.formato == 7 || c.formato == 8 ? 1 : c.formato >= 11 ? 3 : c.formato, w, h);
-        copiasVivas[dir] = {bytes, huellaDispersa(dir, bytes)};
+        muestrear(dir, bytes, copiasVivas[dir]);
         cuadro->copiasTex++;
         sucio |= S_TEX;
     }

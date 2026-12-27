@@ -1,5 +1,7 @@
 // Hilo de dibujo: ejecuta un Cuadro en la Mali.
 #pragma once
+#include <stdio.h>
+
 #include <memory>
 #include <vector>
 
@@ -26,6 +28,7 @@ struct PlanCuadro {
     u32 desdeHud = 0;
 };
 PlanCuadro planificar(const Cuadro& c);
+void volcar(const Cuadro& c, FILE* f);  // volcado.cpp
 
 // Prueba de cuello de botella (BIZNAGA_SONDA=1).
 enum Sonda : int { SO_NORMAL, SO_SIN_PIXELES, SO_SIN_GEOMETRIA, SO_MEDIA, SO_SIN_COPIAS, SO_SIN_EFECTOS, SO_N };

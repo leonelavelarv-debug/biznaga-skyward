@@ -600,6 +600,136 @@ static void videoThp() {
     }
 }
 
+// Lo que hace EGG con los efectos: guarda la esquina del EFB, dibuja encima y
+// la restaura con un cuadro texturizado de material en registro.
+static void restauraEfb() {
+    puts("zona de trabajo del EFB: guardar, ensuciar y restaurar");
+    limpiar();
+    // SCREEN_VTX_LU: posiciones y coordenadas de un byte, con índice.
+    const u8 lu[8] = {0, 0, 1, 0, 1, 1, 0, 1};
+    memcpy(&ram[0x3000], lu, 8);
+    auto pantalla = [&](bool conTex, u32 material) {
+        cp(0x50, 2u << 9), cp(0x60, conTex ? 2 : 0);
+        cp(0x70, 0u | 0u << 1 | 1u << 21 | 0u << 22 | 1u << 30);
+        cp(0xA0, 0x3000), cp(0xB0, 2), cp(0xA4, 0x3000), cp(0xB4, 2);
+        xf(0x1009, {1}), xf(0x100E, {2u << 7 | 3u << 9, 0, 2u << 7 | 3u << 9, 0});
+        xf(0x100C, {material});
+        xf(0x103F, {conTex ? 1u : 0u}), xf(0x1040, {5 << 7}), xf(0x1018, {60u << 6, 0}), identidad(60);
+        bp(0x00, u32(conTex) | 1 << 4 | 1 << 14);
+        bp(0x28, conTex ? 1u << 6 : 7u);
+        if (conTex) bp(0xC0, tevC({15, 8, 10, 15})), bp(0xC1, tevA({7, 4, 5, 7}));
+        else bp(0xC0, tevC({15, 15, 15, 10})), bp(0xC1, tevA({7, 7, 7, 5}));
+        bp(0x40, 0);
+    };
+    auto cuadroPantalla = [](bool conTex) {
+        b8(0x80), b16(4);
+        for (u8 i = 0; i < 4; i++) {
+            b8(i);
+            if (conTex) b8(i);
+        }
+    };
+    for (int pf : {0, 1}) {
+        limpiar();
+        bp(0x43, u32(pf));
+        vista(0, 0, 608, 456), recorte(0, 0, 608, 456), orto(608, 456);
+        quad(0, 0, 608, 456, 0x4080C0FF);
+        bp(0x41, 0), copiaTex(336, 224, 272, 232, 0x90000, 6, true), bp(0x41, 0x18);
+        vista(336, 224, 608, 456), recorte(336, 224, 304, 304), orto(608, 456);
+        quad(0, 0, 170, 304, 0x00FF00FF);
+        bp(0x41, 0), copiaTex(336, 224, 170, 304, 0xD0000, 6, true), bp(0x41, 0x18);
+        quad(0, 0, 152, 85, 0x000000FF);
+        vista(336, 224, 272, 232), recorte(336, 224, 272, 232), orto(608, 456);
+        matriz(0, {608, 0, 0, 0, 0, 456, 0, 0, 0, 0, 1, 0});
+        pantalla(true, 0xFFFFFFFF);
+        tex(0, 0x90000, 272, 232, 6);
+        cuadroPantalla(true);
+        // Franja lisa con otro color de material.
+        vista(0, 0, 608, 58), recorte(0, 0, 608, 58);
+        // Mezcla por alfa, como las franjas del 4:3: sin alfa no se verían.
+        pantalla(false, 0x204060FF);
+        bp(0x41, 0x18 | 1 | 5 << 5 | 4 << 8);
+        cuadroPantalla(false);
+        copiaXfb(true, 608);
+        auto im = cuadroListo();
+        if (pf == 0) {
+            // La lista del cuadro nombra el guardado y la restauración.
+            char* t = nullptr;
+            size_t n = 0;
+            FILE* f = open_memstream(&t, &n);
+            volcar(*ultimoCuadro, f);
+            fclose(f);
+            VER(strstr(t, "C0 (336,224)-(608,456) -> 004800") && strstr(t, "copia 004800") && strstr(t, "8000") && strstr(t, "PANTALLA"), "volcado:\n%s", t);
+            if (getenv("VER_VOLCADO")) puts(t);
+            free(t);
+        }
+        for (int y : {240, 300, 400, 450})
+            for (int x : {340, 480, 500, 600}) VER(cerca(im.en(x, y), 0x4080C0, 3), "pf %d (%d,%d) %02x%02x%02x", pf, x, y, im.en(x, y)[0], im.en(x, y)[1], im.en(x, y)[2]);
+        VER(cerca(im.en(100, 20), 0x204060, 3), "pf %d franja %02x%02x%02x", pf, im.en(100, 20)[0], im.en(100, 20)[1], im.en(100, 20)[2]);
+    }
+}
+
+// La máscara de enfoque de EGG: la profundidad copiada como Z16 desplaza la
+// búsqueda en una rampa verde (cerca) → rojo (lejos).
+static void mascaraEnfoque(int caso, bool conCopiaPrevia) {
+    limpiar();
+    vista(0, 0, 608, 456), recorte(0, 0, 608, 456), orto(608, 456);
+    colorBorrado(0x000000FF), copiaXfb(true, 608), cuadroListo();
+    bp(0x40, 1 | 7 << 1 | 1 << 4), bp(0x41, 0x18), bp(0x43, 0);
+    quad(0, 0, 304, 456, 0x808080FF, 1 - 0.01f), quad(304, 0, 304, 456, 0x404040FF, 1 - 0.998f);
+    for (int x = 0; x < 64; x++) {  // RGBA8 de 64x2 en bloques de 4x4
+        u8* b = &ram[0xC0000 + x / 4 * 64];
+        for (int y = 0; y < 2; y++) {
+            const int i = y * 4 + x % 4, v = x * 255 / 63;
+            b[i * 2] = 255, b[i * 2 + 1] = u8(v), b[32 + i * 2] = u8(255 - v), b[33 + i * 2] = 0;
+        }
+    }
+    if (conCopiaPrevia) bp(0x41, 0), copiaTex(336, 224, 272, 232, 0x90000, 6, true), bp(0x41, 0x18);
+    bp(0x40, 1 | 7 << 1), bp(0x41, 0), bp(0x43, 3);
+    copiaTex(0, 0, 608, 456, 0x100000, 0xB, true);
+    bp(0x43, 0), bp(0x41, 0x18), bp(0x40, 0);
+    // Material: índice con el mapa 0, rampa en el 2, sin coordenada normal.
+    vista(336, 224, 608, 456), recorte(336, 224, 304, 304);
+    uvSi();
+    bp(0x00, 1 | 1 << 4 | 1 << 16);
+    bp(0x27, 0), bp(0x25, 0);
+    bp(0x28, 2 | 0 << 3 | 1 << 6 | 7 << 7);
+    // Matriz {0, 0.5, 0; 0, 0, 0} con escala -1, o {v/256, v} con escala -2.
+    const int e = (caso ? -1 : -2) + 17;
+    const float m0 = caso ? 0.f : 1.f / 512, m1 = .5f;
+    bp(0x06, u32(int(m0 * 1024)) | u32(e & 3) << 22), bp(0x07, u32(int(m1 * 1024)) | u32(e >> 2 & 3) << 22), bp(0x08, u32(e >> 4 & 3) << 22);
+    bp(0x10, 1 << 9 | 6 << 13 | 6 << 16);
+    tex(0, 0x100000, 608, 456, 3), tex(2, 0xC0000, 64, 2, 6);
+    quadUv(0, 0, 200, 150);
+    bp(0x10, 0), bp(0x00, 1 | 1 << 4);
+    copiaXfb(true, 608);
+    auto im = cuadroListo();
+    VER(im.en(360, 300)[1] > 240 && im.en(360, 300)[0] < 16, "caso %d cerca %02x%02x%02x", caso, im.en(360, 300)[0], im.en(360, 300)[1], im.en(360, 300)[2]);
+    if (caso) VER(im.en(500, 300)[0] > 240 && im.en(500, 300)[1] < 16, "caso %d lejos %02x%02x%02x", caso, im.en(500, 300)[0], im.en(500, 300)[1], im.en(500, 300)[2]);
+    // Los dos bytes de la copia, vistos como IA8: alto en I, medio en A.
+}
+static void copiasDeDosCanales() {
+    puts("copias RG8, GB8 y Z16 leídas como IA8; máscara de enfoque");
+    limpiar();
+    bp(0x43, 0), quad(0, 0, 640, 456, 0x20408060);
+    copiaTex(0, 0, 64, 64, 0x60000, 0xB, false), copiaTex(0, 0, 64, 64, 0x64000, 0xC, false);
+    bp(0x40, 1 | 7 << 1 | 1 << 4), quad(0, 0, 640, 456, 0x20408060, 1 - float(0x123456) / 16777215.f), bp(0x40, 0);
+    bp(0x43, 3), copiaTex(0, 0, 64, 64, 0x68000, 0xB, false), bp(0x43, 0);
+    uvSi();
+    const u32 dir[3] = {0x60000, 0x64000, 0x68000};
+    for (int i = 0; i < 3; i++) {
+        tex(0, dir[i], 64, 64, 3);
+        bp(0xC0, tevC({15, 15, 15, 8})), quadUv(float(i * 80), 0, 32, 32);
+        bp(0xC0, tevC({15, 15, 15, 9})), quadUv(float(i * 80 + 40), 0, 32, 32);
+    }
+    copiaXfb();
+    auto im = cuadroListo();
+    const int I[3] = {0x20, 0x40, 0x12}, A[3] = {0x40, 0x80, 0x34};
+    for (int i = 0; i < 3; i++)
+        VER(abs(im.en(i * 80 + 10, 10)[0] - I[i]) <= 1 && abs(im.en(i * 80 + 50, 10)[0] - A[i]) <= 1, "%d: I %02x A %02x", i, im.en(i * 80 + 10, 10)[0], im.en(i * 80 + 50, 10)[0]);
+    for (int caso : {0, 2})
+        for (bool previa : {false, true}) mascaraEnfoque(caso, previa);
+}
+
 int main(int argc, char** argv) {
     setenv("BIZNAGA_SHADERS_ESPERA", "1", 1);
     setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -619,6 +749,8 @@ int main(int argc, char** argv) {
     colaCuadros();
     efectos();
     anchoDelJuego();
+    restauraEfb();
+    copiasDeDosCanales();
     videoThp();
     const int casos = argc > 1 ? atoi(argv[1]) : 480;
     tevAzar(casos);

@@ -699,7 +699,7 @@ struct Gl {
         switch (q.formato) {
         case 0: case 1: case 8: return i ? 2 : 4;
         case 2: return i ? 3 : 5;
-        case 3: return i ? 3 : q.z ? 11 : 5;  // Z16: medio en I, alto en A
+        case 3: return i ? 3 : q.z ? 11 : 5;  // Z16: alto en I, medio en A
         case 4: return 1;
         case 7: return 6;
         case 9: return 7;
@@ -732,8 +732,9 @@ struct Gl {
         }
         if (sinAlfa) f += "  c.a = 1.0;\n";
         f += "  float y = dot(c.rgb, vec3(0.257, 0.504, 0.098)) + 0.0627451;\n  o = ";
+        // Dos canales vistos como IA8: el primero en I y el segundo en A.
         static const char* s[12] = {"c", "vec4(c.rgb, 1.0)", "vec4(y)", "vec4(y, c.a, 0.0, 1.0)", "vec4(c.r)", "vec4(c.r, c.a, 0.0, 1.0)",
-                                    "vec4(c.a)", "vec4(c.g)", "vec4(c.b)", "vec4(c.g, c.r, 0.0, 1.0)", "vec4(c.b, c.g, 0.0, 1.0)", "vec4(c.g, c.r, 0.0, 1.0)"};
+                                    "vec4(c.a)", "vec4(c.g)", "vec4(c.b)", "vec4(c.r, c.g, 0.0, 1.0)", "vec4(c.g, c.b, 0.0, 1.0)", "vec4(c.r, c.g, 0.0, 1.0)"};
         f += s[modo];
         f += ";\n}\n";
         std::string vs = kVsPlano;

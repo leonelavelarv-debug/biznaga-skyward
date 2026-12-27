@@ -17,6 +17,7 @@
 
 namespace bz {
 
+constexpr unsigned short kMaterialReg = 0x8000;
 struct ClaveTev {
     // Píxel
     u8 etapas = 1, indirectas = 0;
@@ -38,7 +39,7 @@ struct ClaveTev {
     u8 nrm = 0, clr = 0, tmi = 0, paleta = 0;
     u8 uv = 0;              // bit n: hay coordenada n en el vértice
     u8 canales = 0, generadores = 0, proyectada = 0;  // proyectada: bit n
-    u16 canCtrl[4] = {};    // color0, color1, alfa0, alfa1
+    u16 canCtrl[4] = {};    // color0, color1, alfa0, alfa1; kMaterialReg: registro sin luces
     u16 gen[8] = {};        // XF 0x40+n (12 bits) | normaliza << 15
 
     bool operator==(const ClaveTev& o) const { return !memcmp(this, &o, sizeof *this); }

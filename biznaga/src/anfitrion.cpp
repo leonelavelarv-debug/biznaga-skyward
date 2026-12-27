@@ -87,7 +87,7 @@ void presentar(const Pantalla* p) {
 }
 
 // Captura en BMP (se abre en cualquier Windows sin nada más).
-void capturar() {
+void capturar(const Cuadro* c) {
     const int w = anchoP, h = altoP;
     std::vector<u8> px(size_t(w) * h * 4), f(54 + size_t(w) * h * 4);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -108,6 +108,12 @@ void capturar() {
         fwrite(f.data(), 1, f.size(), o);
         fclose(o);
         registro("captura: %s%s", dir.c_str(), n);
+    }
+    // Al lado, qué dibujó ese cuadro y en qué orden.
+    memcpy(strrchr(n, '.'), ".txt", 4);
+    if (FILE* o = c ? fopen((dir + n).c_str(), "w") : nullptr) {
+        volcar(*c, o);
+        fclose(o);
     }
 }
 
@@ -384,6 +390,7 @@ int tuna_host_run(volatile int* done) {
         const bool esNegro = negro.load();
         const double t0 = seg();
         bool nuevo = false;
+        std::shared_ptr<Cuadro> ultimo;
         // Los cuadros intermedios con copias únicas se ejecutan todos; se ve
         // el último.
         for (int i = 0; i < 4; i++) {
@@ -393,6 +400,7 @@ int tuna_host_run(volatile int* done) {
             pintor().pintar(c);
             sGx += double(c->nsGx) * 1e-6;
             nuevo = hay = true;
+            ultimo = std::move(c);
         }
         const double t1 = seg();
         if (!nuevo && esNegro == eraNegro && !pideCaptura.load()) {
@@ -408,7 +416,8 @@ int tuna_host_run(volatile int* done) {
             luz = brillo(), negroAhora = esNegro;
             if (fotos > 0) fotos--, pideCaptura.store(1);
         }
-        if (pideCaptura.exchange(0)) capturar();
+        if (pideCaptura.exchange(0)) capturar(ultimo.get());
+        ultimo.reset();
         SDL_GL_SwapWindow(ventana);
         dibujando.store(0);
         const double t2 = seg();

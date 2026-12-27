@@ -240,7 +240,10 @@ UsoTev simplificar(ClaveTev& k) {
                 clr |= 1 << c;
                 continue;
             }
-            if (!(ctrl & 2)) ctrl &= 1;  // sin luces: solo de dónde sale el material
+            // Sin luces solo importa de dónde sale el material. Del registro no
+            // puede quedar en 0, que significa «canal sin usar» y daba negro
+            // con alfa 0.
+            if (!(ctrl & 2)) ctrl = ctrl & 1 ? 1 : kMaterialReg;
             if (ctrl & 1) clr |= 1 << c;
             if (ctrl & 2) {
                 if (ctrl & 0x40) clr |= 1 << c;
