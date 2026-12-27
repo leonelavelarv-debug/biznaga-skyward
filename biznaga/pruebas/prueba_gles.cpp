@@ -2,6 +2,7 @@
 #include <stdlib.h>
 
 #include <algorithm>
+#include <cmath>
 #include <random>
 #include <string>
 
@@ -324,7 +325,7 @@ static void pielYEnvmap() {
     cp(0x70, 1 | 4 << 1 | 4 << 10 | 1 << 13 | 5 << 14 | 1u << 30);
     for (int i = 0; i < 32; i++) ram[0x30000 + i] = 0;
     for (int y = 0; y < 4; y++) for (int x = 0; x < 8; x++) ram[0x30000 + y * 8 + x] = u8(y * 40 + x * 4);
-    xf(0x103F, {1}), xf(0x1040, {1u << 1 | 1u << 2 | 1u << 7}), xf(0x1012, {1}), xf(0x1050, {0x100 | 0});
+    xf(0x103F, {1}), xf(0x1040, {1u << 1 | 1u << 2 | 1u << 7}), xf(0x1050, {0x100 | 0});
     xf(0x1018, {60u << 6, 0}), identidad(60);
     xff(0x500, {.5f, 0, 0, .75f + .01f, 0, .5f, 0, .25f + .05f, 0, 0, 0, 1});
     bp(0x00, 1 | 1 << 4), bp(0x28, 1 << 6), bp(0xC0, tevC({15, 15, 15, 8})), bp(0xC1, tevA({7, 7, 7, 4}));
@@ -349,10 +350,9 @@ static void matrizPorVertice() {
         // Índice para la coordenada 1; posición, normal y uv0 directos.
         cp(0x50, 1u << 2 | 1u << 9 | 1u << 11), cp(0x60, 1);
         cp(0x70, 1 | 4 << 1 | 4 << 10 | 1u << 21 | 3 << 22 | 8 << 25 | 1u << 30);
-        xf(0x103F, {2}), xf(0x1040, {5u << 7, 1u << 1 | 1u << 2 | 1u << 7}), xf(0x1012, {1}), xf(0x1050, {61, 0});
+        xf(0x103F, {2}), xf(0x1040, {5u << 7, 1u << 1 | 1u << 2 | 1u << 7}), xf(0x1050, {61, 0});
         xf(0x1018, {60u << 6 | 60u << 12, 0});
         identidad(60), identidad(30);
-        xff(0x500 + 61 * 4, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0});
         xff(0x500, {.5f, 0, 0, .5f, 0, .5f, 0, .5f, 0, 0, 0, 1});
         // Las dos coordenadas en uso: una etapa por cada una, y solo cuenta la última.
         bp(0x00, 2 | 1 << 4 | 1 << 10), bp(0x28, u32(!cual) << 3 | 1 << 6 | 7 << 7 | (u32(cual) << 3 | 1 << 6 | 7 << 7) << 12);
@@ -367,6 +367,54 @@ static void matrizPorVertice() {
         const int v = cual ? 1 * 40 + 6 * 4 : 2 * 40 + 1 * 4;
         VER(cerca(im.en(20, 20), u32(v) * 0x010101), "coordenada %d: %d quería %d", cual, im.en(20, 20)[0], v);
     }
+}
+
+// Un mapa de luz como los hace EGG: el mapa de normales de una esfera (32x32)
+// desplaza la búsqueda en una rampa de 64x4, y las dos texturas comparten la
+// coordenada 0, cuya escala es la del mapa de normales. Con la de la rampa
+// salía rayado (ondas en la ropa, el pelo y las estatuas).
+static void mapaDeLuzEsfera() {
+    puts("mapa de luz: esfera de normales y rampa de otro tamaño");
+    limpiar();
+    auto c8 = [](float v) { return u8(std::clamp(v < 0 ? v * 128 + 127.5f : v * 127 + 128.5f, 0.f, 255.f)); };
+    float nor[32][32][3];
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++) {
+            const float fx = float(x) + .5f - 16, fy = -(float(y) + .5f - 16), q = 256 - fx * fx - fy * fy, fz = q < 0 ? 0 : std::sqrt(q);
+            const float l = std::sqrt(fx * fx + fy * fy + fz * fz);
+            nor[y][x][0] = fx / l, nor[y][x][1] = fy / l, nor[y][x][2] = fz / l;
+            u8* p = &ram[0xC0000 + (y / 4 * 8 + x / 4) * 64];
+            const int i = (y % 4) * 4 + x % 4;
+            p[i * 2] = p[i * 2 + 1] = c8(fx / l), p[33 + i * 2] = c8(fy / l), p[32 + i * 2] = c8(fz / l);
+        }
+    for (int x = 0; x < 64; x++)
+        for (int y = 0; y < 4; y++) ram[0xD0000 + x / 8 * 32 + y * 8 + x % 8] = u8((x < 32 ? x + 32 : x - 32) * 4);
+    const float luz[3] = {-.5f, -.6f, .62f};
+    bp(0x43, 0), vista(0, 456, 608, 72), recorte(0, 456, 608, 72), orto(608, 72);
+    uvSi();
+    bp(0x00, 1 | 1 << 4 | 1 << 16), bp(0x27, 0), bp(0x25, 0), bp(0x30, 31), bp(0x31, 31);
+    bp(0x28, 1 | 0 << 3 | 1 << 6 | 7 << 7);
+    const int e = -1 + 17;
+    u32 m[3];
+    for (int i = 0; i < 3; i++) m[i] = u32(int(-luz[i] * .485f * 1024)) & 0x7FF;
+    bp(0x06, m[0] | u32(e & 3) << 22), bp(0x07, m[1] | u32(e >> 2 & 3) << 22), bp(0x08, m[2] | u32(e >> 4 & 3) << 22);
+    bp(0x10, 7 << 4 | 1 << 9 | 6 << 13 | 6 << 16);
+    tex(0, 0xC0000, 32, 32, 6, 1 | 1 << 2), tex(1, 0xD0000, 64, 4, 1, 1 | 1 << 2 | 1 << 4 | 4 << 5);
+    b8(0x80), b16(4);
+    const float q[4][4] = {{0, 0, 0, 0}, {32, 0, .99f, 0}, {32, 32, .99f, .99f}, {0, 32, 0, .99f}};
+    for (auto& v : q) bf(v[0]), bf(v[1]), bf(0), b32(~0u), bf(v[2]), bf(v[3]);
+    copiaTex(0, 456, 32, 32, 0x40000, 6, true);
+    bp(0x10, 0), bp(0x30, 0), bp(0x31, 0), bp(0x43, 1);
+    base(), uvSi(), tex(0, 0x40000, 32, 32, 6), quadUv(0, 0, 32, 32), copiaXfb();
+    auto im = cuadroListo();
+    int peor = 0;
+    for (int y = 1; y < 31; y++)
+        for (int x = 1; x < 31; x++) {
+            const float* n = nor[int((float(y) + .5f) * .99f)][int((float(x) + .5f) * .99f)];
+            const float d = -(n[0] * luz[0] + n[1] * luz[1] + n[2] * luz[2]) * .485f * .5f * 127.5f;
+            peor = std::max(peor, abs(im.en(x, y)[0] - int(std::clamp((d + 31.5f) * 4, 0.f, 252.f))));
+        }
+    VER(peor <= 6, "difiere hasta %d", peor);
 }
 
 // Una reposición de pantalla más estrecha que lo guardado se completa.
@@ -763,7 +811,9 @@ static void mascaraEnfoque(int caso, bool conCopiaPrevia) {
     bp(0x06, u32(int(m0 * 1024)) | u32(e & 3) << 22), bp(0x07, u32(int(m1 * 1024)) | u32(e >> 2 & 3) << 22), bp(0x08, u32(e >> 4 & 3) << 22);
     bp(0x10, 1 << 9 | 6 << 13 | 6 << 16);
     tex(0, 0x100000, 608, 456, 3), tex(2, 0xC0000, 64, 2, 6);
+    bp(0x30, 607), bp(0x31, 455);  // el tamaño de la que se lee, no el de la rampa
     quadUv(0, 0, 200, 150);
+    bp(0x30, 0), bp(0x31, 0);
     bp(0x10, 0), bp(0x00, 1 | 1 << 4);
     copiaXfb(true, 608);
     auto im = cuadroListo();
@@ -902,6 +952,7 @@ int main(int argc, char** argv) {
     mallas3d();
     pielYEnvmap();
     matrizPorVertice();
+    mapaDeLuzEsfera();
     for (float e : {1.f, .9f}) reposicionEstrecha(e);
     franja();
     formatosEfb();

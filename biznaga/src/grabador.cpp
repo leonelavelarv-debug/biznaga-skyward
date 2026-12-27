@@ -872,17 +872,19 @@ void resolverGeo(const Lectura& L) {
         float es = 1, et = 1, ez = 1;
         if (src == 0) es = et = ez = ep;
         else if (src >= 5 && src <= 12) es = et = escalaDe(L.uv[src - 5]);
+        // Normalizada a la textura que lee; en texeles si hay etapas indirectas.
         float fs = 1, ft = 1;
-        for (int s = 0; s < k.etapas; s++) {
-            const u32 o = k.orden[s];
-            if ((o >> 6 & 1) && int(o >> 3 & 7) == i) {
-                const int t = o & 7;
-                const u32 im = gx.bp[0x88 + (t < 4 ? t : t + 0x1C)];
-                const u32 ss = gx.bp[0x30 + 2 * i] & 0xFFFF, st = gx.bp[0x31 + 2 * i] & 0xFFFF;
-                if (ss) fs = float(ss + 1) / float((im & 0x3FF) + 1);
-                if (st) ft = float(st + 1) / float((im >> 10 & 0x3FF) + 1);
-                break;
-            }
+        int mapa = -1;
+        for (int s = 0; s < k.indirectas && mapa < 0; s++)
+            if (int(k.indRef >> (6 * s + 3) & 7) == i) mapa = k.indRef >> (6 * s) & 7;
+        for (int s = 0; s < k.etapas && mapa < 0; s++)
+            if ((k.orden[s] >> 6 & 1) && int(k.orden[s] >> 3 & 7) == i) mapa = k.orden[s] & 7;
+        if (mapa >= 0) {
+            const u32 im = gx.bp[0x88 + (mapa < 4 ? mapa : mapa + 0x1C)];
+            const u32 ss = gx.bp[0x30 + 2 * i] & 0xFFFF, st = gx.bp[0x31 + 2 * i] & 0xFFFF;
+            const float w = float((im & 0x3FF) + 1), h = float((im >> 10 & 0x3FF) + 1);
+            fs = ss ? float(ss + 1) : w, ft = st ? float(st + 1) : h;
+            if (!k.indirectas) fs /= w, ft /= h;
         }
         auto tamTex = [&](Mat34& m) {
             for (int j = 0; j < 4; j++) m.m[0][j] *= fs, m.m[1][j] *= ft;

@@ -634,7 +634,9 @@ std::string fuentePixeles(const ClaveTev& k) {
             continue;
         }
         const int es = k.indEscala[s] & 15, et = k.indEscala[s] >> 4;
-        o("  highp vec3 in%d = floor(texture(t%d, %s * vec2(%.8f, %.8f)).abg * 255.0 + 0.5);\n", s, mapa, uv(coord).c_str(),
+        // Con etapas indirectas las coordenadas llegan en texeles: la misma puede
+        // leer dos texturas de distinto tamaño.
+        o("  highp vec3 in%d = floor(texture(t%d, %s * tt[%d].zw * vec2(%.8f, %.8f)).abg * 255.0 + 0.5);\n", s, mapa, uv(coord).c_str(), mapa,
           1.0 / (1 << es), 1.0 / (1 << et));
     }
     bool hayAcum = false;
@@ -652,7 +654,7 @@ std::string fuentePixeles(const ClaveTev& k) {
             // En texeles, como el hardware: matriz fija o dinámica (S/T),
             // envoltura de la coordenada normal y suma a la etapa anterior.
             const u32 ind = k.indCmd[s];
-            const std::string base = f("%s * tt[%d].xy", uv(coord).c_str(), mapa);
+            const std::string base = uv(coord);
             if (!indirectaActiva(k, s)) {
                 o("    tc = %s;\n", base.c_str());
             } else {

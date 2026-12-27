@@ -29,7 +29,15 @@ struct EstadoGx {
     u32 xf[256] = {};      // registros XF 0x1000..0x10FF
     float xfMem[4096] = {};  // matrices, normales, post y luces
     u8 tmem[1 << 20];      // solo la usan las paletas
-    EstadoGx() { memset(tmem, 0, sizeof tmem); }
+    EstadoGx() {
+        memset(tmem, 0, sizeof tmem);
+        // La segunda matriz de las coordenadas está siempre activa en la Wii: la
+        // enciende __GXInitRevisionBits, que el runtime deja vacía. Las filas 60
+        // y 61 (post) son la identidad que usa el SDK.
+        xf[0x12] = 1;
+        for (int i = 0; i < 8; i++) xf[0x50 + i] = 61;
+        for (int i = 0; i < 3; i++) xfMem[(60 + i) * 4 + i] = 1, xfMem[0x500 + (61 + i) * 4 + i] = 1;
+    }
 };
 
 // Qué parte del estado cambió desde el último dibujo.

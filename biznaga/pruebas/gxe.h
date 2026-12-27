@@ -68,7 +68,7 @@ inline void base() {
     bp(0xFE, 0xFFFFFF);
     bp(0x00, 1 << 4);
     xf(0x1009, {1}), xf(0x103F, {0});
-    xf(0x100E, {1, 1, 1, 1}), xf(0x1012, {0});
+    xf(0x100E, {1, 1, 1, 1}), xf(0x1050, {61, 61, 61, 61, 61, 61, 61, 61});  // 0x1012 no se toca: el juego tampoco
     xf(0x1018, {0, 0});
     identidad(0);
     bp(0x40, 0), bp(0x41, 0x18), bp(0x42, 0), bp(0x43, 1);

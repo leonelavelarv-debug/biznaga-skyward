@@ -64,6 +64,22 @@ solo mira la GPU.
 - Subir varias texturas nuevas en un mismo dibujo dejaba la unidad 0 con la última.
   Afectaba a los videos, que estrenan tres por cuadro.
 
+## Mapas de luz: ondas y granulado (0.1.9)
+
+Las ondas de la estatua y el pelo, y el granulado que la 0.1.8 dejó en los personajes,
+tenían dos causas. Los `_luz.bmp` de la consola las enseñaron: en vez de una esfera
+suave se veían rayas.
+
+- **Escala de la coordenada con etapas indirectas.** Una misma coordenada lee el mapa de
+  normales (32x32) y nombra la rampa (64x4). Biznaga la normalizaba al tamaño de la rampa:
+  la mitad en horizontal y ocho veces en vertical. Ahora va en texeles, como en la GPU de
+  la Wii, y cada lectura la divide entre su propia textura. La máscara del desenfoque por
+  distancia tenía el mismo fallo (85 veces en vertical).
+- **Segunda matriz de las coordenadas.** `XF 0x1012` la activa y el SDK lo escribe en
+  `__GXInitRevisionBits`, que el runtime deja vacía. Sin ella, la normal no se normalizaba
+  ni pasaba por la matriz de entorno, y se dividía entre su propia Z. Biznaga arranca con
+  ese registro encendido.
+
 ## Banda lateral, línea vertical y luz de la ropa (0.1.8)
 
 - **Banda clara a la derecha.** EGG guarda la escena (608 px) antes de sus efectos y la
@@ -78,9 +94,8 @@ solo mira la GPU.
 - **Mallas con huesos.** Con índices de matriz de textura por vértice, la escala de la
   coordenada normal se aplicaba también a la que sale de la normal (mapas de luz). Cada
   coordenada lleva ahora la suya.
-- **Pendiente:** bandas onduladas en superficies curvas en sombra. No se reproducen en la
-  PC. Cada captura guarda ahora un `_luz.bmp` con los mapas de luz del cuadro, y el `.txt`
-  incluye las matrices de cada coordenada.
+- Cada captura guarda un `_luz.bmp` con los mapas de luz del cuadro, y el `.txt` incluye
+  las matrices de cada coordenada.
 
 ## Ruido por debajo del 100 % y tramos a 3 fps (0.1.7)
 
