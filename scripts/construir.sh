@@ -91,14 +91,14 @@ dir_de() {
 }
 D_LISTA=$(dir_de drawBefore__3d2dFv); D_BUCLE=$(dir_de mainLoop__10fManager_cFv)
 D_PARO=$(dir_de m_StopProcInf__10fManager_c); D_MATRIZ=$(dir_de PSMTXConcat)
-D_ESCENA=$(dir_de someGfxThingCallback__9dScGame_cFv); D_HUESOS=$(dir_de calcWorld__3m3dFi)
-echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ | medidas: $D_ESCENA $D_HUESOS"
+D_ESCENA=$(dir_de someGfxThingCallback__9dScGame_cFv); D_HUESOS=$(dir_de calcWorld__3m3dFi); D_PUNTERO=$(dir_de __ptmf_scall)
+echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ | escena: $D_ESCENA $D_HUESOS | punteros: $D_PUNTERO"
 find "$REPO/biznaga" -type f -exec touch {} +   # más nuevos que los objetos clonados
 mkdir -p "$SALIDA"
 aviso "compilando"; date
 docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/build" -v "$SALIDA:/salida" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
-  -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" \
+  -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" \
   -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
   set -eo pipefail
   J=${JOBS:-$(nproc)}
@@ -109,7 +109,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
         -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld-18 -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld-18 \
         -DMKW_TUNA_GX=ON -DMKW_BUILD_PRODUCTS=ON -DMKW_AARCH64_CPU=cortex-a53 -DTUNA_GX_DIR="$GX" -DBIZNAGA_THP_DIR="$THP" \
         -DBIZNAGA_LISTA_DIR="$D_LISTA" -DBIZNAGA_BUCLE_DIR="$D_BUCLE" -DBIZNAGA_PARO_DIR="$D_PARO" -DBIZNAGA_MATRIZ_DIR="$D_MATRIZ" \
-        -DBIZNAGA_ESCENA_DIR="$D_ESCENA" -DBIZNAGA_HUESOS_DIR="$D_HUESOS" \
+        -DBIZNAGA_ESCENA_DIR="$D_ESCENA" -DBIZNAGA_HUESOS_DIR="$D_HUESOS" -DBIZNAGA_PUNTERO_DIR="$D_PUNTERO" \
         -DMKW_ENABLE_OPENXR=OFF -DMKW_ENABLE_VOICECHAT=OFF -DMKW_TRANSLATED_COMPILE_JOBS=$SJ \
         -DMKW_GENERATED_DIR="$WS/$GEN" -DMKW_TRANSLATED_SHARD_MANIFEST="$WS/$GEN/build_shards/shards.cmake" > /salida/cmake.log 2>&1 \
         || { tail -25 /salida/cmake.log; exit 1; }

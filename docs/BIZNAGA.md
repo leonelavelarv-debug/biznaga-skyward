@@ -64,6 +64,20 @@ solo mira la GPU.
 - Subir varias texturas nuevas en un mismo dibujo dejaba la unidad 0 con la última.
   Afectaba a los videos, que estrenan tres por cuadro.
 
+## Llamadas por puntero y en qué se va el tiempo (0.2.2)
+
+La 0.2.1 en la consola, 60 minutos: 20,5 pasos por segundo de mediana. El eco bajó del
+4 al 1,2 %. Un paso con imagen cuesta 61 ms y uno sin ella 35.
+
+- **Llamadas por puntero.** `InvokeIndirectCpu` y `__ptmf_scall` sumaban un 4,2 %:
+  buscan cada destino en una tabla que no cabe en la caché. Ahora los últimos 512 se
+  recuerdan en 8 KiB por hilo. Misma traza que el runtime en 800 000 llamadas al azar.
+- **Pasos sin imagen.** Tampoco pasan ya por la escena 3D, que costaba 3 ms sin nada
+  que dibujar. `BIZNAGA_ESCENA_VACIA=1` vuelve a lo de antes.
+- **Medidas.** La línea `[cpu]` da los contadores del Cortex-A53: cuánto espera por
+  código, por datos o por decimales. Al salir, el registro termina con el perfil de
+  toda la partida, separado por partes del paso.
+
 ## Iconos del HUD y eco del sonido (0.2.1)
 
 - **Iconos con colores rotos** (la rupia, el botón +). Son texturas con paleta, y su

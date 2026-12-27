@@ -100,6 +100,8 @@ while true; do
   rc=0
   if [ -x "$visor" ]; then "$visor" --juego "$BIN" || rc=$?; else "$BIN" || rc=$?; fi
   echo "código de salida: $rc"
+  # Gasto de CPU de toda la partida, al final del registro.
+  [ -s perfil.txt ] && { echo "== perfil de la partida"; cat perfil.txt; mv -f perfil.txt perfil-anterior.txt; }
   [ "$rc" -eq 86 ] || exit "$rc"          # 86: el juego pide la guía de MotionPlus
   (( SECONDS - ultimo < 10 )) && falla "La guía se pidió dos veces seguidas; se detiene."
   [ -x "$visor" ] && { "$visor" --guia; [ $? -ge 130 ] && exit 0; }

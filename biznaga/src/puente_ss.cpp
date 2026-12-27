@@ -2,10 +2,12 @@
 // (--wrap) manda aquí las llamadas a la función traducida. Si algo no cuadra
 // se llama a la original, que sigue dentro del ejecutable.
 #include "guest_abi/cpu_context.h"
+#include "guest_abi/dispatch.h"
 #include "guest_flat_memory.h"
 
 #include "gx.h"
 #include "matrices.h"
+#include "perfil.h"
 #include "salto.h"
 #include "texturas.h"
 #include "thp.h"
@@ -92,21 +94,28 @@ static void descartarImagen() {
 // Quien la llama borra las listas después, se dibujen o no.
 extern "C" void DESVIO(BIZNAGA_LISTA_DIR)(CpuContext* c) {
     if (imagenSobra) return descartarImagen();
+    const EnFase f(F_HUD);
     const long long t0 = ahoraNs();
     REAL(BIZNAGA_LISTA_DIR)(c);
     cuentaPasos.nsDibujo += ahoraNs() - t0, cuentaPasos.dibujados++;
 }
 #ifdef BIZNAGA_CON_ESCENA
-// Solo miden: la escena 3D va aparte de drawBefore(), en una función que el juego
-// registra, y m3d::calcWorld() coloca los huesos después de mover.
+// La escena 3D va aparte de drawBefore(), en una función que el juego registra.
+// En un paso sin imagen no hay nada apuntado y lo que mande se tira: no se llama
+// (BIZNAGA_ESCENA_VACIA=1 la llama igual). m3d::calcWorld() coloca los huesos
+// después de mover; aquí solo se mide.
 extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_ESCENA_DIR);
 extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_HUESOS_DIR);
 extern "C" void DESVIO(BIZNAGA_ESCENA_DIR)(CpuContext* c) {
+    static const bool vacia = opcion("BIZNAGA_ESCENA_VACIA", 0);
+    if (imagenSobra && !vacia) return;
+    const EnFase f(F_ESCENA);
     const long long t0 = ahoraNs();
     REAL(BIZNAGA_ESCENA_DIR)(c);
     (imagenSobra ? cuentaPasos.nsEscenaVacia : cuentaPasos.nsEscena) += ahoraNs() - t0;
 }
 extern "C" void DESVIO(BIZNAGA_HUESOS_DIR)(CpuContext* c) {
+    const EnFase f(F_HUESOS);
     const long long t0 = ahoraNs();
     REAL(BIZNAGA_HUESOS_DIR)(c);
     cuentaPasos.nsHuesos += ahoraNs() - t0;
@@ -129,6 +138,7 @@ extern "C" void DESVIO(BIZNAGA_BUCLE_DIR)(CpuContext* c) {
     }
     const bool sobra = salto.decidir(double(t0) * 1e-6, saltoEncendido() && p);
     if (sobra) p[3] |= kDibujo;
+    const EnFase f(sobra ? F_MOVER : F_APUNTAR);
     REAL(BIZNAGA_BUCLE_DIR)(c);
     if (sobra) p[3] &= u8(~kDibujo), imagenSobra = true;
     (sobra ? cuentaPasos.nsSinLista : cuentaPasos.nsConLista) += ahoraNs() - t0;
@@ -150,5 +160,63 @@ extern "C" void DESVIO(BIZNAGA_MATRIZ_DIR)(CpuContext* c) {
     const u8 *a = ver(c->gpr[3]), *b = ver(c->gpr[4]), *ab = ver(c->gpr[5]);
     if (a && b && ab) multiplicarMatrices(a, b, const_cast<u8*>(ab));
     else REAL(BIZNAGA_MATRIZ_DIR)(c);
+}
+#endif
+
+// Llamadas por puntero (métodos virtuales): unas miles por paso. El runtime busca el
+// destino en una tabla de cientos de KiB, casi siempre fuera de la caché. Aquí se
+// recuerdan los últimos en 8 KiB por hilo. Solo los destinos sin guardas: lo que el
+// registro publica ya no cambia.
+extern "C" __attribute__((weak)) void __real__Z17InvokeIndirectCpujP10CpuContext(u32, CpuContext*);
+namespace {
+struct Destino {
+    u32 clave;  // dirección + 1: vacío no coincide con nada
+    void (*entrada)(CpuContext*);
+};
+constexpr u32 kDestinos = 512;
+thread_local Destino destinos[kDestinos];
+
+__attribute__((noinline)) void llamarLento(u32 dir, CpuContext* c, Destino& d) {
+    const RawDispatchRecord* r = TranslatedFunctionRegistry::FindRawByAddressPtr(dir);
+    if (dir && r && r->entry && !r->preserveNonvolatileGprs && !r->nonvolatileFprWriteMask && r->address == dir &&
+        !GuestRegion::Is<0x8023BD38u>(dir))
+        d.clave = dir + 1, d.entrada = r->entry;
+    __real__Z17InvokeIndirectCpujP10CpuContext(dir, c);
+}
+inline __attribute__((always_inline)) void llamar(u32 dir, CpuContext* c) {
+    Destino& d = destinos[(dir >> 2) * 2654435761u >> 23];
+    if (__builtin_expect(d.clave != dir + 1 || TryGetCpuContext() != c, 0)) return llamarLento(dir, c, d);
+    RecompMod::ScopedTranslatedExecutionAddress marca(dir);
+    d.entrada(c);
+}
+}  // namespace
+extern "C" void __wrap__Z17InvokeIndirectCpujP10CpuContext(u32 dir, CpuContext* c) { llamar(dir, c); }
+
+#ifdef BIZNAGA_CON_PUNTERO
+// __ptmf_scall: llama a un puntero a método. r12 apunta a {ajuste, tabla, función}.
+extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_PUNTERO_DIR);
+extern "C" void DESVIO(BIZNAGA_PUNTERO_DIR)(CpuContext* c) {
+    static const u8* const cero = GuestFlat::RawPointer(0);
+    constexpr u32 kFinModulos = 0x82400000;
+    // MEM1 (y los módulos, que el runtime pone justo encima) o MEM2, con caché.
+    const auto sirve = [](u32 d) { return d - 0x80000000u < kFinModulos - 0x80000000u - 12 || d - 0x90000000u < 0x08000000u - 12; };
+    const auto lee = [](u32 d) {
+        u32 v;
+        memcpy(&v, cero + d, 4);
+        return __builtin_bswap32(v);
+    };
+    const u32 p = u32(c->gpr[12]);
+    if (!cero || !sirve(p)) return REAL(BIZNAGA_PUNTERO_DIR)(c);
+    const u32 ajuste = lee(p), tabla = lee(p + 4), este = u32(c->gpr[3]) + ajuste;
+    u32 f = lee(p + 8);
+    if (int32_t(tabla) >= 0) {
+        const u32 dt = este + f;
+        if (!sirve(dt)) return REAL(BIZNAGA_PUNTERO_DIR)(c);
+        const u32 t = lee(dt) + tabla;
+        if (!sirve(t)) return REAL(BIZNAGA_PUNTERO_DIR)(c);
+        f = lee(t);
+    }
+    c->gpr[0] = ajuste, c->gpr[11] = tabla, c->gpr[3] = este, c->gpr[12] = f, c->ctr = f;
+    llamar(f, c);
 }
 #endif
