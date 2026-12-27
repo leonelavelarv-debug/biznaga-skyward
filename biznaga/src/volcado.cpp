@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <vector>
 
 #include "pintor.h"
 
@@ -72,8 +73,23 @@ void volcar(const Cuadro& c, FILE* f) {
                 continue;
             }
             const RefTex& r = c.refs[d.tex[t]];
-            if (r.copia) fprintf(f, "   t%d copia %06x\n", t, r.copia & 0xFFFFFF);
-            else if (r.img) fprintf(f, "   t%d imagen %ux%u fmt %d\n", t, r.img->ancho, r.img->alto, int(r.img->fmt));
+            if (r.copia) fprintf(f, "   t%d copia %06x muestreo %x\n", t, r.copia & 0xFFFFFF, r.muestreo);
+            else if (r.img) fprintf(f, "   t%d imagen %ux%u fmt %d muestreo %x\n", t, r.img->ancho, r.img->alto, int(r.img->fmt), r.muestreo);
+        }
+        // Coordenadas: de dónde salen y por qué matrices pasan.
+        const Disposicion p2 = disponer(k);
+        std::vector<float> m(size_t(p2.total) * 4);
+        memcpy(m.data(), c.ubo.data() + d.geo, m.size() * 4);
+        auto filas = [&](const char* n, int i) {
+            if (i < 0) return;
+            fprintf(f, " %s", n);
+            for (int j = 0; j < 12; j++) fprintf(f, "%s%.4g", j % 4 ? " " : j ? " | " : " ", double(m[size_t(i) * 4 + size_t(j)]));
+        };
+        for (int i = 0; i < k.generadores; i++) {
+            if (!k.gen[i]) continue;
+            fprintf(f, "   uv%d %04x q %d hueso %d normal %d", i, k.gen[i], k.proyectada >> i & 1, k.tmi, k.nrm);
+            filas("M", p2.gen[i]), filas("P", p2.post[i]);
+            fprintf(f, "\n");
         }
     }
     cerrar();

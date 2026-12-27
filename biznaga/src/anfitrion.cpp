@@ -87,34 +87,64 @@ void presentar(const Pantalla* p) {
 }
 
 // Captura en BMP (se abre en cualquier Windows sin nada más).
-void capturar(const Cuadro* c) {
-    const int w = anchoP, h = altoP;
-    std::vector<u8> px(size_t(w) * h * 4), f(54 + size_t(w) * h * 4);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+bool guardarBmp(const std::string& ruta, const std::vector<u8>& px, int w, int h) {
+    std::vector<u8> f(54 + size_t(w) * h * 4);
     auto p32 = [&](int d, u32 v) { memcpy(&f[size_t(d)], &v, 4); };
     f[0] = 'B', f[1] = 'M';
     p32(2, u32(f.size())), p32(10, 54), p32(14, 40), p32(18, u32(w)), p32(22, u32(h));
     f[26] = 1, f[28] = 32;
     for (size_t i = 0; i < px.size(); i += 4) f[54 + i] = px[i + 2], f[55 + i] = px[i + 1], f[56 + i] = px[i], f[57 + i] = 255;
+    FILE* o = fopen(ruta.c_str(), "wb");
+    if (!o) return false;
+    const bool bien = fwrite(f.data(), 1, f.size(), o) == f.size();
+    fclose(o);
+    return bien;
+}
+// Las texturas pequeñas que el juego pinta en cada cuadro (mapas de luz), en
+// una fila y en el orden de la lista: así se ve si el fallo nace en ellas.
+void capturarMapas(const Cuadro& c, const std::string& ruta) {
+    std::vector<u32> dirs;
+    for (const Copia& q : c.copias)
+        if (!q.xfb && q.origen.x1 - q.origen.x0 <= 64 && q.origen.y1 - q.origen.y0 <= 64 && std::find(dirs.begin(), dirs.end(), q.destino) == dirs.end()) dirs.push_back(q.destino);
+    if (dirs.empty()) return;
+    const int w = 64 * int(dirs.size()), h = 64;
+    std::vector<u8> px(size_t(w) * h * 4), t;
+    GLuint f;
+    glGenFramebuffers(1, &f);
+    glBindFramebuffer(GL_FRAMEBUFFER, f);
+    for (size_t i = 0; i < dirs.size(); i++) {
+        int tw = 0, th = 0;
+        const GLuint tex = pintor().texturaCopia(dirs[i] << 5, &tw, &th);
+        if (!tex || tw > 64 || th > 64) continue;
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) continue;
+        t.assign(size_t(tw) * th * 4, 0);
+        glReadPixels(0, 0, tw, th, GL_RGBA, GL_UNSIGNED_BYTE, t.data());
+        // El BMP va de abajo arriba; la fila 0 de la textura es la de arriba.
+        for (int y = 0; y < th; y++) memcpy(&px[(size_t(h - 1 - y) * w + i * 64) * 4], &t[size_t(y) * tw * 4], size_t(tw) * 4);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &f);
+    guardarBmp(ruta, px, w, h);
+}
+void capturar(const Cuadro* c) {
+    const int w = anchoP, h = altoP;
+    std::vector<u8> px(size_t(w) * h * 4);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
     const std::string dir = carpeta + "/Capturas";
     mkdir(dir.c_str(), 0755);
     char n[64];
     const time_t t = time(nullptr);
     tm l{};
     localtime_r(&t, &l);
-    strftime(n, sizeof n, "/biznaga_%Y%m%d_%H%M%S.bmp", &l);
-    if (FILE* o = fopen((dir + n).c_str(), "wb")) {
-        fwrite(f.data(), 1, f.size(), o);
-        fclose(o);
-        registro("captura: %s%s", dir.c_str(), n);
-    }
-    // Al lado, qué dibujó ese cuadro y en qué orden.
-    memcpy(strrchr(n, '.'), ".txt", 4);
-    if (FILE* o = c ? fopen((dir + n).c_str(), "w") : nullptr) {
-        volcar(*c, o);
-        fclose(o);
-    }
+    strftime(n, sizeof n, "/biznaga_%Y%m%d_%H%M%S", &l);
+    const std::string base = dir + n;
+    if (guardarBmp(base + ".bmp", px, w, h)) registro("captura: %s.bmp", base.c_str());
+    if (!c) return;
+    // Al lado, qué dibujó ese cuadro y en qué orden, y sus mapas de luz.
+    if (FILE* o = fopen((base + ".txt").c_str(), "w")) volcar(*c, o), fclose(o);
+    capturarMapas(*c, base + "_luz.bmp");
 }
 
 // Ocupación de cada hilo desde la última vez: dice si el juego está calculando

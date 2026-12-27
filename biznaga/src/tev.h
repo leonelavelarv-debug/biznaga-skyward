@@ -61,6 +61,7 @@ struct Disposicion {
     int gen[8];         // 3 por coordenada
     int post[8];        // 3 si normaliza
     int paletaP = -1, paletaN = -1;  // 3 * kRanuras
+    int escUv = -1;     // escala de la entrada de cada coordenada, con xm
     int xm = -1;        // 3 * kRanuras (índices de matriz de textura)
     int total = 0;
 };

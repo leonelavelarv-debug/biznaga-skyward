@@ -113,6 +113,14 @@ struct Planificador {
             const Dibujo& d = c.dibujos[s.dibujos[j - 1]];
             const bool alfaDst = d.gl.mezcla && (d.gl.src >= 6 || d.gl.dst >= 6);
             if (!d.orto || (d.gl.zPrueba && d.gl.zFunc != 7) || alfaDst || d.gl.logica || d.gl.pf != c.dibujos[s.dibujos.back()].gl.pf) break;
+            // Reponer una zona guardada o sumar un efecto es parte de la escena:
+            // va a su misma escala. Reponerla después de ampliar dejaba sin
+            // cubrir la fracción de píxel del borde (una línea vertical).
+            if ((d.toca.x1 - d.toca.x0) * (d.toca.y1 - d.toca.y0) >= kEfbAncho * kEscenaAlto / 8) {
+                bool lee = false;
+                leidas(d, [&](u32) { lee = true; });
+                if (lee) break;
+            }
             j--;
         }
         if (j < s.dibujos.size()) p.pasoHud = e, p.desdeHud = j;

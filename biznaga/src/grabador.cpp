@@ -54,16 +54,20 @@ void Cuadro::limpiar() {
 constexpr u32 kVecesPaso = 30;
 void Cola::aprender(const Cuadro& c) {
     std::unordered_map<u32, bool> hechas;
+    u32 visto[8] = {};
     for (const Op& o : c.ops) {
         if (o.tipo == Op::COPIA) {
             if (!c.copias[o.i].xfb) hechas[c.copias[o.i].destino] = true;
+            memset(visto, 0, sizeof visto);
             continue;
         }
         const Dibujo& d = c.dibujos[o.i];
         for (int t = 0; t < 8; t++) {
             if (!(d.texUsadas >> t & 1) || d.tex[t] == ~0u) continue;
             const u32 r = c.refs[d.tex[t]].copia;
-            if (r && !hechas.count(r & 0xFFFFFF)) historia[r & 0xFFFFFF].fuera = true;
+            if (!r || r == visto[t]) continue;  // lo normal: la misma que el dibujo anterior
+            visto[t] = r;
+            if (!hechas.count(r & 0xFFFFFF)) historia[r & 0xFFFFFF].fuera = true;
         }
     }
     for (auto& h : hechas) historia[h.first].veces++;
@@ -902,15 +906,14 @@ void resolverGeo(const Lectura& L) {
             memcpy(g[d.post[i]], P.m, 48);
         }
     }
+    if (d.escUv >= 0)  // con índices por vértice, la escala va por coordenada
+        for (int i = 0; i < 8; i++) {
+            const int src = k.gen[i] >> 7 & 31;
+            g[d.escUv + i / 4][i % 4] = !k.gen[i] ? 1.f : src == 0 ? ep : src >= 5 && src <= 12 ? escalaDe(L.uv[src - 5]) : 1.f;
+        }
     if (d.xm >= 0)
         for (int r = 0; r < kRanuras; r++) {
-            // Con índices por vértice, la escala de la entrada va en la matriz.
-            const float s = escalaDe(L.uv[0]);
-            Mat34 m = leerMat(r * 3);
-            bool deUv = false;
-            for (int i = 0; i < k.generadores; i++) deUv |= k.gen[i] && (k.gen[i] >> 7 & 31) >= 5;
-            if (deUv)
-                for (auto& f : m.m) f[0] *= s, f[1] *= s;
+            const Mat34 m = leerMat(r * 3);
             memcpy(g[d.xm + 3 * r], m.m, 48);
         }
     act.geo = subirBloque(g, size_t(d.total) * 16);
@@ -981,6 +984,69 @@ Rect cajaOrto(const Lectura& L, const u8* v, u32 n, u32 pd) {
     constexpr float m = .01f;
     return {lim(std::floor(px(x0, act.vp[0], act.vp[2]) + m)), lim(std::floor(px(y0, act.vp[1], act.vp[3]) + m)),
             lim(std::ceil(px(x1, act.vp[0], act.vp[2]) - m)), lim(std::ceil(px(y1, act.vp[1], act.vp[3]) - m))};
+}
+}  // namespace
+
+namespace {
+// EGG guarda la escena entera antes de sus efectos de pantalla y luego la
+// repone con un cuadro. En algunas salas de Skyward Sword ese cuadro llega más
+// estrecho que lo guardado (527 de 608): la escena sale encogida y a la derecha
+// asoma lo que dejó el efecto. Lo que se guardó de una región se repone en esa
+// misma región.
+void ensancharReposicion(Dibujo& d, const Lectura& L, const u8* v, u32 pd) {
+    const ClaveTev& k = act.clave;
+    if (k.etapas != 1 || k.color[0] != 0x08FFF8 || k.indirectas || d.gl.mezcla || d.gl.logica || d.gl.zPrueba || !(d.gl.mascara & 1)) return;
+    int t = 0;
+    while (t < 8 && !(d.texUsadas >> t & 1)) t++;
+    if (t == 8 || d.texUsadas != 1 << t || d.tex[t] == ~0u) return;
+    const u32 dir = cuadro->refs[d.tex[t]].copia & 0xFFFFFF;
+    if (!dir) return;
+    const Copia* q = nullptr;
+    for (size_t i = cuadro->copias.size(); i-- > 0 && !q;)
+        if (cuadro->copias[i].destino == dir) q = &cuadro->copias[i];
+    if (!q || q->mitad || q->z || q->formato != 6) return;
+    const Rect& r = q->origen;
+    const int an = r.x1 - r.x0, hecho = d.toca.x1 - r.x0;
+    if (an < 512 || d.toca.x0 != r.x0 || d.toca.y0 != r.y0 || d.toca.y1 != r.y1 || hecho >= an - 1 || hecho * 2 < an) return;
+    if (std::lround(d.vp[0]) != r.x0 || std::lround(d.vp[2]) != an) return;
+    const Disposicion p = disponer(k);
+    std::vector<float> g(size_t(p.total) * 4);
+    memcpy(g.data(), cuadro->ubo.data() + d.geo, g.size() * 4);
+    auto fila = [&](int n, const float* e) { return g[n * 4] * e[0] + g[n * 4 + 1] * e[1] + g[n * 4 + 2] * e[2] + g[n * 4 + 3] * e[3]; };
+    int gen = 0;
+    while (gen < k.generadores && !k.gen[gen]) gen++;
+    if (gen == k.generadores || p.gen[gen] < 0 || p.post[gen] >= 0) return;
+    const int src = k.gen[gen] >> 7 & 31;
+    u32 du = L.fmt.pos == P_FLOAT ? 16 : 8;
+    du += 4 * L.fmt.nrm + 4 * ((L.fmt.clr & 1) + (L.fmt.clr >> 1 & 1));
+    if (src != 0) {
+        if (src < 5 || src > 12 || !L.fmt.uv[src - 5]) return;
+        for (int i = 0; i < src - 5; i++) du += L.fmt.uv[i] == UV_NADA ? 0 : L.fmt.uv[i] == UV_FLOAT ? 8 : 4;
+    }
+    float x1 = -9, u0 = 9, u1 = -9;
+    for (u32 i = 0; i < 4; i++) {
+        const u8* b = v + size_t(i) * pd;
+        auto num = [&](const u8* a, int c, bool real, bool sin) {
+            if (real) return comoFloat(*reinterpret_cast<const u32*>(a + 4 * c));
+            u16 h;
+            memcpy(&h, a + 2 * c, 2);
+            return sin ? float(h) : float(s16(h));
+        };
+        float e[4] = {0, 0, 0, 1};
+        for (int c = 0; c < 3; c++) e[c] = num(b, c, L.fmt.pos == P_FLOAT, L.fmt.pos == P_U16);
+        x1 = std::max(x1, fila(0, e));
+        if (src) e[0] = num(b + du, 0, L.fmt.uv[src - 5] == UV_FLOAT, L.fmt.uv[src - 5] == UV_U16), e[1] = num(b + du, 1, L.fmt.uv[src - 5] == UV_FLOAT, L.fmt.uv[src - 5] == UV_U16), e[2] = 1;
+        const float u = fila(p.gen[gen], e);
+        u0 = std::min(u0, u), u1 = std::max(u1, u);
+    }
+    if (!(x1 > -1) || std::abs(u0) > .01f || !(u1 > .4f)) return;
+    static bool dicho = false;
+    if (!dicho) dicho = true, registro("reposición de pantalla: %.2f de %d px (u hasta %.4f), se completa", double((x1 + 1) * .5f * d.vp[2]), an, double(u1));
+    const float fx = 2 / (x1 + 1);
+    for (int j = 0; j < 4; j++) g[j] *= fx, g[p.gen[gen] * 4 + j] /= u1;
+    g[3] += fx - 1;
+    d.geo = subirBloque(g.data(), g.size() * 4);
+    d.toca.x1 = r.x1;
 }
 }  // namespace
 
@@ -1059,6 +1125,7 @@ void cerrarCorrida() {
                 v.resize(base), cuadro->idx.resize(d.idxPrimero), corrida.clear();
                 return;
             }
+            if (b == 4) ensancharReposicion(d, L, v.data() + base, pd);
         }
         // Unir con el dibujo anterior si solo cambia la geometría.
         if (!cuadro->ops.empty() && cuadro->ops.back().tipo == Op::DIBUJO) {

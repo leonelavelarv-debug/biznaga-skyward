@@ -64,6 +64,24 @@ solo mira la GPU.
 - Subir varias texturas nuevas en un mismo dibujo dejaba la unidad 0 con la última.
   Afectaba a los videos, que estrenan tres por cuadro.
 
+## Banda lateral, línea vertical y luz de la ropa (0.1.8)
+
+- **Banda clara a la derecha.** EGG guarda la escena (608 px) antes de sus efectos y la
+  repone con un cuadro. En la habitación de Link ese cuadro llega con 527 px: la escena
+  sale encogida y a la derecha asoma lo que dejó el efecto. De dónde saca el juego ese
+  ancho no se sabe todavía. Biznaga completa la reposición a la región guardada y lo
+  apunta una vez en el registro (`reposición de pantalla: …`).
+- **Línea vertical en el centro.** Por debajo del 100 % la escena se ampliaba antes de
+  reponer la zona de trabajo de los efectos, porque ese cuadro parecía HUD. La fracción
+  de píxel del borde quedaba sin cubrir. Reponer y sumar efectos ya va con la escena, y
+  esas mezclas a pantalla completa cuestan menos.
+- **Mallas con huesos.** Con índices de matriz de textura por vértice, la escala de la
+  coordenada normal se aplicaba también a la que sale de la normal (mapas de luz). Cada
+  coordenada lleva ahora la suya.
+- **Pendiente:** bandas onduladas en superficies curvas en sombra. No se reproducen en la
+  PC. Cada captura guarda ahora un `_luz.bmp` con los mapas de luz del cuadro, y el `.txt`
+  incluye las matrices de cada coordenada.
+
 ## Ruido por debajo del 100 % y tramos a 3 fps (0.1.7)
 
 - El enfoque deja el EFB un rato en RGB8, con los bits de RGBA6 repartidos entre otros
@@ -104,8 +122,6 @@ orden, para saber qué pintó cada zona.
 - No están: relieve por coordenadas (*emboss*), ajuste lateral de niebla
   y paletas aplicadas sobre copias del EFB.
 - `GXPeekZ` lo resuelve el runtime, no Biznaga.
-- Con índices de matriz de textura por vértice, todas las coordenadas comparten la escala
-  de la primera.
 
 ## Pruebas
 

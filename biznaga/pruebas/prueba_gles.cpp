@@ -338,6 +338,60 @@ static void pielYEnvmap() {
     VER(cerca(im.en(215, 15), u32(v) * 0x010101), "entorno %d quería %d", im.en(215, 15)[0], v);
 }
 
+// Malla con índices de matriz de textura por vértice, una coordenada s16 con
+// escala y otra sacada de la normal: la escala de la primera no debe tocar la
+// segunda (ropa y pelo de los personajes, iluminados con mapas de luz).
+static void matrizPorVertice() {
+    puts("matriz de textura por vértice: UV con escala y normal a la vez");
+    for (int cual : {0, 1}) {
+        limpiar();
+        for (int y = 0; y < 4; y++) for (int x = 0; x < 8; x++) ram[0x30000 + y * 8 + x] = u8(y * 40 + x * 4);
+        // Índice para la coordenada 1; posición, normal y uv0 directos.
+        cp(0x50, 1u << 2 | 1u << 9 | 1u << 11), cp(0x60, 1);
+        cp(0x70, 1 | 4 << 1 | 4 << 10 | 1u << 21 | 3 << 22 | 8 << 25 | 1u << 30);
+        xf(0x103F, {2}), xf(0x1040, {5u << 7, 1u << 1 | 1u << 2 | 1u << 7}), xf(0x1012, {1}), xf(0x1050, {61, 0});
+        xf(0x1018, {60u << 6 | 60u << 12, 0});
+        identidad(60), identidad(30);
+        xff(0x500 + 61 * 4, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0});
+        xff(0x500, {.5f, 0, 0, .5f, 0, .5f, 0, .5f, 0, 0, 0, 1});
+        // Las dos coordenadas en uso: una etapa por cada una, y solo cuenta la última.
+        bp(0x00, 2 | 1 << 4 | 1 << 10), bp(0x28, u32(!cual) << 3 | 1 << 6 | 7 << 7 | (u32(cual) << 3 | 1 << 6 | 7 << 7) << 12);
+        bp(0xC0, tevC({15, 8, 14, 15})), bp(0xC1, tevA({7, 7, 7, 4})), bp(0xF6, 0x4 | 12 << 4), regTev(0, 0, 0, 0, 0, true);
+        bp(0xC2, tevC({0, 15, 15, 8})), bp(0xC3, tevA({7, 7, 7, 4}));
+        tex(0, 0x30000, 8, 4, 1);
+        b8(0x80), b16(4);
+        const float q[4][2] = {{10, 10}, {30, 10}, {30, 30}, {10, 30}};
+        for (auto& v : q) b8(30), bf(v[0]), bf(v[1]), bf(0), bf(.55f), bf(-.3f), bf(.78f), b16(256 * 3 / 16), b16(256 * 5 / 8);
+        copiaXfb();
+        auto im = cuadroListo();
+        const int v = cual ? 1 * 40 + 6 * 4 : 2 * 40 + 1 * 4;
+        VER(cerca(im.en(20, 20), u32(v) * 0x010101), "coordenada %d: %d quería %d", cual, im.en(20, 20)[0], v);
+    }
+}
+
+// Una reposición de pantalla más estrecha que lo guardado se completa.
+static void reposicionEstrecha(float esc) {
+    printf("reposición de pantalla encogida, escala %.0f %%\n", double(esc * 100));
+    for (float uMax : {1.f, 527.f / 608}) {
+        limpiar();
+        pintor().escala(esc);
+        colorBorrado(0x000000FF), copiaXfb(true, 608), cuadroListo();
+        base(), bp(0x40, 0), vista(0, 58, 608, 340), recorte(0, 58, 608, 340), orto(608, 340);
+        for (int x = 0; x < 608; x += 76) quad(float(x), 0, 76, 340, u32(30 + x / 3) << 24 | 0x4000FF);
+        bp(0x41, 0), copiaTex(0, 58, 608, 340, 0xD0000, 6, true), bp(0x41, 0x18);
+        quad(0, 0, 608, 340, 0xFFFFFFFF);
+        uvSi(), tex(0, 0xD0000, 608, 340, 6), quadUv(0, 0, 527, 340, ~0u, uMax);
+        base(), vista(0, 0, 608, 456), recorte(0, 0, 608, 456), orto(608, 456), quad(10, 70, 20, 20, 0x00FF00FF);
+        copiaXfb(true, 608);
+        auto im = cuadroListo();
+        for (int x : {40, 120, 300, 420, 500, 580}) {
+            const u32 q = u32(30 + x / 76 * 76 / 3) << 16 | 0x4000;
+            VER(cerca(im.en(x, 200), q, 3), "u %.3f x %d: %02x%02x%02x quería %06x", double(uMax), x, im.en(x, 200)[0], im.en(x, 200)[1], im.en(x, 200)[2], q);
+        }
+    }
+    pintor().escala(1);
+}
+
 // Lo que hace EGG con sus mapas de luz: en la fila 456, 13 losas de 32x32
 // dibujadas por capas y copiadas, y la escena leyéndolas.
 static void mapasDeLuz(int cuadros, bool conEscena) {
@@ -602,8 +656,8 @@ static void videoThp() {
 
 // Lo que hace EGG con los efectos: guarda la esquina del EFB, dibuja encima y
 // la restaura con un cuadro texturizado de material en registro.
-static void restauraEfb() {
-    puts("zona de trabajo del EFB: guardar, ensuciar y restaurar");
+static void restauraEfb(float esc) {
+    printf("zona de trabajo del EFB: guardar, ensuciar y restaurar, escala %.0f %%\n", double(esc * 100));
     limpiar();
     // SCREEN_VTX_LU: posiciones y coordenadas de un byte, con índice.
     const u8 lu[8] = {0, 0, 1, 0, 1, 1, 0, 1};
@@ -637,6 +691,8 @@ static void restauraEfb() {
     };
     for (int pf : {0, 1}) {
         limpiar();
+        pintor().escala(esc);
+        colorBorrado(0x000000FF), copiaXfb(true, 608), cuadroListo();
         bp(0x43, u32(pf));
         vista(0, 0, 608, 456), recorte(0, 0, 608, 456), orto(608, 456);
         quad(0, 0, 608, 456, 0x4080C0FF);
@@ -669,10 +725,11 @@ static void restauraEfb() {
             if (getenv("VER_VOLCADO")) puts(t);
             free(t);
         }
-        for (int y : {240, 300, 400, 450})
-            for (int x : {340, 480, 500, 600}) VER(cerca(im.en(x, y), 0x4080C0, 3), "pf %d (%d,%d) %02x%02x%02x", pf, x, y, im.en(x, y)[0], im.en(x, y)[1], im.en(x, y)[2]);
+        for (int y : {222, 224, 225, 240, 300, 400, 450})
+            for (int x : {333, 334, 335, 336, 337, 340, 480, 500, 600}) VER(cerca(im.en(x, y), 0x4080C0, 3), "pf %d (%d,%d) %02x%02x%02x", pf, x, y, im.en(x, y)[0], im.en(x, y)[1], im.en(x, y)[2]);
         VER(cerca(im.en(100, 20), 0x204060, 3), "pf %d franja %02x%02x%02x", pf, im.en(100, 20)[0], im.en(100, 20)[1], im.en(100, 20)[2]);
     }
+    pintor().escala(1);
 }
 
 // La máscara de enfoque de EGG: la profundidad copiada como Z16 desplaza la
@@ -781,6 +838,8 @@ static void profundidadEnAlfa(float esc) {
             uvSi(), tex(0, 0x90000, 272, 232, 6), quadUv(0, 0, 608, 456);
         }
         vista(0, 0, 608, 456), recorte(0, 0, 608, 456), orto(608, 456);
+        // Un HUD mínimo: la salida sale siempre a tamaño completo.
+        base(), bp(0x43, 1), vista(0, 0, 608, 456), recorte(0, 0, 608, 456), orto(608, 456), quad(0, 0, 4, 4, 0xFF);
         (vuelta ? luego : antes) = (copiaXfb(true, 608), cuadroListo());
     }
     if (getenv("VER_ALFA"))
@@ -802,7 +861,7 @@ static void profundidadEnAlfa(float esc) {
     VER(malos == 0, "el color cambia hasta %d (%d puntos)", peor, malos);
     // Y el alfa copiado crece con la distancia.
     uvSi();
-    tex(0, 0x100000, 304, 170, 1), quadUv(0, 0, 608, 456);
+    tex(0, 0x100000, 304, 170, 1), quadUv(0, 0, 608, 456), base(), bp(0x40, 0), quad(0, 0, 4, 4, 0xFF);
     copiaXfb(true, 608);
     auto im = cuadroListo();
     if (lecturaDst != LD_NADA) for (int x : {40, 200, 400, 580}) VER(abs(im.en(x, 100)[0] - x * 255 / 607) <= 7, "x %d: %d", x, im.en(x, 100)[0]);
@@ -842,6 +901,8 @@ int main(int argc, char** argv) {
     alfaYNiebla();
     mallas3d();
     pielYEnvmap();
+    matrizPorVertice();
+    for (float e : {1.f, .9f}) reposicionEstrecha(e);
     franja();
     formatosEfb();
     copiasZ();
@@ -849,7 +910,7 @@ int main(int argc, char** argv) {
     colaCuadros();
     efectos();
     anchoDelJuego();
-    restauraEfb();
+    for (float e : {1.f, .9f, .8f, .7f}) restauraEfb(e);
     copiasDeDosCanales();
     cuadrosAtrasados();
     for (float e : {1.f, .9f}) profundidadEnAlfa(e);

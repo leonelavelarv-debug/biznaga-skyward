@@ -30,6 +30,10 @@ int main(int argc, char** argv) {
                 matriz(0, {cosf(b), 0, sinf(b), 6 * cosf(b), 0, 1, 0, sinf(b * 3), -sinf(b), 0, cosf(b), -15 + 6 * sinf(b)});
                 quad(-1, 1, 2, -2, u32(k * 4) << 24 | 0x80C0FF, 0);
             }
+            // Dos mapas de luz en la franja: salen en el _luz.bmp de la captura.
+            bp(0x40, 0), identidad(0), bp(0x43, 0), vista(0, 456, 608, 72), recorte(0, 456, 608, 72), orto(608, 72);
+            for (int m = 0; m < 2; m++) quad(float(m * 32), 0, 32, 16, m ? 0x20FF20FF : 0xFF2020FF), copiaTex(m * 32, 456, 32, 32, 0x40000 + u32(m) * 0x1000, 6, true);
+            bp(0x43, 1), vista(0, 0, 640, 456), recorte(0, 0, 640, 456);
             bp(0x40, 0), identidad(0), orto(640, 456);
             quad(20, 20, 200, 12, 0xFFC040FF);
             copiaXfb(true, 608, 456);  // como Skyward Sword

@@ -303,7 +303,7 @@ Disposicion disponer(const ClaveTev& k) {
         d.paletaP = n, n += 3 * kRanuras;
         if (pideNormalVista(k)) d.paletaN = n, n += 3 * kRanuras;
     }
-    if (k.tmi) d.xm = n, n += 3 * kRanuras;
+    if (k.tmi) d.escUv = n, n += 2, d.xm = n, n += 3 * kRanuras;
     d.total = n;
     return d;
 }
@@ -419,6 +419,7 @@ std::string fuenteVertices(const ClaveTev& k) {
         else if (src == 4 && k.nrm > 1) e = "vec4(a_bin, 1.0)";
         else if (src >= 5 && src <= 12 && (k.uv >> (src - 5) & 1)) e = f("vec4(a_uv%d, 1.0, 1.0)", src - 5);
         o("  {\n    vec4 s = %s;\n", e.c_str());
+        if (k.tmi && (src == 0 || src >= 5)) o("    s.xy%s *= g[%d].%c;\n", src ? "" : "z", d.escUv + i / 4, "xyzw"[i & 3]);
         if (!(gi >> 2 & 1)) o("    s.z = 1.0;\n");
         std::string fila = f("%d", d.gen[i]);
         if (k.tmi) {
