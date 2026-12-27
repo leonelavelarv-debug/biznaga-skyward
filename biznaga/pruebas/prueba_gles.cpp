@@ -417,6 +417,55 @@ static void mapaDeLuzEsfera() {
     VER(peor <= 6, "difiere hasta %d", peor);
 }
 
+// El agua: lee la pantalla ya pintada con la posición proyectada, y una textura
+// de olas (I4) la mueve unos texeles.
+static void aguaRefractada(float esc, bool ssize, int altoBit, int formato) {
+    pintor().escala(esc);
+    limpiar();
+    bp(0x43, 1), vista(0, 58, 608, 340), recorte(0, 58, 608, 340), orto(608, 340);
+    // Fondo: rojo según x, verde según y.
+    for (int y = 0; y < 17; y++)
+        for (int x = 0; x < 19; x++) quad(float(x * 32), float(y * 20), 32, 20, u32(x * 12 + 20) << 24 | u32(y * 12 + 20) << 16 | 0x40FF);
+    copiaTex(0, 58, 608, 340, 0x100000, 6, false);
+    for (int i = 0; i < 128 * 128 / 2; i++) ram[0xC0000 + i] = u8((i * 7 + i / 32) % 5 + 6) << 4 | u8((i * 3) % 5 + 6);
+    uvSi();
+    // Cámara como la del baño: posición de mundo -> texel de la copia.
+    const float r[3][4] = {{-.1202f, 0, .9927f, 3810.4f}, {.2539f, .9667f, .03074f, -1777.7f}, {.9597f, -.2557f, .1162f, -3608.f}};
+    const float f = 348.6f;
+    xff(0, {r[0][0], r[0][1], r[0][2], r[0][3], r[1][0], r[1][1], r[1][2], r[1][3], -r[2][0], -r[2][1], -r[2][2], -r[2][3]});
+    persp(2 * std::atan(170 / f), 608.f / 340, 10, 100000);
+    std::vector<float> m(12);
+    for (int j = 0; j < 4; j++) m[size_t(j)] = f / 608 * r[0][j] + .5f * r[2][j], m[size_t(4 + j)] = -f / 340 * r[1][j] + .5f * r[2][j], m[size_t(8 + j)] = r[2][j];
+    xff(30 * 4, m);
+    xff(33 * 4, {.01f, 0, 0, 0, 0, .01f, 0, 0, 0, 0, 0, 1});
+    cp(0x50, 1 << 9 | 1 << 13), cp(0x60, 0);
+    xf(0x1018, {0u | 30 << 6 | 33 << 12, 0}), xf(0x103F, {2}), xf(0x1040, {0x0007, 0x0007});
+    bp(0x00, 2 | 1 << 4 | 1 << 16), bp(0x27, 1 | 1 << 3), bp(0x25, 0);
+    bp(0x28, 0 | 0 << 3 | 1 << 6 | 7 << 7);
+    // El juego puede mandar el exponente con el bit 5 puesto: la GPU no lo mira.
+    // Con 5 bits por muestra los valores van de 0 a 31: ocho veces la matriz.
+    const int e = (formato ? 20 : 17) | altoBit << 5;
+    bp(0x06, 0x40 | u32(e & 3) << 22), bp(0x07, 0x40 << 11 | u32(e >> 2 & 3) << 22), bp(0x08, u32(e >> 4 & 3) << 22);
+    bp(0x10, u32(formato) << 2 | (formato ? 0 : 7) << 4 | 1 << 9);
+    tex(0, 0x100000, 608, 340, 6, 1 << 4), tex(1, 0xC0000, 128, 128, 0, 5 | 1 << 4);
+    if (ssize) bp(0x30, 607), bp(0x31, 339), bp(0x32, 127), bp(0x33, 127);
+    b8(0x80), b16(4);
+    for (auto& v : {std::pair{-400.f, -400.f}, {400.f, -400.f}, {400.f, 400.f}, {-400.f, 400.f}}) bf(4739.f + v.first), bf(640.6f), bf(-3260.f + v.second), b32(~0u);
+    bp(0x30, 0), bp(0x31, 0), bp(0x32, 0), bp(0x33, 0), bp(0x10, 0), bp(0x00, 1 | 1 << 4);
+    copiaXfb(true, 608);
+    auto im = cuadroListo();
+    if (getenv("VER_VOLCADO")) volcar(*ultimoCuadro, stdout);
+    int mal = 0;
+    for (int y : {150, 218, 280, 320})
+        for (int x : {220, 307, 400}) {
+            const u8* c = im.en(int(float(x) * esc), int(float(y + 58) * esc));
+            const int qr = x / 32 * 12 + 20, qg = y / 20 * 12 + 20;
+            if (abs(c[0] - qr) > 14 || abs(c[1] - qg) > 14) mal++, printf("    (%d,%d) %02x%02x%02x quería %02x%02x\n", x, y, c[0], c[1], c[2], qr, qg);
+        }
+    VER(!mal, "escala %.1f ssize %d bit alto %d formato %d: %d puntos mal", double(esc), ssize, altoBit, formato, mal);
+    pintor().escala(1);
+}
+
 // Paleta en MEM2 (los iconos del HUD): la dirección lleva 24 bits, no 21.
 static void paletaMem2() {
     puts("paleta en MEM2");
@@ -990,6 +1039,11 @@ int main(int argc, char** argv) {
     mapaDeLuzEsfera();
     cuadroDescartado();
     paletaMem2();
+    puts("agua: refracción de la pantalla con olas");
+    for (float e : {1.f, .8f})
+        for (bool ss : {true, false})
+            for (int b : {0, 1})
+                for (int fm : {0, 1}) aguaRefractada(e, ss, b, fm);
     for (float e : {1.f, .9f}) reposicionEstrecha(e);
     franja();
     formatosEfb();

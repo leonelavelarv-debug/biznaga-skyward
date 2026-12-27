@@ -128,7 +128,8 @@ void capturarMapas(const Cuadro& c, const std::string& ruta) {
     glDeleteFramebuffers(1, &f);
     guardarBmp(ruta, px, w, h);
 }
-void capturar(const Cuadro* c) {
+void capturarOlas(const Cuadro& c, const std::string& base);
+void capturar(const std::shared_ptr<Cuadro>& c) {
     const int w = anchoP, h = altoP;
     std::vector<u8> px(size_t(w) * h * 4);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -146,6 +147,50 @@ void capturar(const Cuadro* c) {
     // Al lado, qué dibujó ese cuadro y en qué orden, y sus mapas de luz.
     if (FILE* o = fopen((base + ".txt").c_str(), "w")) volcar(*c, o), fclose(o);
     capturarMapas(*c, base + "_luz.bmp");
+    capturarOlas(*c, base);
+    pintor().pintar(c);  // las copias y la pantalla, como estaban
+    presentar(&pintor().pantalla());
+}
+
+// Agua y demás superficies que deforman la pantalla ya pintada: la textura de olas
+// y la misma imagen sin deformar, para saber en cuál de las dos está el fallo.
+void capturarOlas(const Cuadro& c, const std::string& base) {
+    std::shared_ptr<Cuadro> s;
+    std::shared_ptr<Imagen> olas;
+    for (const Dibujo& d : c.dibujos) {
+        const ClaveTev& k = c.claves[d.clave];
+        bool pantalla = false;
+        for (int t = 0; t < 8; t++) pantalla |= (d.texUsadas >> t & 1) && d.tex[t] != ~0u && c.refs[d.tex[t]].copia;
+        if (d.orto || !k.indirectas || !k.proyectada || !pantalla) continue;
+        if (!s) s = std::make_shared<Cuadro>(c);
+        BloquePix b;
+        memcpy(&b, s->ubo.data() + d.pix, sizeof b);
+        memset(b.indMtx, 0, sizeof b.indMtx);
+        memcpy(s->ubo.data() + d.pix, &b, sizeof b);
+        const int t = k.indRef & 7;
+        if (!olas && (d.texUsadas >> t & 1) && d.tex[t] != ~0u) olas = c.refs[d.tex[t]].img;
+    }
+    if (!s) return;
+    std::vector<u8> px;
+    if (olas && olas->tex) {
+        GLuint f;
+        glGenFramebuffers(1, &f);
+        glBindFramebuffer(GL_FRAMEBUFFER, f);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, olas->tex, 0);
+        const int w = int(olas->ancho), h = int(olas->alto);
+        px.assign(size_t(w) * h * 4, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+            glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+            guardarBmp(base + "_olas.bmp", px, w, h);
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &f);
+    }
+    pintor().pintar(s);
+    presentar(&pintor().pantalla());
+    px.assign(size_t(anchoP) * altoP * 4, 0);
+    glReadPixels(0, 0, anchoP, altoP, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    guardarBmp(base + "_sinolas.bmp", px, anchoP, altoP);
 }
 
 // Ocupación de cada hilo desde la última vez: dice si el juego está calculando
@@ -454,7 +499,7 @@ int tuna_host_run(volatile int* done) {
             static unsigned turno = 0;
             if (fotos > 0 && turno++ % 3 == 0) fotos--, pideCaptura.store(1);
         }
-        if (pideCaptura.exchange(0)) capturar(ultimo.get());
+        if (pideCaptura.exchange(0)) capturar(ultimo);
         ultimo.reset();
         SDL_GL_SwapWindow(ventana);
         dibujando.store(0);

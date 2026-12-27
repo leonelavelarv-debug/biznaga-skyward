@@ -637,7 +637,9 @@ u32 bloquePix() {
     }
     for (int m = 0; m < 3 && k.indirectas; m++) {
         const u32 A = gx.bp[6 + 3 * m], B = gx.bp[7 + 3 * m], C = gx.bp[8 + 3 * m];
-        const int e = int((A >> 22 & 3) | (B >> 22 & 3) << 2 | (C >> 22 & 3) << 4) - 17;
+        // 5 bits: el SDK reparte 6 entre las tres columnas, pero la GPU no mira el
+        // de arriba. Con él, el agua leía la pantalla a miles de texeles.
+        const int e = int((A >> 22 & 3) | (B >> 22 & 3) << 2 | (C >> 22 & 1) << 4) - 17;
         const float q = std::ldexp(1.f, e) / 1024.f;
         const u32 r[3] = {A, B, C};
         for (int j = 0; j < 3; j++) {

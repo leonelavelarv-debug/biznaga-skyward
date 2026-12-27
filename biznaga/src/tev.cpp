@@ -659,9 +659,10 @@ std::string fuentePixeles(const ClaveTev& k) {
                 o("    tc = %s;\n", base.c_str());
             } else {
                 const int bt = ind & 3, fm = ind >> 2 & 3, sg = ind >> 4 & 7, mid = ind >> 9 & 15;
-                static const char* mod[4] = {"", "32.0", "16.0", "8.0"};
+                // 5, 4 y 3 bits: los de arriba del byte (los de abajo son para el alfa).
+                static const char* div[4] = {"", "0.125", "0.0625", "0.03125"};
                 o("    highp vec2 T = %s;\n    highp vec3 d = in%d;\n", base.c_str(), bt);
-                if (fm) o("    d = mod(d, %s);\n", mod[fm]);
+                if (fm) o("    d = floor(d * %s);\n", div[fm]);
                 const char* v = fm ? "1.0" : "-128.0";
                 if (sg) o("    d += vec3(%s, %s, %s);\n", sg & 1 ? v : "0.0", sg & 2 ? v : "0.0", sg & 4 ? v : "0.0");
                 std::string mv = "vec2(0.0)";

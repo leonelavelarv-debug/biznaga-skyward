@@ -64,6 +64,22 @@ solo mira la GPU.
 - Subir varias texturas nuevas en un mismo dibujo dejaba la unidad 0 con la última.
   Afectaba a los videos, que estrenan tres por cuadro.
 
+## El agua lisa del baño (0.2.3)
+
+El agua lee la pantalla ya pintada y una textura de olas mueve esa lectura unos
+texeles. En la captura salía de un solo color, el de la esquina inferior derecha:
+la lectura caía muy lejos y se quedaba en el borde.
+
+- El exponente de la matriz de olas va repartido en tres registros, dos bits en
+  cada uno. La GPU de la Wii no mira el bit de arriba (Dolphin hace lo mismo) y
+  Biznaga sí: con él puesto, unos texeles se volvían miles. `aguaRefractada` en
+  `prueba_gles` da un agua lisa sin el arreglo y la correcta con él.
+- Las olas de 5, 4 y 3 bits usan los bits altos de cada muestra, no los bajos.
+
+La captura que mostró el fallo no guardaba esa matriz. Ahora el `.txt` trae una línea
+`indirecta` por dibujo y, si hay agua así, la captura añade `_olas.bmp` (la textura
+de olas) y `_sinolas.bmp` (la misma imagen sin deformar).
+
 ## Llamadas por puntero y en qué se va el tiempo (0.2.2)
 
 La 0.2.1 en la consola, 60 minutos: 20,5 pasos por segundo de mediana. El eco bajó del

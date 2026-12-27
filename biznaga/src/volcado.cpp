@@ -66,6 +66,14 @@ void volcar(const Cuadro& c, FILE* f) {
         fprintf(f, "\n   tev");
         for (int s = 0; s < k.etapas; s++) fprintf(f, " %06x/%06x/%03x", k.color[s], k.alfa[s], k.orden[s]);
         fprintf(f, "\n");
+        if (k.indirectas) {
+            fprintf(f, "   indirecta ref %06x escala %02x %02x orden", k.indRef, k.indEscala[0], k.indEscala[1]);
+            for (int s = 0; s < k.etapas; s++) fprintf(f, " %06x", k.indCmd[s]);
+            for (int m = 0; m < 6; m++) fprintf(f, "%s%.5g %.5g %.5g %.5g", m ? " | " : " matriz ", double(b.indMtx[m][0]), double(b.indMtx[m][1]), double(b.indMtx[m][2]), double(b.indMtx[m][3]));
+            for (int t = 0; t < 8; t++)
+                if (d.texUsadas >> t & 1) fprintf(f, " t%d %gx%g %.6g %.6g", t, double(b.tamTex[t][0]), double(b.tamTex[t][1]), double(b.tamTex[t][2]), double(b.tamTex[t][3]));
+            fprintf(f, "\n");
+        }
         for (int t = 0; t < 8; t++) {
             if (!(d.texUsadas >> t & 1)) continue;
             if (d.tex[t] == ~0u) {

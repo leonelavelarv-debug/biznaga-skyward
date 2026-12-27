@@ -16,7 +16,7 @@
 namespace bz {
 namespace {
 // Sube si cambia el código que genera tev.cpp: invalida la caché en disco.
-constexpr u32 kVersionShaders = 1;
+constexpr u32 kVersionShaders = 2;
 constexpr u32 kMagia = 0x31415A42;  // "BZA1"
 
 // Sin destructor: hay mallas y texturas que mueren después de main().
