@@ -51,15 +51,35 @@ void Cuadro::limpiar() {
 }
 
 // --------------------------------------------------------------- entrega --
+constexpr u32 kVecesPaso = 30;
+void Cola::aprender(const Cuadro& c) {
+    std::unordered_map<u32, bool> hechas;
+    for (const Op& o : c.ops) {
+        if (o.tipo == Op::COPIA) {
+            if (!c.copias[o.i].xfb) hechas[c.copias[o.i].destino] = true;
+            continue;
+        }
+        const Dibujo& d = c.dibujos[o.i];
+        for (int t = 0; t < 8; t++) {
+            if (!(d.texUsadas >> t & 1) || d.tex[t] == ~0u) continue;
+            const u32 r = c.refs[d.tex[t]].copia;
+            if (r && !hechas.count(r & 0xFFFFFF)) historia[r & 0xFFFFFF].fuera = true;
+        }
+    }
+    for (auto& h : hechas) historia[h.first].veces++;
+    if (historia.size() > 1024) historia.clear();
+}
 std::unique_ptr<Cuadro> Cola::publicar(std::unique_ptr<Cuadro> c) {
     std::lock_guard<std::mutex> l(cerrojo);
+    aprender(*c);
     lista.push_back(std::shared_ptr<Cuadro>(std::move(c)));
     // Un cuadro viejo sobra si los siguientes repiten todas sus copias.
     for (size_t i = 0; i + 1 < lista.size();) {
         bool sobra = true;
         for (const Copia& a : lista[i]->copias) {
             if (a.xfb) continue;
-            bool repetida = false;
+            const Historia& h = historia[a.destino];
+            bool repetida = h.veces >= kVecesPaso && !h.fuera;
             for (size_t j = i + 1; j < lista.size() && !repetida; j++)
                 for (const Copia& b : lista[j]->copias) repetida |= !b.xfb && b.destino == a.destino;
             if (!repetida) {

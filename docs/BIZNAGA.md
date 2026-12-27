@@ -64,6 +64,17 @@ solo mira la GPU.
 - Subir varias texturas nuevas en un mismo dibujo dejaba la unidad 0 con la última.
   Afectaba a los videos, que estrenan tres por cuadro.
 
+## Ruido por debajo del 100 % y tramos a 3 fps (0.1.7)
+
+- El enfoque deja el EFB un rato en RGB8, con los bits de RGBA6 repartidos entre otros
+  canales. Con la escala por debajo del 100 %, la escena se amplía antes de pintar el HUD
+  y esa ampliación interpolaba los bits mezclados: ruido de colores en los bordes. Ahora
+  se vuelve al formato correcto antes de ampliar y antes de presentar.
+- El hilo de dibujo pintaba hasta cuatro cuadros atrasados y enseñaba solo el último.
+  Si pintar uno costaba tanto como hacerlo, nunca se ponía al día. Ahora enseña cada
+  cuadro que pinta y se salta los atrasados cuyas copias son pasos de un efecto (siempre
+  se leen en su mismo cuadro).
+
 ## Las listas de comandos (0.1.6)
 
 EGG graba al arrancar una lista (`GXBeginDisplayList`) con cada rectángulo de pantalla

@@ -5,6 +5,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 #include "base.h"
@@ -130,7 +131,8 @@ struct Cuadro {
 
 // Entrega de cuadros. Si la GPU se atrasa se dibuja el más nuevo, pero nunca
 // se salta uno con copias a textura que los siguientes no repiten (serían
-// texturas que el juego hace una sola vez).
+// texturas que el juego hace una sola vez), salvo que se sepa que son pasos
+// intermedios de un efecto: siempre se leen en el mismo cuadro.
 class Cola {
 public:
     std::unique_ptr<Cuadro> publicar(std::unique_ptr<Cuadro> c);
@@ -140,6 +142,11 @@ private:
     std::mutex cerrojo;
     std::vector<std::shared_ptr<Cuadro>> lista;
     std::vector<std::shared_ptr<Cuadro>> usados;
+    // Por destino: en cuántos cuadros se copió y si alguno posterior lo leyó
+    // sin rehacerlo. Las que nadie lee fuera son pasos de un efecto.
+    struct Historia { u32 veces = 0; bool fuera = false; };
+    std::unordered_map<u32, Historia> historia;
+    void aprender(const Cuadro& c);
 };
 extern Cola cola;
 

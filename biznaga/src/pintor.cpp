@@ -1079,6 +1079,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
             if (q.xfb) {
                 const float kx = g.escena.s / float(g.escena.w), ky = g.escena.s / float(g.escena.h);
                 const Rect r = q.origen.corte({0, 0, kEfbAncho, kEscenaAlto});
+                g.pedirFormato(conHud ? g.nativa : g.escena, q.pf);
                 if (conHud) salida = {g.nativa.color, float(r.x0) / 640.f, float(r.y0) / 456.f, float(r.x1) / 640.f, float(r.y1) / 456.f};
                 else {
                     if (g.escena.borraC || g.escena.borraZ) g.abrir(g.escena);
@@ -1108,6 +1109,9 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
         for (u32 k = 0; k < s.dibujos.size(); k++) {
             if (corta && k == p.desdeHud) {
                 // La escena, ampliada; el HUD encima, a resolución completa.
+                // Ampliar interpola: antes, cada canal en su sitio. En el formato
+                // contrario los bits de un canal ocupan otro y saldría ruido.
+                g.pedirFormato(g.escena, c.dibujos[s.dibujos[k]].gl.pf);
                 if (g.escena.borraC || g.escena.borraZ) g.abrir(g.escena);
                 g.nativa.borraC = g.nativa.borraZ = false;
                 g.fbo(g.nativa.fbo);

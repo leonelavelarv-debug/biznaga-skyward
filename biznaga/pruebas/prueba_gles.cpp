@@ -737,6 +737,99 @@ static void copiasDeDosCanales() {
         for (bool previa : {false, true}) mascaraEnfoque(caso, previa);
 }
 
+// DrawPathDOF: la profundidad pasa al alfa del EFB sin tocar el color. Se copia
+// la Z, se borra el alfa y un cuadro en RGB8 con textura Z, niebla azul y OR
+// deja en los 6 bits bajos (el alfa de RGBA6) la distancia.
+static void profundidadEnAlfa(float esc) {
+    printf("profundidad en el alfa (enfoque), escala %.0f %%\n", double(esc * 100));
+    limpiar();
+    pintor().escala(esc);
+    vista(0, 0, 608, 456), recorte(0, 0, 608, 456), orto(608, 456);
+    colorBorrado(0x000000FF), copiaXfb(true, 608), cuadroListo();
+    Imagen2 antes, luego;
+    auto colorNi = [] {
+        cp(0x60, 0), xf(0x103F, {0}), bp(0x00, 1 << 4), bp(0x28, 0);
+        bp(0xC0, tevC({15, 15, 15, 10})), bp(0xC1, tevA({7, 7, 7, 5}));
+    };
+    for (int vuelta = 0; vuelta < 2; vuelta++) {
+        vista(0, 0, 608, 456), recorte(0, 0, 608, 456), orto(608, 456);
+        bp(0xF5, 0), bp(0xF1, 0), bp(0x43, 1), bp(0x42, 0);
+        colorNi(), bp(0x40, 1 | 7 << 1 | 1 << 4), bp(0x41, 0x18);
+        for (int x = 0; x < 608; x += 4)
+            for (int y = 58; y < 398; y += 85)
+                quad(float(x), float(y), 4, 85, u32(x * 255 / 607) << 24 | u32((y - 58) * 3 / 5 + x / 8) << 16 | u32(255 - x / 3) << 8 | 0x90, 1 - float(x) / 607);
+        if (vuelta) {
+            vista(0, 58, 608, 340), recorte(0, 58, 608, 340);
+            bp(0x40, 1 | 7 << 1), bp(0x41, 0);
+            copiaTex(336, 224, 272, 232, 0x90000, 6, true);
+            bp(0x41, 0x10), colorBorrado(0), copiaTex(0, 58, 608, 340, 0xD0000, 6, true, true);
+            bp(0x43, 3), copiaTex(0, 58, 608, 340, 0x100000, 6, false);
+            bp(0x43, 0), bp(0x40, 0), bp(0x41, 0x08 | 2 | 7 << 12);
+            uvSi(), bp(0x00, 1 | 1 << 4 | 1 << 14);
+            tex(0, 0x100000, 608, 340, 6);
+            bp(0xC0, tevC({15, 15, 15, 15})), bp(0xC1, tevA({7, 7, 7, 7}));
+            bp(0xF4, 0), bp(0xF5, 2 | 2 << 2);
+            bp(0xEE, 0x3F800), bp(0xEF, 0), bp(0xF0, 0), bp(0xF1, 1 << 20 | 2 << 21), bp(0xF2, 0x00003F);
+            quadUv(0, 0, 608, 456);
+            bp(0xF5, 0), bp(0xF1, 0), bp(0x43, 1), bp(0x41, 0x18);
+            copiaTex(0, 58, 608, 340, 0x100000, 7, false, true);
+            // Los demás efectos acaban en RGB8, en la esquina que se restaura.
+            colorNi();
+            bp(0x43, 0), vista(336, 224, 608, 340), recorte(336, 224, 152, 85), quad(0, 0, 608, 456, 0x102030FF);
+            copiaTex(336, 224, 152, 85, 0xD0000, 6, false);
+            bp(0x43, 1), vista(336, 224, 272, 232), recorte(336, 224, 272, 232);
+            uvSi(), tex(0, 0x90000, 272, 232, 6), quadUv(0, 0, 608, 456);
+        }
+        vista(0, 0, 608, 456), recorte(0, 0, 608, 456), orto(608, 456);
+        (vuelta ? luego : antes) = (copiaXfb(true, 608), cuadroListo());
+    }
+    if (getenv("VER_ALFA"))
+        for (auto* q : {&antes, &luego}) {
+            FILE* f = fopen(q == &antes ? "/tmp/bz/antes.rgba" : "/tmp/bz/luego.rgba", "wb");
+            fwrite(q->px.data(), 1, q->px.size(), f), fclose(f), printf("%d %d\n", q->w, q->h);
+        }
+    // La primera va a la escala de la escena y la otra lleva el HUD nítido, a
+    // tamaño completo: se comparan en el mismo punto del EFB, lejos de bordes.
+    int peor = 0, malos = 0;
+    for (int y = 62; y < 392; y += 3)
+        for (int x = 8; x < 600; x += 3) {
+            if ((y - 58) % 85 < 4 || (y - 58) % 85 > 80 || abs(x - 336) < 4 || abs(y - 224) < 4) continue;
+            for (int i = 0; i < 3; i++) {
+                const int d = abs(int(antes.en(x, y)[i]) - int(luego.en(x, y)[i]));
+                peor = std::max(peor, d), malos += d > 10;
+            }
+        }
+    VER(malos == 0, "el color cambia hasta %d (%d puntos)", peor, malos);
+    // Y el alfa copiado crece con la distancia.
+    uvSi();
+    tex(0, 0x100000, 304, 170, 1), quadUv(0, 0, 608, 456);
+    copiaXfb(true, 608);
+    auto im = cuadroListo();
+    if (lecturaDst != LD_NADA) for (int x : {40, 200, 400, 580}) VER(abs(im.en(x, 100)[0] - x * 255 / 607) <= 7, "x %d: %d", x, im.en(x, 100)[0]);
+    pintor().escala(1);
+}
+
+// Un cuadro atrasado cuyas copias son pasos de un efecto se puede saltar aunque
+// el siguiente no las repita; si alguna vez se leyó fuera de su cuadro, no.
+static void cuadrosAtrasados() {
+    puts("cuadros atrasados: copias de paso y copias que perduran");
+    for (bool fuera : {false, true}) {
+        limpiar();
+        const u32 dir = fuera ? 0x7A000 : 0x7E000;
+        auto conPaso = [&] {
+            quad(0, 0, 64, 64, 0x3060C0FF), copiaTex(0, 0, 64, 64, dir, 6, false);
+            uvSi(), tex(0, dir, 64, 64, 6), quadUv(100, 0, 64, 64), base(), copiaXfb();
+        };
+        for (int i = 0; i < 40; i++) conPaso(), cuadroListo();
+        if (fuera) uvSi(), tex(0, dir, 64, 64, 6), quadUv(100, 0, 64, 64), base(), copiaXfb(), cuadroListo();
+        conPaso();
+        quad(0, 0, 640, 456, 0x808080FF), copiaXfb();
+        tuna_gx_flush();
+        VER(cola.pendientes() == (fuera ? 2 : 1), "fuera %d: pendientes %d", fuera, cola.pendientes());
+        cuadroListo();
+    }
+}
+
 int main(int argc, char** argv) {
     setenv("BIZNAGA_SHADERS_ESPERA", "1", 1);
     setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -758,6 +851,8 @@ int main(int argc, char** argv) {
     anchoDelJuego();
     restauraEfb();
     copiasDeDosCanales();
+    cuadrosAtrasados();
+    for (float e : {1.f, .9f}) profundidadEnAlfa(e);
     videoThp();
     const int casos = argc > 1 ? atoi(argv[1]) : 480;
     tevAzar(casos);

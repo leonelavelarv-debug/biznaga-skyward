@@ -391,11 +391,9 @@ int tuna_host_run(volatile int* done) {
         const double t0 = seg();
         bool nuevo = false;
         std::shared_ptr<Cuadro> ultimo;
-        // Los cuadros intermedios con copias únicas se ejecutan todos; se ve
-        // el último.
-        for (int i = 0; i < 4; i++) {
-            auto c = cola.tomar();
-            if (!c) break;
+        // Uno por vuelta, y se enseña. Pintar varios para ver solo el último
+        // hacía que el atraso no bajara nunca: cuatro por imagen, a 3 fps.
+        if (auto c = cola.tomar()) {
             dibujando.store(1);
             pintor().pintar(c);
             sGx += double(c->nsGx) * 1e-6;
