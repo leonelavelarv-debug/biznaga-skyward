@@ -209,15 +209,16 @@ void SSMenuPoint(TunaSSRaw& r, uint32_t b, uint32_t down, uint32_t hold) {
 }
 // Mapa, equipo y ayuda se deducen de la tecla que los abre. Si el juego la ignora o los
 // cierra por su cuenta, el stick quedaría anulado con Link de pie. Al sostenerlo
-// medio segundo se le entrega al juego: si Link se mueve, no había panel.
+// medio segundo se le entrega al juego, sea cual sea el motivo del modo menú: si
+// Link se mueve, no había panel.
 void SSPanelWalk(TunaSSRaw& r, const PlayerView& p, float lx, float ly) {
-    if (!n.panel || lx*lx+ly*ly < .36f) { n.walking = false; n.walkMs = 0; return; }
+    if (!p.ptr || lx*lx+ly*ly < .36f) { n.walking = false; n.walkMs = 0; return; }
     if (!n.walkMs) { n.walkMs = r.ms ? r.ms : 1; return; }
     if (r.ms-n.walkMs < 500) return;
     r.lx = lx; r.ly = ly;
     if (!n.walking) { n.walking = true; n.walkX = p.x; n.walkZ = p.z; return; }
     const float dx = p.x-n.walkX, dz = p.z-n.walkZ;
-    if (dx*dx+dz*dz > 15.f*15.f) {
+    if (n.panel && dx*dx+dz*dz > 15.f*15.f) {
         std::fprintf(stderr,"[ss-pad] Link camina: el panel %x no estaba abierto, vuelve a pie\n",n.panel);
         n.panel = 0;
         n.walking = false;
@@ -249,6 +250,43 @@ void SSTrace(const PlayerView& p, Mode mode) {
         "agua","equilibrio","cuerda","vagon","barco","arpa","pedestal","cerradura","bomba","gesto"};
     std::fprintf(stderr,"[ss-pad] modo=%s manual=%d panel=%x actor=%08x accion=%x montura=%u estado=%08x flags=%08x cam=%08x\n",
                  names[int(mode)], n.forced != Mode::Auto, n.panel, p.ptr,p.action,p.ride,p.state,p.flags,p.camera);
+}
+
+// Caja negra: lo último que pidió el mando y cómo estaba Link. Sale en launcher.log
+// al pulsar Select + Start. Un renglón por cambio, o cada segundo si no cambia nada.
+struct Renglon {
+    uint32_t ms, in, out, panel, action, state, flags, camera, attack, cut;
+    int8_t lx, ly, rx, ry, slx, sly;
+    uint8_t mode, forced;
+    float x, z;
+};
+struct {
+    Renglon r[400];
+    uint32_t total = 0;
+    bool quit = false;
+} caja;
+void SSCaja(const TunaSSRaw& r, const PlayerView& p, uint32_t in, uint32_t out, float lx, float ly, bool quit) {
+    auto q = [](float v) { return int8_t(std::lround(Clamp(v,-1,1)*9)); };
+    const Renglon e{r.ms,in,out,n.panel,p.action,p.state,p.flags,p.camera,p.attack,p.cut,
+                    q(lx),q(ly),q(r.rx),q(r.ry),q(r.lx),q(r.ly),uint8_t(n.mode),uint8_t(n.forced),p.x,p.z};
+    const Renglon* u = caja.total ? &caja.r[(caja.total-1)%400] : nullptr;
+    auto lejos = [](int a, int b) { return std::abs(a-b) >= 5; };
+    if (!u || e.ms-u->ms >= 1000 || e.in != u->in || e.out != u->out || e.panel != u->panel || e.action != u->action
+        || e.state != u->state || e.flags != u->flags || e.camera != u->camera || e.attack != u->attack
+        || e.mode != u->mode || e.forced != u->forced || lejos(e.lx,u->lx) || lejos(e.ly,u->ly)
+        || lejos(e.rx,u->rx) || lejos(e.ry,u->ry) || lejos(e.slx,u->slx) || lejos(e.sly,u->sly))
+        caja.r[caja.total++%400] = e;
+    if (quit && !caja.quit) {
+        std::fprintf(stderr,"[caja] ms | modo forzado panel | botones->juego | izq->juego der | accion estado flags cam | golpe dir | x z\n");
+        for (uint32_t i = caja.total > 400 ? caja.total-400 : 0; i < caja.total; i++) {
+            const Renglon& c = caja.r[i%400];
+            std::fprintf(stderr,"[caja] -%u | %u %u %x | %x->%x | %d,%d->%d,%d %d,%d | %x %08x %08x %08x | %u %04x | %.0f %.0f\n",
+                         r.ms-c.ms,c.mode,c.forced,c.panel,c.in,c.out,c.lx,c.ly,c.slx,c.sly,c.rx,c.ry,
+                         c.action,c.state,c.flags,c.camera,c.attack,c.cut,double(c.x),double(c.z));
+        }
+        std::fflush(stderr);
+    }
+    caja.quit = quit;
 }
 
 // Mantener derecha y pulsar una tecla. Ninguna de las dos se filtra al juego.
@@ -510,5 +548,6 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
     const float cp = std::cos(g.pitch);
     acc = {-a.x-cp*std::sin(g.roll),-a.y-cp*std::cos(g.roll),-a.z-std::sin(g.pitch)};
     fsAcc = {-fa.x,-1-fa.y,-fa.z};
+    SSCaja(r,p,raw,hold,walkX,walkY,quit);
     return hold;
 }

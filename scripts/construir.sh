@@ -80,6 +80,18 @@ if [ "$CAMINO" = rapido ]; then
 else
   python3 "$REPO/plataforma/runtime/eco.py" "$ECO" || echo "sigo sin ese cambio"
 fi
+# El mando (plataforma/runtime/mando.py). Igual que arriba, pero sin él no se sigue.
+MANDO="$WS/$RT/src/hle/os/tuna_ss_$ID.cpp"
+if [ "$CAMINO" = rapido ]; then
+  if python3 "$REPO/plataforma/runtime/mando.py" "$MANDO" -o "$SALIDA/tuna_ss.cpp"; then
+    touch "$SALIDA/tuna_ss.cpp"
+    MONTA+=(-v "$SALIDA/tuna_ss.cpp:$MANDO:ro"); MANDO_NUEVO=1
+  else echo "sigo con el mando de tuna-skyward"; MANDO_NUEVO=0; fi
+else
+  python3 "$REPO/plataforma/runtime/mando.py" "$MANDO" || falla "no pude poner el mando nuevo en el runtime"
+  MANDO_NUEVO=1
+fi
+VERSION="$(sed -n 's/^#define BIZNAGA_VERSION "\([0-9.]*\)".*/\1/p' "$REPO/biznaga/src/anfitrion.cpp" | head -1)"
 # Dirección del decodificador de video en este disco, solo si está confirmada.
 THP=$([ -f "$SIMB" ] && grep -v "puerto:" "$SIMB" | sed -n 's/^THPVideoDecode = \.text:0x\([0-9A-Fa-f]\{8\}\);.*/\1/p' | tr a-f A-F | head -1 || true)
 THP="${THP:-00000000}"
@@ -99,7 +111,7 @@ aviso "compilando"; date
 docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/build" -v "$SALIDA:/salida" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
   -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" \
-  -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
+  -e MANDO_NUEVO="$MANDO_NUEVO" -e VERSION="$VERSION" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
   set -eo pipefail
   J=${JOBS:-$(nproc)}
   GB=$(awk "/MemTotal/ {print int(\$2/1048576)}" /proc/meminfo)
@@ -130,6 +142,9 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   fi
   BIN=$(find /build -maxdepth 2 -type f -name WiiCompiled -print -quit); D=$(dirname "$BIN")
   grep -qa "biznaga" "$BIN" || { echo "el ejecutable no lleva Biznaga"; exit 1; }
+  grep -qa "versión $VERSION" "$BIN" || { echo "el ejecutable no es de la $VERSION"; exit 1; }
+  [ "$MANDO_NUEVO" = 0 ] || grep -qa "mando $VERSION" "$BIN" || { echo "el ejecutable no lleva el mando de la $VERSION"; exit 1; }
+  echo "ejecutable de la $VERSION"
   cp "$BIN" /salida/biznagaskyward
   grep -qa "video THP nativo" "$BIN" && echo "video del juego: decodificador nativo" || echo "aviso: el video sigue con el decodificador traducido (lento)"
   # Nombres de las funciones para BIZNAGA_PERFIL=1

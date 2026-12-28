@@ -1,4 +1,5 @@
 // Ventana, bucle de cuadro, eventos y medición (hilo principal).
+#define BIZNAGA_VERSION "0.2.5"
 #include <SDL.h>
 
 #include <GLES3/gl32.h>
@@ -400,6 +401,7 @@ int tuna_host_init(const TunaHostConfig* c) {
     signal(SIGTERM, alSenal), signal(SIGINT, alSenal);
     presentar(nullptr);
     SDL_GL_SwapWindow(ventana);
+    registro("versión " BIZNAGA_VERSION);
     registro("pantalla %dx%d, escala %s, vsync %s", anchoP, altoP, opcionTexto("BIZNAGA_ESCALA", "auto"), vsync ? "sí" : "no");
     iniciada = true;
     return 1;
