@@ -210,3 +210,16 @@ también redondeando a media precisión.
 
 Mesa no reproduce los fallos del driver de ARM ni su velocidad. Lo que diga la
 consola manda.
+
+## Vigilante de atascos (0.2.6)
+
+Si el juego deja de entregar imágenes, el hilo de dibujo lo anota en `launcher.log`
+con renglones `[atasco]`: a los 4 y a los 10 segundos, y al salir con Select + Start.
+Las cargas largas también paran la imagen; ahí sale después `el juego siguió tras …`.
+
+- **Primer renglón.** `da vueltas sin parar` es un bucle que no acaba; `está esperando algo`, un hilo dormido.
+- **`dónde` y `pila 0`-`3`.** Funciones en las que está y quién las llamó. Lo que se repite en las cuatro pilas es quien no termina. `func_XXXXXXXX` es la dirección en el juego.
+- **`r0`…`f24`, `llamadas del juego`, `rN->`.** Registros, pila y datos apuntados del juego. El código traducido puede llevarlos algo atrasados.
+- **`hilo`.** Los hilos del juego y qué espera cada uno.
+
+Necesita el perfilador (`BIZNAGA_PERFIL`, encendido de fábrica) y `simbolos.txt`.

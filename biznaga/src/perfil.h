@@ -18,4 +18,8 @@ struct EnFase {
 };
 void perfilHiloJuego();               // la llama el hilo del juego en cada cuadro
 void perfilInforme(double segundos);  // vuelca lo acumulado al registro
+// Vigilante: si el juego deja de dar imágenes, dice dónde está parado. Lo llama el hilo de dibujo.
+void perfilMarca();                    // desde aquí cuentan las muestras del atasco
+void perfilAtasco(double segundos);    // vuelca pila, registros e hilos ([atasco])
+inline std::atomic<const u32*> registrosJuego{nullptr};  // CpuContext del bucle (lo pone puente_ss.cpp)
 }  // namespace bz

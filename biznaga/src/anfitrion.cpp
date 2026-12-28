@@ -1,5 +1,5 @@
 // Ventana, bucle de cuadro, eventos y medición (hilo principal).
-#define BIZNAGA_VERSION "0.2.5"
+#define BIZNAGA_VERSION "0.2.6"
 #include <SDL.h>
 
 #include <GLES3/gl32.h>
@@ -439,6 +439,9 @@ void tuna_host_surface_size(uint32_t* w, uint32_t* h) {
 }
 uint64_t tuna_host_presented_frames(void) { return presentados.load(); }
 
+// Lo último que pidió el mando (ss_natural.inc); no está en las pruebas de PC.
+__attribute__((weak)) void TunaSS_VolcarCaja();
+
 int tuna_host_run(volatile int* done) {
     port_tuna_prof_thread("dibujo");
     double tLog = seg();
@@ -449,6 +452,8 @@ int tuna_host_run(volatile int* done) {
     std::vector<float> lapsos;
     double tNuevo = 0;
     double saliendo = 0;
+    int avisos = 0;
+    bool marcado = false;
     bool hay = false, eraNegro = false, negroAhora = false;
     int luz = -1;
     uint64_t grab0 = tuna_gx_recording_frame();
@@ -493,6 +498,22 @@ int tuna_host_run(volatile int* done) {
             ultimo = std::move(c);
         }
         const double t1 = seg();
+        // Vigilante: si dejan de llegar imágenes, al registro va dónde está el juego.
+        // Las cargas también paran la imagen: esas se quedan en el primer aviso.
+        if (nuevo) {
+            if (avisos) registro("[atasco] el juego siguió tras %.1f s", t1 - tNuevo);
+            avisos = 0, marcado = false;
+        } else if (tNuevo > 0) {
+            const double sin = t1 - tNuevo;
+            if (!marcado && sin > .5) marcado = true, perfilMarca();
+            static int primeros = 0;
+            const bool uno = !avisos && ((sin > 4 && primeros < 8) || (saliendo > 0 && sin > 1.5)), dos = avisos < 2 && sin > 10;
+            if (uno || dos) {
+                primeros += uno, avisos = dos ? 2 : 1;
+                perfilAtasco(sin);
+                if (TunaSS_VolcarCaja) TunaSS_VolcarCaja();
+            }
+        }
         // Con un cuadro nuevo la captura lleva su .txt; si el juego ya no dibuja, sin él.
         if (saliendo > 0 && (nuevo || t1 - saliendo > 1)) pideCaptura.store(1);
         if (!nuevo && esNegro == eraNegro && !pideCaptura.load()) {

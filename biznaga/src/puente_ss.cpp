@@ -1,6 +1,8 @@
 // Funciones del juego hechas en nativo sin retraducirlo: el enlazador
 // (--wrap) manda aquí las llamadas a la función traducida. Si algo no cuadra
 // se llama a la original, que sigue dentro del ejecutable.
+#include <cstddef>
+
 #include "guest_abi/cpu_context.h"
 #include "guest_abi/dispatch.h"
 #include "guest_flat_memory.h"
@@ -126,6 +128,9 @@ extern "C" void DESVIO(BIZNAGA_HUESOS_DIR)(CpuContext* c) {
 extern "C" void DESVIO(BIZNAGA_BUCLE_DIR)(CpuContext* c) {
     static Salto salto;
     constexpr u32 kDibujo = 1u << 4;  // PROC_FLAG_DRAW
+    // Para el vigilante (perfil.cpp), que los lee por posición.
+    static_assert(offsetof(CpuContext, lr) == 33 * 4 && offsetof(CpuContext, fpr) == 38 * 4 && sizeof(PPC_FPR) == 8);
+    registrosJuego.store(reinterpret_cast<const u32*>(c), std::memory_order_relaxed);
     const long long t0 = ahoraNs();
     u8* p = const_cast<u8*>(memoria.ver(BIZNAGA_PARO, 4));
     // El compilador pudo meter drawBefore() dentro de quien la llama, y entonces

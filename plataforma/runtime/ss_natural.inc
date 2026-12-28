@@ -265,6 +265,17 @@ struct {
     uint32_t total = 0;
     bool quit = false;
 } caja;
+void SSVolcar() {
+    const uint32_t fin = caja.total ? caja.r[(caja.total-1)%400].ms : 0;
+    std::fprintf(stderr,"[caja] ms | modo forzado panel | botones->juego | izq->juego der | accion estado flags cam | golpe dir | x z\n");
+    for (uint32_t i = caja.total > 400 ? caja.total-400 : 0; i < caja.total; i++) {
+        const Renglon& c = caja.r[i%400];
+        std::fprintf(stderr,"[caja] -%u | %u %u %x | %x->%x | %d,%d->%d,%d %d,%d | %x %08x %08x %08x | %u %04x | %.0f %.0f\n",
+                     fin-c.ms,c.mode,c.forced,c.panel,c.in,c.out,c.lx,c.ly,c.slx,c.sly,c.rx,c.ry,
+                     c.action,c.state,c.flags,c.camera,c.attack,c.cut,double(c.x),double(c.z));
+    }
+    std::fflush(stderr);
+}
 void SSCaja(const TunaSSRaw& r, const PlayerView& p, uint32_t in, uint32_t out, float lx, float ly, bool quit) {
     auto q = [](float v) { return int8_t(std::lround(Clamp(v,-1,1)*9)); };
     const Renglon e{r.ms,in,out,n.panel,p.action,p.state,p.flags,p.camera,p.attack,p.cut,
@@ -276,16 +287,7 @@ void SSCaja(const TunaSSRaw& r, const PlayerView& p, uint32_t in, uint32_t out, 
         || e.mode != u->mode || e.forced != u->forced || lejos(e.lx,u->lx) || lejos(e.ly,u->ly)
         || lejos(e.rx,u->rx) || lejos(e.ry,u->ry) || lejos(e.slx,u->slx) || lejos(e.sly,u->sly))
         caja.r[caja.total++%400] = e;
-    if (quit && !caja.quit) {
-        std::fprintf(stderr,"[caja] ms | modo forzado panel | botones->juego | izq->juego der | accion estado flags cam | golpe dir | x z\n");
-        for (uint32_t i = caja.total > 400 ? caja.total-400 : 0; i < caja.total; i++) {
-            const Renglon& c = caja.r[i%400];
-            std::fprintf(stderr,"[caja] -%u | %u %u %x | %x->%x | %d,%d->%d,%d %d,%d | %x %08x %08x %08x | %u %04x | %.0f %.0f\n",
-                         r.ms-c.ms,c.mode,c.forced,c.panel,c.in,c.out,c.lx,c.ly,c.slx,c.sly,c.rx,c.ry,
-                         c.action,c.state,c.flags,c.camera,c.attack,c.cut,double(c.x),double(c.z));
-        }
-        std::fflush(stderr);
-    }
+    if (quit && !caja.quit) SSVolcar();
     caja.quit = quit;
 }
 

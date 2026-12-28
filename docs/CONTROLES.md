@@ -87,10 +87,13 @@ Mantén **→** y pulsa una segunda tecla. Suelta las dos. El cambio es local y 
 Los cambios del mando de la 0.2.4 no llegaban al ejecutable: `construir.sh` no los
 copiaba al runtime. Ahora lo hace `plataforma/runtime/mando.py`, y la compilación se
 detiene si el ejecutable no lleva el mando de su versión. `launcher.log` debe decir
-`mando 0.2.5`.
+`mando` seguido de la versión instalada.
 
 Al pulsar Select + Start, `launcher.log` recibe la «caja negra»: los últimos 400
-cambios de botones, modo del mando y estado de Link (renglones `[caja]`).
+cambios de botones, modo del mando y estado de Link (renglones `[caja]`). Desde la
+0.2.6 sale también si el juego se congela.
+
+- **La imagen no se mueve en absoluto.** No es el mando: el juego está parado. Espera 15 segundos, sal con Select + Start y manda `launcher.log` (renglones `[atasco]`, explicados en BIZNAGA.md).
 
 - **No camina ni ataca.** El mando creía abierto el mapa, el equipo o la ayuda (Start, ← o →). Sostén el stick izquierdo un segundo: si Link se mueve, el mando vuelve solo al modo a pie. B hace lo mismo.
 - **Camina pero no ataca.** ↑ activó el modo de la lira. Un golpe del stick derecho sin R2 lo quita; el siguiente ya es un espadazo.
