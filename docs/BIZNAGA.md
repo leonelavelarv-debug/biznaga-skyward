@@ -223,3 +223,15 @@ Las cargas largas también paran la imagen; ahí sale después `el juego siguió
 - **`hilo`.** Los hilos del juego y qué espera cada uno.
 
 Necesita el perfilador (`BIZNAGA_PERFIL`, encendido de fábrica) y `simbolos.txt`.
+
+## Valores que no son números (0.2.7)
+
+El congelamiento al andar con L1 pulsado en la sala de práctica era un bucle del propio
+juego. `AnimSoundImpl::UpdateForward` avanza de cuadro en cuadro hasta llegar al actual
+de la animación de Link; si ese cuadro es NaN («no es un número») no llega nunca. El
+registro de la 0.2.6 lo muestra con la pila, el contador de vueltas y el NaN en memoria.
+A la vez, el juego daba por hecho un espadazo hacia arriba que nadie había pedido.
+
+- `biznaga/src/puente_ss.cpp`: un cuadro NaN no llega al bucle; ese sonido se omite.
+- `biznaga/src/cordura.cpp`: al acabar cada paso, si un valor de Link pasó a NaN, vuelve al anterior, y su animación a un cuadro válido. Lo anota: `[nan] paso N, acción A->B: … +1274=0.5` (desplazamiento dentro del actor y valor repuesto). `BIZNAGA_CORDURA=0` apaga esta parte.
+- `plataforma/runtime/ss_input.py`: el mando virtual tiembla 0,1 grados con la espada en la mano. Antes estaba perfectamente quieto, cosa imposible en una Wii. Es la explicación más probable de dónde nace el NaN, aún sin comprobar.

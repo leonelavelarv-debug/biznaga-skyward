@@ -7,6 +7,7 @@
 #include "guest_abi/dispatch.h"
 #include "guest_flat_memory.h"
 
+#include "cordura.h"
 #include "gx.h"
 #include "matrices.h"
 #include "perfil.h"
@@ -145,6 +146,10 @@ extern "C" void DESVIO(BIZNAGA_BUCLE_DIR)(CpuContext* c) {
     if (sobra) p[3] |= kDibujo;
     const EnFase f(sobra ? F_MOVER : F_APUNTAR);
     REAL(BIZNAGA_BUCLE_DIR)(c);
+#ifdef BIZNAGA_CON_CORDURA
+    static const bool cuerda = opcion("BIZNAGA_CORDURA", 1);
+    if (cuerda) sanarLink(BIZNAGA_LINK);
+#endif
     if (sobra) p[3] &= u8(~kDibujo), imagenSobra = true;
     (sobra ? cuentaPasos.nsSinLista : cuentaPasos.nsConLista) += ahoraNs() - t0;
     cuentaPasos.pasos++;
@@ -181,11 +186,31 @@ struct Destino {
 constexpr u32 kDestinos = 512;
 thread_local Destino destinos[kDestinos];
 
+#ifdef BIZNAGA_CON_CORDURA
+// dSndSourceAnimSound_c::setFrame(cuadro): suena lo que toca hasta ese cuadro. Con
+// un NaN el bucle no llega nunca y el juego se congela.
+void (*sonidoOriginal)(CpuContext*);
+bool cuadroMalo(CpuContext* c) {
+    if (finito(c->fpr[1].d)) return false;
+    static int dicho = 0;
+    if (dicho < 6) dicho++, registro("[nan] sonido de animación con un cuadro que no es un número (fuente %08x): se omite", u32(c->gpr[3]));
+    return true;
+}
+void sonidoAnim(CpuContext* c) {
+    if (!cuadroMalo(c)) sonidoOriginal(c);
+}
+#endif
 __attribute__((noinline)) void llamarLento(u32 dir, CpuContext* c, Destino& d) {
     const RawDispatchRecord* r = TranslatedFunctionRegistry::FindRawByAddressPtr(dir);
     if (dir && r && r->entry && !r->preserveNonvolatileGprs && !r->nonvolatileFprWriteMask && r->address == dir &&
         !GuestRegion::Is<0x8023BD38u>(dir))
         d.clave = dir + 1, d.entrada = r->entry;
+#ifdef BIZNAGA_CON_CORDURA
+    if (dir == BIZNAGA_SONIDO) {
+        if (d.clave == dir + 1) sonidoOriginal = r->entry, d.entrada = sonidoAnim;
+        if (cuadroMalo(c)) return;
+    }
+#endif
     __real__Z17InvokeIndirectCpujP10CpuContext(dir, c);
 }
 inline __attribute__((always_inline)) void llamar(u32 dir, CpuContext* c) {

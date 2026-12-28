@@ -7,7 +7,7 @@ cero para su Mali-G31.
 No contiene código, datos ni imágenes de Nintendo. Todo sale de tu propio
 disco, en tu PC, y ahí se queda.
 
-## Estado (0.2.6)
+## Estado (0.2.7)
 
 | Parte | Estado |
 |---|---|
@@ -15,7 +15,7 @@ disco, en tu PC, y ahí se queda.
 | Video THP | Decodificador propio: 4 ms por cuadro en la consola |
 | Enganche con el runtime | El runtime de WiiCompiled compila (x86) con Biznaga y no falta ningún símbolo |
 | Juego completo con Biznaga | SOUE01 se puede jugar; el hilo del juego es el freno. con el salto de dibujo (L3+R3), 20,6 pasos por segundo de mediana (0.2.0) |
-| Fallo conocido | El juego se congela al fijar con L1 los troncos de práctica de la Academia. Sin causa todavía: la 0.2.6 anota dónde se para (docs/BIZNAGA.md) |
+| Congelamiento al fijar con L1 | Causa hallada con el vigilante de la 0.2.6: un cuadro de animación NaN en un bucle que no acaba. La 0.2.7 lo corta; falta confirmarlo en la consola (docs/BIZNAGA.md) |
 | Lógica del juego, SOUP01 | La misma traducción que ya arranca en tuna-skyward |
 | Lógica del juego, SOUE01 | Traducida y arrancada en la consola |
 

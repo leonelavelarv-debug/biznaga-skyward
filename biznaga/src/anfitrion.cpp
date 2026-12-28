@@ -1,5 +1,5 @@
 // Ventana, bucle de cuadro, eventos y medición (hilo principal).
-#define BIZNAGA_VERSION "0.2.6"
+#define BIZNAGA_VERSION "0.2.7"
 #include <SDL.h>
 
 #include <GLES3/gl32.h>
@@ -509,9 +509,10 @@ int tuna_host_run(volatile int* done) {
             static int primeros = 0;
             const bool uno = !avisos && ((sin > 4 && primeros < 8) || (saliendo > 0 && sin > 1.5)), dos = avisos < 2 && sin > 10;
             if (uno || dos) {
+                const bool primero = !avisos;
                 primeros += uno, avisos = dos ? 2 : 1;
                 perfilAtasco(sin);
-                if (TunaSS_VolcarCaja) TunaSS_VolcarCaja();
+                if (primero && TunaSS_VolcarCaja) TunaSS_VolcarCaja();
             }
         }
         // Con un cuadro nuevo la captura lleva su .txt; si el juego ya no dibuja, sin él.

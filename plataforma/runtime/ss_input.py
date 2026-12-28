@@ -268,7 +268,7 @@ void InitLocked() {
     const char* iy = std::getenv("TUNA_SS_INVERTIR_Y");
     g.invX = (ix && std::strcmp(ix, "1") == 0) ? -1.0f : 1.0f;
     g.invY = (iy && std::strcmp(iy, "1") == 0) ? -1.0f : 1.0f;
-    std::fprintf(stderr, "[tuna-ss] Wii Remote virtual (MotionPlus + Nunchuk) en el canal 1; mando 0.2.6; espada: %s\n",
+    std::fprintf(stderr, "[tuna-ss] Wii Remote virtual (MotionPlus + Nunchuk) en el canal 1; mando 0.2.7; espada: %s\n",
                  g.modo == Espada::Natural ? "natural v2" : g.modo == Espada::Stick ? "stick derecho (soltar = golpe)" : "R2 + cruceta / R2 + A");
 }
 
@@ -417,7 +417,29 @@ uint32_t StepLocked(const TunaSSRaw& r, V3& rot, V3& accOut, V3& fsAcc) {
     return hold;
 }
 
+// Una mano nunca está quieta del todo, y los sensores de un Wii Remote tampoco dan
+// ceros exactos. Un mando perfectamente inmóvil deja vectores de longitud cero, que
+// el juego divide entre sí. Temblor de 0,1 grados: no se ve ni llega a ser un gesto.
+struct Temblor { float yaw = 0, pitch = 0, roll = 0; };
+Temblor TemblorLocked(V3& rot, V3& acc, V3& fsAcc) {
+    static uint32_t n = 0;
+    static Temblor antes;
+    const float t = static_cast<float>(n++ % 216000) * kDt;   // una hora
+    const Temblor e{.0011f * std::sin(t * 21.7f + .4f) + .0006f * std::sin(t * 37.1f + 1.1f),
+                    .0013f * std::sin(t * 18.9f + 2.f) + .0005f * std::sin(t * 41.3f + .7f),
+                    .0012f * std::sin(t * 23.3f + .9f) + .0006f * std::sin(t * 33.7f + 2.3f)};
+    const float k = 1 / (2 * kPi * kDt);
+    rot.x -= (e.pitch - antes.pitch) * k; rot.y += (e.yaw - antes.yaw) * k; rot.z += (e.roll - antes.roll) * k;
+    antes = e;
+    acc.x += .004f * std::sin(t * 29.3f + .5f); acc.y += .003f * std::sin(t * 25.1f + 1.7f); acc.z += .004f * std::sin(t * 35.9f + 2.9f);
+    fsAcc.x += .003f * std::sin(t * 27.7f + 1.3f); fsAcc.y += .003f * std::sin(t * 31.9f + .2f); fsAcc.z += .003f * std::sin(t * 22.1f + 2.1f);
+    return e;
+}
+
 void WriteSampleLocked(uint32_t p, uint32_t hold, V3 rot, V3 acc, V3 fsAcc, float lx, float ly) {
+    // Solo con la espada en la mano: al apuntar o en los menús movería la mira.
+    Temblor te;
+    if (g.modo != Espada::Natural || n.mode == Mode::Foot || n.mode == Mode::Gesture) te = TemblorLocked(rot, acc, fsAcc);
     const uint32_t trig = hold & ~g.prevHold, release = g.prevHold & ~hold;
     g.prevHold = hold;
     for (uint32_t o = 0; o < kKpadSize; o += 4) Memory::Write32(p + o, 0);
@@ -451,10 +473,13 @@ void WriteSampleLocked(uint32_t p, uint32_t hold, V3 rot, V3 acc, V3 fsAcc, floa
     WV(p + kMplsRot, rot);
     g.angle = {g.angle.x + rot.x * kDt, g.angle.y + rot.y * kDt, g.angle.z + rot.z * kDt};
     WV(p + kMplsAngle, g.angle);
-    const float cy = std::cos(g.yaw), sy = std::sin(g.yaw), cp = std::cos(g.pitch), sp = std::sin(g.pitch);
+    const float cy = std::cos(g.yaw + te.yaw), sy = std::sin(g.yaw + te.yaw), cp = std::cos(g.pitch + te.pitch), sp = std::sin(g.pitch + te.pitch);
     const V3 Z{sy * cp, sp, cy * cp};
     V3 X{}, Y{};
+    const float roll = g.roll;
+    g.roll += te.roll;
     NaturalAxes(cy, sy, cp, sp, X, Y);
+    g.roll = roll;
     WV(p + kMplsX, X); WV(p + kMplsY, Y); WV(p + kMplsZ, Z);
     Memory::Write32(p + kMplsTail, 0);
 }
