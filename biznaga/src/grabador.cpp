@@ -11,6 +11,7 @@
 
 #include "cuadro.h"
 #include "gx.h"
+#include "mapa.h"
 #include "texturas.h"
 
 namespace bz {
@@ -1190,6 +1191,7 @@ void grabarCopia(u32 ctrl) {
         const u32 dir = c.destino << 5;
         const u32 bytes = bytesTextura(c.formato == 9 || c.formato == 10 || c.formato == 7 || c.formato == 8 ? 1 : c.formato >= 11 ? 3 : c.formato, w, h);
         muestrear(dir, bytes, copiasVivas[dir]);
+        if (c.formato == 5 && w >= 600 && h >= 400) copiaMapa.dir = dir, copiaMapa.medidas = w << 16 | h, copiaMapa.cuadro = u64(numero);
         cuadro->copiasTex++;
         sucio |= S_TEX;
     }

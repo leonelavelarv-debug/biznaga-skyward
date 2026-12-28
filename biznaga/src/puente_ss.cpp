@@ -9,6 +9,7 @@
 
 #include "cordura.h"
 #include "gx.h"
+#include "mapa.h"
 #include "matrices.h"
 #include "perfil.h"
 #include "salto.h"
@@ -81,6 +82,20 @@ extern "C" void CON_DIR(__wrap_func_)(CpuContext* c) { video(c, CON_DIR(__real_f
 #define REAL(dir) PEGA(__real_func_, dir)
 #define DESVIO(dir) PEGA(__wrap_func_, dir)
 
+#ifdef BIZNAGA_CON_MAPA
+static bool conMapa() {
+    static const bool si = opcion("BIZNAGA_MAPA", 1);
+    return si;
+}
+// MapRelated::fn_801B5970(GXTexObj*): da la textura del terreno, o falso si no la hay.
+extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_TERRENO_DIR);
+extern "C" void DESVIO(BIZNAGA_TERRENO_DIR)(CpuContext* c) {
+    REAL(BIZNAGA_TERRENO_DIR)(c);
+    mapaPedidas++;
+    if (!(c->gpr[3] & 255)) mapaVacias++;
+}
+#endif
+
 #ifdef BIZNAGA_CON_SALTO
 #include "tuna_gx.h"
 extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_LISTA_DIR);
@@ -97,6 +112,9 @@ static void descartarImagen() {
 // Quien la llama borra las listas después, se dibujen o no.
 extern "C" void DESVIO(BIZNAGA_LISTA_DIR)(CpuContext* c) {
     if (imagenSobra) return descartarImagen();
+#ifdef BIZNAGA_CON_MAPA
+    if (conMapa()) ponerMapa(BIZNAGA_MAPA, BIZNAGA_ETAPA);
+#endif
     const EnFase f(F_HUD);
     const long long t0 = ahoraNs();
     REAL(BIZNAGA_LISTA_DIR)(c);
@@ -200,6 +218,14 @@ void sonidoAnim(CpuContext* c) {
     if (!cuadroMalo(c)) sonidoOriginal(c);
 }
 #endif
+#ifdef BIZNAGA_CON_MAPA
+// dLytMapMain_c::draw(): el terreno de este cuadro ya está copiado.
+void (*mapaOriginal)(CpuContext*);
+void mapaDibujo(CpuContext* c) {
+    if (conMapa()) ponerMapa(BIZNAGA_MAPA, BIZNAGA_ETAPA);
+    mapaOriginal(c);
+}
+#endif
 __attribute__((noinline)) void llamarLento(u32 dir, CpuContext* c, Destino& d) {
     const RawDispatchRecord* r = TranslatedFunctionRegistry::FindRawByAddressPtr(dir);
     if (dir && r && r->entry && !r->preserveNonvolatileGprs && !r->nonvolatileFprWriteMask && r->address == dir &&
@@ -209,6 +235,12 @@ __attribute__((noinline)) void llamarLento(u32 dir, CpuContext* c, Destino& d) {
     if (dir == BIZNAGA_SONIDO) {
         if (d.clave == dir + 1) sonidoOriginal = r->entry, d.entrada = sonidoAnim;
         if (cuadroMalo(c)) return;
+    }
+#endif
+#ifdef BIZNAGA_CON_MAPA
+    if (dir == BIZNAGA_DIBUJO) {
+        if (d.clave == dir + 1) mapaOriginal = r->entry, d.entrada = mapaDibujo;
+        if (conMapa()) ponerMapa(BIZNAGA_MAPA, BIZNAGA_ETAPA);
     }
 #endif
     __real__Z17InvokeIndirectCpujP10CpuContext(dir, c);

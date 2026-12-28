@@ -235,3 +235,21 @@ A la vez, el juego daba por hecho un espadazo hacia arriba que nadie había pedi
 - `biznaga/src/puente_ss.cpp`: un cuadro NaN no llega al bucle; ese sonido se omite.
 - `biznaga/src/cordura.cpp`: al acabar cada paso, si un valor de Link pasó a NaN, vuelve al anterior, y su animación a un cuadro válido. Lo anota: `[nan] paso N, acción A->B: … +1274=0.5` (desplazamiento dentro del actor y valor repuesto). `BIZNAGA_CORDURA=0` apaga esta parte.
 - `plataforma/runtime/ss_input.py`: el mando virtual tiembla 0,1 grados con la espada en la mano. Antes estaba perfectamente quieto, cosa imposible en una Wii. Es la explicación más probable de dónde nace el NaN, aún sin comprobar.
+
+Desde la 0.2.8 no se tocan las parejas de ángulos de 16 bits, que a veces tienen la misma
+forma que un NaN (`+1264`, la cabeza), y cada valor se anota como mucho tres veces. En la
+0.2.7, `+395c` pasaba de menos infinito a NaN en cada paso de un espadazo con objetivo
+fijado: es el candidato a origen, sin confirmar.
+
+## El terreno del mapa (0.2.8)
+
+Al abrir el mapa el juego dibuja el terreno, lo copia a una textura de 608x456 (RGB5A3) y
+la pone en el recuadro `P_map_00` (`dLytMapCapture_c`). En los volcados de la 0.2.7 están
+el dibujo y la copia, pero el recuadro sigue con su relleno de 16x16. Por qué el juego no
+la cambia no se sabe todavía: esas funciones no están descifradas en la decompilación.
+
+`biznaga/src/mapa.cpp` lo comprueba justo antes de dibujar el mapa: busca la textura en
+`MapRelated` (o, si el juego ya la soltó, usa la última copia de ese tamaño) y la pone con
+el mismo cambio que haría `TexMap::ReplaceImage`. Solo toca un recuadro que se llame
+`P_map_00`. Lo anota al abrir el mapa: `[mapa] le pongo la del terreno: tenía … 16x16`,
+con cuántas veces la pidió el juego y cuántas no la había. `BIZNAGA_MAPA=0` lo apaga.

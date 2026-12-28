@@ -105,13 +105,15 @@ D_LISTA=$(dir_de drawBefore__3d2dFv); D_BUCLE=$(dir_de mainLoop__10fManager_cFv)
 D_PARO=$(dir_de m_StopProcInf__10fManager_c); D_MATRIZ=$(dir_de PSMTXConcat)
 D_ESCENA=$(dir_de someGfxThingCallback__9dScGame_cFv); D_HUESOS=$(dir_de calcWorld__3m3dFi); D_PUNTERO=$(dir_de __ptmf_scall)
 D_SONIDO=$(dir_de setFrame__21dSndSourceAnimSound_cFf); D_LINK=$(dir_de LINK__7dAcPy_c)
-echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ | escena: $D_ESCENA $D_HUESOS | punteros: $D_PUNTERO | valores inválidos: $D_SONIDO $D_LINK"
+D_MAPA=$(dir_de sInstance__9dLytMap_c); D_ETAPA=$(dir_de sInstance__8dStage_c)
+D_DIBUJO=$(dir_de draw__13dLytMapMain_cFv); D_TERRENO=$(dir_de fn_801B5970__10MapRelatedCFP9_GXTexObj)
+echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ | escena: $D_ESCENA $D_HUESOS | punteros: $D_PUNTERO | valores inválidos: $D_SONIDO $D_LINK | mapa: $D_MAPA $D_ETAPA $D_DIBUJO $D_TERRENO"
 find "$REPO/biznaga" -type f -exec touch {} +   # más nuevos que los objetos clonados
 mkdir -p "$SALIDA"
 aviso "compilando"; date
 docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/build" -v "$SALIDA:/salida" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
-  -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" -e D_SONIDO="$D_SONIDO" -e D_LINK="$D_LINK" \
+  -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" -e D_SONIDO="$D_SONIDO" -e D_LINK="$D_LINK" -e D_MAPA="$D_MAPA" -e D_ETAPA="$D_ETAPA" -e D_DIBUJO="$D_DIBUJO" -e D_TERRENO="$D_TERRENO" \
   -e MANDO_NUEVO="$MANDO_NUEVO" -e VERSION="$VERSION" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
   set -eo pipefail
   J=${JOBS:-$(nproc)}
@@ -124,6 +126,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
         -DBIZNAGA_LISTA_DIR="$D_LISTA" -DBIZNAGA_BUCLE_DIR="$D_BUCLE" -DBIZNAGA_PARO_DIR="$D_PARO" -DBIZNAGA_MATRIZ_DIR="$D_MATRIZ" \
         -DBIZNAGA_ESCENA_DIR="$D_ESCENA" -DBIZNAGA_HUESOS_DIR="$D_HUESOS" -DBIZNAGA_PUNTERO_DIR="$D_PUNTERO" \
         -DBIZNAGA_SONIDO_DIR="$D_SONIDO" -DBIZNAGA_LINK_DIR="$D_LINK" \
+        -DBIZNAGA_MAPA_DIR="$D_MAPA" -DBIZNAGA_ETAPA_DIR="$D_ETAPA" -DBIZNAGA_DIBUJO_DIR="$D_DIBUJO" -DBIZNAGA_TERRENO_DIR="$D_TERRENO" \
         -DMKW_ENABLE_OPENXR=OFF -DMKW_ENABLE_VOICECHAT=OFF -DMKW_TRANSLATED_COMPILE_JOBS=$SJ \
         -DMKW_GENERATED_DIR="$WS/$GEN" -DMKW_TRANSLATED_SHARD_MANIFEST="$WS/$GEN/build_shards/shards.cmake" > /salida/cmake.log 2>&1 \
         || { tail -25 /salida/cmake.log; exit 1; }

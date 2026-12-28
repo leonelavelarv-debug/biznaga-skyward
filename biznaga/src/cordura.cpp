@@ -1,5 +1,6 @@
 #include "cordura.h"
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,12 @@ float real(u32 v) {
 // Solo el NaN que fabrica el procesador, con cualquier signo: otros patrones
 // parecidos son enteros negativos.
 bool nan(u32 v) { return (v & 0x7FFFFFFF) == 0x7FC00000; }
+// ¿Era un número de verdad? Dos ángulos de 16 bits juntos (la cabeza, +1264) pasan a
+// veces por 7FC0 0000 o FFC0 0000 sin ser un NaN.
+bool numeroCreible(float f) {
+    const float a = std::fabs(f);
+    return a == 0 || std::isinf(f) || (a > 1e-12f && a < 1e12f);
+}
 u8* ver(u32 dir, u32 n) { return dir - 0x80000000u < 0x20000000u && !(dir & 3) ? const_cast<u8*>(memoria.ver(dir, n)) : nullptr; }
 }  // namespace
 
@@ -31,6 +38,7 @@ int sanarLink(u32 punteroLink) {
     static u32 link = 0;
     static std::vector<u8> antes;
     static u32 paso = 0, avisos = 0;
+    static u32 dichas[kTam / 4];  // un mismo valor puede fallar en cada paso
     paso++;
     const u8* q = ver(punteroLink, 4);
     const u32 dir = q ? be(q) : 0;
@@ -44,16 +52,17 @@ int sanarLink(u32 punteroLink) {
     const u32 accion = be(p + kAccion), accionAntes = mismo ? be(antes.data() + kAccion) : accion;
     auto anotar = [&](const char* fmt, auto... v) {
         char b[80];
-        if (n++ < 24) snprintf(b, sizeof b, fmt, v...), l += b;
+        if (l.size() < 1200) snprintf(b, sizeof b, fmt, v...), l += b;
     };
     for (u32 i = 0; i < kTam; i += 4) {
         u32 w;
         memcpy(&w, p + i, 4);
         if ((w & 0xFFFFFF7F) != 0x0000C07F) continue;  // 7FC00000 o FFC00000, visto al revés
         const u32 a = mismo ? be(antes.data() + i) : 0x7FC00000;
-        if (nan(a)) continue;  // nació así: es asunto del juego
+        if (nan(a) || !numeroCreible(real(a))) continue;  // nació así, o no era un número
         ponBe(p + i, a);
-        anotar(" +%x=%g", i, double(real(a)));
+        n++;
+        if (dichas[i / 4]++ < 3) anotar(" +%x=%g", i, double(real(a)));
     }
     for (const u32 o : kAnim) {
         u8* a = ver(be(p + o + 4), 0x20);
@@ -61,17 +70,17 @@ int sanarLink(u32 punteroLink) {
         if (nan(be(a + kCuadro))) {
             const u32 v = be(p + o + kCuadroAntes);
             ponBe(a + kCuadro, finito(double(real(v))) ? v : 0);
-            anotar(" cuadro@%x", o);
+            n++, anotar(" cuadro@%x", o);
         }
-        if (nan(be(a + kPaso))) ponBe(a + kPaso, 0x3F800000), anotar(" ritmo@%x", o);
+        if (nan(be(a + kPaso))) ponBe(a + kPaso, 0x3F800000), n++, anotar(" ritmo@%x", o);
     }
     if (const u8* m = ver(be(p + kMezcla + 4), 0x24)) {
         const u32 k = be(m + 0x18);
         if (u8* w = k && k <= 8 ? ver(be(m + 0x20), k * 4) : nullptr)
             for (u32 i = 0; i < k; i++)
-                if (nan(be(w + 4 * i))) ponBe(w + 4 * i, 0), anotar(" peso%u", i);
+                if (nan(be(w + 4 * i))) ponBe(w + 4 * i, 0), n++, anotar(" peso%u", i);
     }
-    if (n && avisos < 40) {
+    if (!l.empty() && avisos < 40) {
         avisos++;
         registro("[nan] paso %u, acción %x->%x: %d valores repuestos:%s", paso, accionAntes, accion, n, l.c_str());
     }

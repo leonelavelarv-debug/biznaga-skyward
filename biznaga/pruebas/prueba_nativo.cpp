@@ -7,6 +7,7 @@
 
 #include "cordura.h"
 #include "gx.h"
+#include "mapa.h"
 #include "matrices.h"
 #include "salto.h"
 using namespace bz;
@@ -111,13 +112,48 @@ static void cordura() {
         VER(!memcmp(bien.data(), &m[L - 0x80000000u], bien.size()), "Link vuelve a estar como antes");
         VER(lee(A + 0x118) == lee(L + 0x760 + 0x30) && lee(A + 0x11C) == comoU32(1.f) && lee(W + 8) == 0, "animación %08x %08x", lee(A + 0x118), lee(A + 0x11C));
     }
+    // Dos ángulos juntos con la misma forma que un NaN; y un infinito que pasa a NaN.
+    pon(L + 0x1264, 0xFFBF0000), pon(L + 0x395C, 0xFF800000), sanarLink(P);
+    pon(L + 0x1264, 0xFFC00000), pon(L + 0x395C, NAN_);
+    VER(sanarLink(P) == 1 && lee(L + 0x1264) == 0xFFC00000 && lee(L + 0x395C) == 0xFF800000, "ángulo intacto, infinito repuesto");
     pon(L + 8, 0), pon(L + 0xC0, NAN_);
     VER(!sanarLink(P) && lee(L + 0xC0) == NAN_, "si no es Link no se toca");
     VER(!finito(NAN) && !finito(INFINITY) && !finito(-INFINITY) && finito(0) && finito(1e30) && finito(-1e-310), "finito");
     memoria = antes;
 }
+static void mapa() {
+    puts("pantalla del mapa");
+    static std::vector<u8> m1(24u << 20), m2(64u << 20);
+    const Memoria antes = memoria;
+    memoria = {}, memoria.mem1 = m1.data(), memoria.tam1 = u32(m1.size()), memoria.mem2 = m2.data(), memoria.tam2 = u32(m2.size());
+    auto en = [&](u32 d) { return const_cast<u8*>(memoria.ver(d, 4)); };
+    auto pon = [&](u32 d, u32 v) { v = __builtin_bswap32(v), memcpy(en(d), &v, 4); };
+    auto lee = [&](u32 d) { u32 v; return memcpy(&v, en(d), 4), __builtin_bswap32(v); };
+    const u32 PM = 0x805754B0, PE = 0x80575760, M = 0x90100004, E = 0x80900000, P = 0x90200000, MAT = 0x90201000, T = 0x90202000, C = 0x90300000, IMG = 0x91E29F40;
+    VER(ponerMapa(PM, PE) == MAPA_NADA, "sin mapa");
+    pon(PM, M), pon(PE, E);
+    VER(ponerMapa(PM, PE) == MAPA_NADA, "mapa cerrado");
+    *en(M + 0x374 + 0x8DBF) = 1;
+    VER(ponerMapa(PM, PE) == MAPA_RARO, "sin recuadro");
+    pon(M + 0x374 + 0xF64, P), pon(P + 0x28, MAT), memcpy(en(P + 0xBC), "P_map_0X", 9);
+    pon(MAT + 0x3C, 0x11100200), pon(MAT + 0x40, T);
+    auto relleno = [&] { pon(T, 0x90ABCD00), pon(T + 8, 16u << 16 | 16), pon(T + 0x18, 0x00180000), pon(P + 0x4C, comoU32(16.f)), pon(P + 0x50, comoU32(16.f)); };
+    relleno();
+    VER(ponerMapa(PM, PE) == MAPA_RARO && lee(T) == 0x90ABCD00, "otro recuadro no se toca");
+    memcpy(en(P + 0xBC), "P_map_00", 9);
+    VER(ponerMapa(PM, PE) == MAPA_SIN_TEXTURA && lee(T) == 0x90ABCD00, "sin textura no se toca");
+    pon(E + 0x380, C), pon(C + 4, 608u << 16 | 456), pon(C + 8, 0x01050000), pon(C + 0x10, IMG);
+    auto puesta = [&] { return lee(T) == IMG && lee(T + 8) == (608u << 16 | 456) && lee(T + 0x18) == 0x50180000 && lee(P + 0x4C) == comoU32(608.f) && lee(P + 0x50) == comoU32(456.f); };
+    VER(ponerMapa(PM, PE) == MAPA_PUESTA && puesta(), "pone la del terreno");
+    VER(ponerMapa(PM, PE) == MAPA_BIEN && puesta(), "y no la repite");
+    relleno(), pon(E + 0x380, 0);
+    VER(ponerMapa(PM, PE) == MAPA_SIN_TEXTURA, "ni textura ni copia");
+    copiaMapa.dir = IMG & 0x1FFFFFFF, copiaMapa.medidas = 608u << 16 | 456, copiaMapa.cuadro = cuadroEnGrabacion();
+    VER(ponerMapa(PM, PE) == MAPA_PUESTA_COPIA && puesta(), "pone la última copia: %08x", lee(T));
+    memoria = antes;
+}
 int main() {
-    matrices(), salto(), cordura();
+    matrices(), salto(), cordura(), mapa();
     puts(fallos ? "HAY FALLOS" : "TODO BIEN");
     return fallos != 0;
 }
