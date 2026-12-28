@@ -82,6 +82,12 @@ Mantén **→** y pulsa una segunda tecla. Suelta las dos. El cambio es local y 
 | → + L2 o R2 | Lira o agua, respectivamente. |
 | → + L3 o R3 | Gesto de herramienta o puntero de menú, respectivamente. |
 
+## Si Link no responde (0.2.4)
+
+- **No camina ni ataca.** El mando creía abierto el mapa, el equipo o la ayuda (Start, ← o →). Sostén el stick izquierdo un segundo: si Link se mueve, el mando vuelve solo al modo a pie. B hace lo mismo.
+- **Camina pero no ataca.** ↑ activó el modo de la lira. Un golpe del stick derecho sin R2 lo quita; el siguiente ya es un espadazo.
+- `launcher.log` anota sin pedir nada cada cambio de modo y, tras cada gesto, `el juego: golpe …` con lo que Link hizo de verdad. Con `BIZNAGA_FOTOS=1`, al salir se guarda la última imagen.
+
 ## Comprobación en SOUP01
 
 1. Abre una partida. En `ports/biznagaskyward/launcher.log` busca `natural v2` y las líneas `[ss-pad]`. El título debería mostrar `modo=menu`. Al poder caminar, busca `modo=pie` y un `actor` distinto de cero. Si sigue en cero, prueba → + L1.
@@ -93,4 +99,4 @@ Mantén **→** y pulsa una segunda tecla. Suelta las dos. El cambio es local y 
 
 La detección lee memoria del invitado en el hilo de KPAD. Busca un puntero válido desde r13 en una ventana de 64 KiB, conserva su ubicación y vuelve a validar el actor al leerlo. Si falta o hay varios candidatos, usa el puntero de menú y reintenta cada 30 lecturas. Las ruedas, monturas y actividades usan campos de [d_player_act.h](https://github.com/zeldaret/ss/blob/e272dd717cbdc1b43b2a2302bad57a6dda8e05d9/include/d/d_player_act.h). Algunas señales de cámara se basan en [observaciones comunitarias](https://github.com/lepelog/skywardsword-tools/wiki/Player-Actor) y son tentativas.
 
-Mapa, equipo, ayuda, lira y cañón se deducen de pulsaciones. Pueden quedar desincronizados si el juego ignora una orden. Las bombas y los glifos requieren atajo o ID confirmado. Se conserva la cámara de Wii. Las pruebas de PC usan memoria y eventos simulados. Queda pendiente comprobar los estados y ajustar sensibilidad y duración en el dispositivo real.
+Mapa, equipo, ayuda, lira y cañón se deducen de pulsaciones. Pueden quedar desincronizados si el juego ignora una orden; desde la 0.2.4 se corrigen al caminar o golpear. Las bombas y los glifos requieren atajo o ID confirmado. Se conserva la cámara de Wii. Las pruebas de PC usan memoria y eventos simulados. Queda pendiente comprobar los estados y ajustar sensibilidad y duración en el dispositivo real.

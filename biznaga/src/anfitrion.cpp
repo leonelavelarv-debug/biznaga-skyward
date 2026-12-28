@@ -446,13 +446,19 @@ int tuna_host_run(volatile int* done) {
     BiznagaCuenta acum{};
     std::vector<float> lapsos;
     double tNuevo = 0;
+    double saliendo = 0;
     bool hay = false, eraNegro = false, negroAhora = false;
     int luz = -1;
     uint64_t grab0 = tuna_gx_recording_frame();
     while (true) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
-            if (ev.type == SDL_QUIT) salir.store(1);
+            if (ev.type == SDL_QUIT) {
+                // Con BIZNAGA_FOTOS, la última imagen también: si la partida se
+                // quedó trabada, es la que interesa.
+                if (!iniciada || saliendo > 0 || !opcion("BIZNAGA_FOTOS", 0)) salir.store(1);
+                else saliendo = seg();
+            }
             if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F12) pideCaptura.store(1);
             // L3 y R3 a la vez: enciende o apaga el salto de dibujo.
             if (ev.type == SDL_CONTROLLERBUTTONDOWN || ev.type == SDL_CONTROLLERBUTTONUP) {
@@ -485,6 +491,8 @@ int tuna_host_run(volatile int* done) {
             ultimo = std::move(c);
         }
         const double t1 = seg();
+        // Con un cuadro nuevo la captura lleva su .txt; si el juego ya no dibuja, sin él.
+        if (saliendo > 0 && (nuevo || t1 - saliendo > 1)) pideCaptura.store(1);
         if (!nuevo && esNegro == eraNegro && !pideCaptura.load()) {
             // Nada que enseñar: la pantalla conserva la imagen. Repetirla
             // gastaría la GPU y el ancho de banda que el juego necesita.
@@ -499,7 +507,10 @@ int tuna_host_run(volatile int* done) {
             static unsigned turno = 0;
             if (fotos > 0 && turno++ % 3 == 0) fotos--, pideCaptura.store(1);
         }
-        if (pideCaptura.exchange(0)) capturar(ultimo);
+        if (pideCaptura.exchange(0)) {
+            capturar(ultimo);
+            if (saliendo > 0) salir.store(1);
+        }
         ultimo.reset();
         SDL_GL_SwapWindow(ventana);
         dibujando.store(0);

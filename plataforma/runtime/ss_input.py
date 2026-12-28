@@ -289,7 +289,7 @@ void StartSwing(float mx, float my, bool stab, bool spin) {
         s.yaw1 = 0.8f * s.mx;    s.pitch1 = 0.8f * s.my;
     }
     g.sw = s;
-    if (g.logged < 12) {
+    if (g.logged < 200) {
         ++g.logged;
         std::fprintf(stderr, "[tuna-ss] espadazo %s (x=%.2f y=%.2f)\n",
                      stab ? "estocada" : spin ? "giratorio" : "corte", s.mx, s.my);

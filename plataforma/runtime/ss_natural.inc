@@ -2,10 +2,13 @@
 // El invitado conserva el control de inventario, acciones y animaciones.
 struct PlayerView {
     uint32_t ptr = 0, ride = 0, state = 0, flags = 0, camera = 0, action = 0;
+    uint32_t attack = 0, cut = 0;   // golpe en curso y su dirección, según el juego
+    float x = 0, z = 0;
 };
 uint32_t SSBe32(const uint8_t* p) {
     return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
 }
+float SSFloat(const uint8_t* p) { const uint32_t u = SSBe32(p); float f; std::memcpy(&f,&u,4); return f; }
 bool SSAddress(uint32_t addr) {
     return !(addr & 3) && ((addr >= 0x80004000 && addr <= 0x817ffc90) ||
                            (addr >= 0x90000000 && addr <= 0x93fffc90));
@@ -15,7 +18,8 @@ PlayerView SSActor(uint32_t addr) {
     const auto* p = Memory::GetPointer(addr, 0x370);
     // fBase_c: PLAYER (200), ACTIVE (1), sin petición de borrado, tabla virtual.
     if (!p || SSBe32(p+8) != 0x00c80100 || !SSAddress(SSBe32(p+0x60)) || p[0x339] > 3) return {};
-    return {addr, p[0x339], SSBe32(p+0x348), SSBe32(p+0x364), SSBe32(p+0x368), SSBe32(p+0x36c)};
+    return {addr, p[0x339], SSBe32(p+0x348), SSBe32(p+0x364), SSBe32(p+0x368), SSBe32(p+0x36c),
+            p[0x338], SSBe32(p+0x338) & 0xffff, SSFloat(p+0xc0), SSFloat(p+0xc8)};
 }
 PlayerView ReadPlayer(uint32_t sda) {
     // No usar la dirección de SOUE01 en SOUP01. Solo desplazamientos de 16 bits de r13.
@@ -107,6 +111,13 @@ struct NaturalState {
     struct Move { float x, y; bool thrust, both; uint32_t ms; };
     Move pending{};
     bool queued = false;
+    // Paseo: el stick izquierdo sostenido con un panel que quizá no está abierto.
+    uint32_t walkMs = 0;
+    bool walking = false;
+    float walkX = 0, walkZ = 0;
+    // Tras un gesto, lo que el juego entendió. Solo para launcher.log.
+    int watch = 0, lines = 0;
+    uint32_t attack = 0;
 } n;
 
 void NaturalAxes(float cy, float sy, float cp, float sp, V3& x, V3& y) {
@@ -196,18 +207,48 @@ void SSMenuPoint(TunaSSRaw& r, uint32_t b, uint32_t down, uint32_t hold) {
     m.y = Clamp(m.y - y*step, -1.f, 1.f);
     SSMenuOrientation(m.x,m.y);
 }
+// Mapa, equipo y ayuda se deducen de la tecla que los abre. Si el juego la ignora o los
+// cierra por su cuenta, el stick quedaría anulado con Link de pie. Al sostenerlo
+// medio segundo se le entrega al juego: si Link se mueve, no había panel.
+void SSPanelWalk(TunaSSRaw& r, const PlayerView& p, float lx, float ly) {
+    if (!n.panel || lx*lx+ly*ly < .36f) { n.walking = false; n.walkMs = 0; return; }
+    if (!n.walkMs) { n.walkMs = r.ms ? r.ms : 1; return; }
+    if (r.ms-n.walkMs < 500) return;
+    r.lx = lx; r.ly = ly;
+    if (!n.walking) { n.walking = true; n.walkX = p.x; n.walkZ = p.z; return; }
+    const float dx = p.x-n.walkX, dz = p.z-n.walkZ;
+    if (dx*dx+dz*dz > 15.f*15.f) {
+        std::fprintf(stderr,"[ss-pad] Link camina: el panel %x no estaba abierto, vuelve a pie\n",n.panel);
+        n.panel = 0;
+        n.walking = false;
+    }
+}
+// Qué golpe dio Link tras cada gesto.
+void SSWatch(const PlayerView& p) {
+    if (!n.watch) return;
+    static const char* names[] = {"ninguno","izquierda","derecha","abajo","arriba","estocada","giro derecha",
+        "giro izquierda","giro abajo","giro arriba","salto","remate"};
+    const bool hit = p.attack && p.attack != n.attack;
+    if (!hit) { n.attack = p.attack; if (--n.watch) return; }
+    n.watch = 0;
+    if (++n.lines <= 400)
+        std::fprintf(stderr,"[ss-pad] el juego: golpe %s dir=%04x accion=%x estado=%08x flags=%08x cam=%08x\n",
+                     hit ? p.attack < 12 ? names[p.attack] : "?" : "ninguno",p.cut,p.action,p.state,p.flags,p.camera);
+}
 void SSTrace(const PlayerView& p, Mode mode) {
     static const bool enabled = [] {
         const auto* s = std::getenv("TUNA_SS_TRAZA");
         return s && std::strcmp(s,"1") == 0;
     }();
     static uint32_t last = ~0u;
-    if (!enabled || (mode == n.mode && last == p.action && n.player == p.ptr)) return;
+    const bool changed = mode != n.mode || n.player != p.ptr;
+    if (!changed && (!enabled || last == p.action)) return;
+    if (!enabled && ++n.lines > 400) return;   // sin la traza, solo los cambios de modo
     last = p.action;
     static const char* names[] = {"auto","menu","pie","rueda","apuntar","vuelo","caida","escarabajo",
         "agua","equilibrio","cuerda","vagon","barco","arpa","pedestal","cerradura","bomba","gesto"};
-    std::fprintf(stderr,"[ss-pad] modo=%s manual=%d actor=%08x accion=%x montura=%u estado=%08x flags=%08x cam=%08x\n",
-                 names[int(mode)], n.forced != Mode::Auto, p.ptr,p.action,p.ride,p.state,p.flags,p.camera);
+    std::fprintf(stderr,"[ss-pad] modo=%s manual=%d panel=%x actor=%08x accion=%x montura=%u estado=%08x flags=%08x cam=%08x\n",
+                 names[int(mode)], n.forced != Mode::Auto, n.panel, p.ptr,p.action,p.ride,p.state,p.flags,p.camera);
 }
 
 // Mantener derecha y pulsar una tecla. Ninguna de las dos se filtra al juego.
@@ -233,6 +274,8 @@ uint32_t SSOverride(uint32_t keys, uint32_t down) {
 }
 
 uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fsAcc, bool files = false) {
+    SSWatch(p);
+    const float walkX = r.lx, walkY = r.ly;
     const uint32_t raw = r.buttons | (r.lt>.5f ? ssLT:0) | (r.rt>.5f ? ssRT:0);
     if (p.ptr != n.player) { n.forced = Mode::Auto; n.harp = false; n.panel = 0; }
     const bool rightTap = !files && (n.prev & kTunaSSRight) && !(raw & kTunaSSRight);
@@ -326,6 +369,7 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
     case Mode::Menu:
         if (rt && !(n.consumed & ssRT) && !quit) hold |= kWA;
         SSMenuPoint(r,b,down,hold);
+        if (!files) SSPanelWalk(r,p,walkX,walkY);
         break;
     case Mode::Aim:
         aim();
@@ -364,6 +408,8 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         break;
     case Mode::Harp:
         if (rt) hold |= kWA;
+        // Sin A no se rasguea: un golpe de stick es para la espada, y ↑ no sacó la lira.
+        if (flick && !(hold & kWA)) n.harp = false;
         g.yaw = -x*1.1f;
         break;
     case Mode::Dial:
@@ -424,7 +470,11 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         }
         if (n.queued && !g.sw.len) {
             const auto& q = n.pending;
-            if (r.ms-q.ms <= 180) StartSwing(q.x,q.y,q.thrust,q.both);
+            if (r.ms-q.ms <= 180) {
+                StartSwing(q.x,q.y,q.thrust,q.both);
+                n.watch = 20;
+                n.attack = p.attack;
+            }
             n.queued = false;
         }
         if (!g.sw.len && !n.high) {
