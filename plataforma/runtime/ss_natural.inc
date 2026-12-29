@@ -422,6 +422,15 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         hold &= ~kWA;
         if (down & kTunaSSSouth) pulse(1);
         if (rt) hold |= kWA;
+        // En el pelícaro el juego gira al lado contrario de la inclinación que le
+        // llega. TUNA_SS_PELICARO=normal quita la inversión. Arriba y abajo no cambian.
+        {
+            static const bool same = [] {
+                const auto* s = std::getenv("TUNA_SS_PELICARO");
+                return s && std::strcmp(s,"normal") == 0;
+            }();
+            if (!same) lx = -lx;
+        }
         steer();
         break;
     case Mode::Fall:

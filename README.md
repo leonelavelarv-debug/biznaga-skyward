@@ -7,7 +7,7 @@ cero para su Mali-G31.
 No contiene código, datos ni imágenes de Nintendo. Todo sale de tu propio
 disco, en tu PC, y ahí se queda.
 
-## Estado (0.2.8)
+## Estado (0.2.9)
 
 | Parte | Estado |
 |---|---|

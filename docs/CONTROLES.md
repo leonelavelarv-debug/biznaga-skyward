@@ -58,7 +58,7 @@ En `env.txt`, usa `TUNA_SS_MENU_VEL=70` para ir un 30 % más despacio. Se admite
 | Rastreo | X arriba + izquierdo | C y sector de búsqueda. En la vista de rastreo usa el derecho. |
 | Mapa, equipo, ayuda | Start, ←, toque de → | +, 1 y 2. Vuelve con el mismo atajo o B. La navegación en menús conserva las direcciones. |
 | Lira | ↑, luego R2 + derecho | Sacar la lira, mantener A y barrer de lado a lado. B o ↑ cancela el modo local. |
-| Pelícaro | Izquierdo, A, B, R2 | Dirigir, aletear, frenar, enviar A de Wii. |
+| Pelícaro | Izquierdo, A, B, R2 | Dirigir, aletear, frenar, enviar A de Wii. Desde la 0.2.9 izquierda y derecha van al revés que antes; `TUNA_SS_PELICARO=normal` en env.txt lo deshace. |
 | Caída y escarabajo | Izquierdo, B | Inclinación, paracaídas o regreso según la actividad. ↓ conserva su función de Wii. |
 | Agua | Izquierdo, A, R1 | Mover e inclinar, acción de buceo, impulso del Nunchuk. |
 | Cuerda floja | Izquierdo y derecho | Desplazarse y mantener el equilibrio. |
