@@ -66,6 +66,7 @@ En `env.txt`, usa `TUNA_SS_MENU_VEL=70` para ir un 30 % más despacio. Se admite
 | Vagón | Izquierdo, B, R2 | Inclinación, freno, salto. |
 | Barca | Izquierdo, A, B, derecho, R2 | Dirigir, acelerar, cambiar a la mira del cañón, apuntar y confirmar. |
 | Pedestal | R2 + derecho | Mantener A y mover verticalmente. |
+| Sacar la espada de la piedra | Derecho hacia arriba, o R2 | Un toque basta: el mando apunta al suelo, mantiene A y tira hacia arriba de varias formas durante unos segundos. Sostenido, repite. B cancela. A sola solo agarra la espada. |
 | Salida | Select + Start durante 1,5 s | Regresar a KNULLI. |
 
 ## Cuando la detección falle
@@ -98,6 +99,16 @@ cambios de botones, modo del mando y estado de Link (renglones `[caja]`). Desde 
 - **No camina ni ataca.** El mando creía abierto el mapa, el equipo o la ayuda (Start, ← o →). Sostén el stick izquierdo un segundo: si Link se mueve, el mando vuelve solo al modo a pie. B hace lo mismo.
 - **Camina pero no ataca.** ↑ activó el modo de la lira. Un golpe del stick derecho sin R2 lo quita; el siguiente ya es un espadazo.
 - `launcher.log` anota sin pedir nada cada cambio de modo y, tras cada gesto, `el juego: golpe …` con lo que Link hizo de verdad. Con `BIZNAGA_FOTOS=1`, al salir se guarda la última imagen.
+
+## Sacar la espada de la piedra (0.2.10)
+
+La acción 9b es la de Link agarrando la espada. Hasta la 0.2.9 se trataba como «a pie»:
+el mando nunca apuntaba al suelo con A sostenida y a la vez daba el tirón. En el registro,
+A sí agarraba la espada (`flags` pasa de 80006101 a 80006001), pero girar el mando con el
+modo cerradura no la sacaba: faltaba la aceleración. La función que lo mide no está
+descifrada, así que el gesto prueba un tirón recto, uno en arco, una sacudida, empujar y
+sacar, y termina con la espada en alto. `launcher.log` dice en qué paso funcionó:
+`la espada salió en el paso N`.
 
 ## Comprobación en SOUP01
 

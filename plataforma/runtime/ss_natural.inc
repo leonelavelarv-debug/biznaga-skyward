@@ -52,7 +52,7 @@ PlayerView ReadPlayer(uint32_t sda) {
 }
 
 enum class Mode { Auto, Menu, Foot, Wheel, Aim, Bird, Fall, Beetle, Swim, Balance, Rope,
-                  Cart, Boat, Harp, Dial, Lock, Bomb, Gesture };
+                  Cart, Boat, Harp, Dial, Lock, Bomb, Gesture, Pull };
 // IDs opcionales de la copia local, en hexadecimal igual que en launcher.log.
 uint32_t SSActionId(const char* name) {
     const char* value = std::getenv(name);
@@ -83,6 +83,7 @@ Mode DetectMode(const PlayerView& p) {
     if (overrideMode != Mode::Auto) return overrideMode;
     if (p.action == 0x13) return Mode::Fall;
     if (p.action == 0x86) return Mode::Dial;
+    if (p.action == 0x9b) return Mode::Pull;
     if (p.flags & 0x800000 || p.action == 0x81) return Mode::Balance;
     if (p.flags & 0x430000) return Mode::Rope;
     if (p.flags & 0x40000) return Mode::Swim;
@@ -118,6 +119,7 @@ struct NaturalState {
     // Tras un gesto, lo que el juego entendió. Solo para launcher.log.
     int watch = 0, lines = 0;
     uint32_t attack = 0;
+    int tug = 0;   // paso del tirón que saca la espada de la piedra (0: quieto)
 } n;
 
 void NaturalAxes(float cy, float sy, float cp, float sp, V3& x, V3& y) {
@@ -247,7 +249,7 @@ void SSTrace(const PlayerView& p, Mode mode) {
     if (!enabled && ++n.lines > 400) return;   // sin la traza, solo los cambios de modo
     last = p.action;
     static const char* names[] = {"auto","menu","pie","rueda","apuntar","vuelo","caida","escarabajo",
-        "agua","equilibrio","cuerda","vagon","barco","arpa","pedestal","cerradura","bomba","gesto"};
+        "agua","equilibrio","cuerda","vagon","barco","arpa","pedestal","cerradura","bomba","gesto","pedestal de espada"};
     std::fprintf(stderr,"[ss-pad] modo=%s manual=%d panel=%x actor=%08x accion=%x montura=%u estado=%08x flags=%08x cam=%08x\n",
                  names[int(mode)], n.forced != Mode::Auto, n.panel, p.ptr,p.action,p.ride,p.state,p.flags,p.camera);
 }
@@ -349,6 +351,7 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
     if (n.forced != Mode::Auto && mode != Mode::Wheel) mode = n.forced;
     if (quit) mode = Mode::Menu;
 
+    float lift = 0;   // aceleración hacia el techo, en g
     float x = r.rx*g.invX, y = r.ry*g.invY, lx = r.lx, ly = r.ly;
     const float mag2 = x*x+y*y;
     SSRadial(x,y);
@@ -366,6 +369,8 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         g.roll = 0;
         n.armed = center;
         n.posture = n.high = n.queued = n.cannon = false;
+        if (n.tug) std::fprintf(stderr,"[ss-pad] la espada salió en el paso %d del tirón (accion=%x)\n",n.tug,p.action);
+        n.tug = 0;
         n.shake = n.pulse = 0;
         n.player = p.ptr;
         n.mode = mode;
@@ -466,6 +471,40 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         g.pitch = y*1.55f;
         if (flick && y<-.5f) pulse(-1);
         break;
+    case Mode::Pull: {
+        // Sacar la espada de la piedra: mando hacia el suelo, A y un tirón hacia arriba.
+        // Con un solo pulgar no se puede sostener A y mover el stick derecho, y girar el
+        // mando sin aceleración no basta (0.2.9). Stick arriba o R2 lo hacen completo;
+        // qué movimiento mide el juego no se sabe, así que prueba cuatro seguidos.
+        constexpr float low = -1.5f, high = 1.5f;
+        if (!n.tug && !cancel && (rt || y > .5f)) n.tug = 1;
+        if (cancel) n.tug = 0;
+        auto lower = [&] { g.pitch += Clamp(low-g.pitch,-.2f,.2f); };
+        if (!n.tug) { lower(); g.yaw = Approach(g.yaw,0,.3f); break; }
+        const int t = n.tug++;
+        static uint32_t seen = 0;
+        if (t == 1 || seen != p.flags) {
+            if (++n.lines <= 400) std::fprintf(stderr,"[ss-pad] tirón de la espada, paso %d: flags=%08x estado=%08x\n",t,p.flags,p.state);
+            seen = p.flags;
+        }
+        auto jerk = [&](int from, float dir) {
+            const int k = t-from;
+            if (k >= 0 && k < 6) lift = dir*(k < 3 ? 4.f:-3.f);
+        };
+        if (t > 14) hold |= kWA;                         // antes, solo apuntar al suelo
+        float to = low;
+        if (t >= 60 && t < 78) to = std::min(high,low+(t-59)*.375f);  // arco de abajo arriba
+        if (t >= 140) to = std::min(high,low+(t-139)*.375f);          // y arriba, quieto
+        if (to > low) g.pitch = to; else lower();
+        g.yaw = Approach(g.yaw,0,.3f);
+        jerk(34,1);                                      // 1: tirón recto
+        jerk(60,1);                                      // 2: tirón con arco
+        if (t >= 96 && t < 108) lift = t & 1 ? 3.f:-3.f; // 3: sacudida
+        jerk(120,-1);                                    // 4: empujar y sacar
+        jerk(140,1);                                     // 5: arco y espada en alto
+        if (t >= 200) n.tug = 0;
+        break;
+    }
     case Mode::Lock:
         hold &= ~(kWZ|kWC);
         if (b & kTunaSSNorth) hold |= kWZ;
@@ -557,6 +596,7 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         if (++s.frame == s.len) s = {};
     }
     const float cp = std::cos(g.pitch);
+    a.y += cp*lift; a.z += std::sin(g.pitch)*lift;
     acc = {-a.x-cp*std::sin(g.roll),-a.y-cp*std::cos(g.roll),-a.z-std::sin(g.pitch)};
     fsAcc = {-fa.x,-1-fa.y,-fa.z};
     SSCaja(r,p,raw,hold,walkX,walkY,quit);
