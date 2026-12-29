@@ -1,5 +1,5 @@
 // Ventana, bucle de cuadro, eventos y medición (hilo principal).
-#define BIZNAGA_VERSION "0.2.11"
+#define BIZNAGA_VERSION "0.2.12"
 #include <SDL.h>
 
 #include <GLES3/gl32.h>

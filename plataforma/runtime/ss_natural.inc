@@ -101,6 +101,7 @@ struct MenuInput {
     bool clock = false, blocked = false;
 };
 
+constexpr int kTugUp = 140;   // paso del tirón en que la espada queda en alto
 struct NaturalState {
     MenuInput menu;
     Mode mode = Mode::Auto, forced = Mode::Auto;
@@ -120,6 +121,8 @@ struct NaturalState {
     int watch = 0, lines = 0;
     uint32_t attack = 0;
     int tug = 0;   // paso del tirón que saca la espada de la piedra (0: quieto)
+    bool out = false;    // ya se dio un tirón completo: lo siguiente es alzarla
+    bool loose = false;  // se soltó el stick con la espada en alto
 } n;
 
 void NaturalAxes(float cy, float sy, float cp, float sp, V3& x, V3& y) {
@@ -363,14 +366,20 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         n.consumed |= ssRT;
     SSTrace(p,mode);
     if (changed) {
+        // Si la escena cambia de acción con la espada en alto, que no se caiga.
+        const bool aloft = n.mode == Mode::Pull && n.tug > kTugUp + 8 &&
+                           (mode == Mode::Foot || mode == Mode::Gesture);
         // No generar velocidad angular artificial al pasar de un modo a otro.
         n.neutral = !center && (n.mode == Mode::Wheel || n.mode == Mode::Foot || n.mode == Mode::Gesture);
-        g.pitch = g.yaw = 0;
+        g.pitch = aloft ? 1.5f : 0;
+        g.yaw = 0;
         g.roll = 0;
         n.armed = center;
-        n.posture = n.high = n.queued = n.cannon = false;
+        n.posture = n.queued = n.cannon = false;
+        n.high = aloft;
         if (n.tug) std::fprintf(stderr,"[ss-pad] la espada salió en el paso %d del tirón (accion=%x)\n",n.tug,p.action);
         n.tug = 0;
+        n.out = n.loose = false;
         n.shake = n.pulse = 0;
         n.player = p.ptr;
         n.mode = mode;
@@ -476,11 +485,29 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         // Con un solo pulgar no se puede sostener A y mover el stick derecho, y girar el
         // mando sin aceleración no basta (0.2.9). Stick arriba o R2 lo hacen completo;
         // qué movimiento mide el juego no se sabe, así que prueba cuatro seguidos.
+        // La escena sigue en esta misma acción cuando pide alzarla al cielo: al final
+        // se queda arriba mientras se sostenga (con un toque, unos 8 s). La 0.2.11 la
+        // bajaba a los 2 s, justo antes de terminar de cargar.
         constexpr float low = -1.5f, high = 1.5f;
-        if (!n.tug && !cancel && (rt || y > .5f)) n.tug = 1;
-        if (cancel) n.tug = 0;
+        const bool up = rt || y > .5f;
+        if (!n.tug && !cancel && up) n.tug = n.out ? kTugUp : 1, n.loose = false;
+        if (cancel) n.tug = 0, n.out = false;            // B: volver a empezar por el tirón
+        if (n.tug > kTugUp + 8 && !up) {
+            n.loose = true;
+            // En alto y con el stick suelto: abajo o Y es el tajo que la descarga.
+            if (y < -.5f || (down & kTunaSSNorth)) {
+                n.tug = 0;
+                StartSwing(0,-1,false,false);
+                break;
+            }
+        }
         auto lower = [&] { g.pitch += Clamp(low-g.pitch,-.2f,.2f); };
-        if (!n.tug) { lower(); g.yaw = Approach(g.yaw,0,.3f); break; }
+        if (!n.tug) {
+            if (g.sw.len) break;
+            if (n.out) g.pitch += Clamp(-g.pitch,-.2f,.2f); else lower();
+            g.yaw = Approach(g.yaw,0,.3f);
+            break;
+        }
         const int t = n.tug++;
         static uint32_t seen = 0;
         if (t == 1 || seen != p.flags) {
@@ -494,15 +521,16 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         if (t > 14) hold |= kWA;                         // antes, solo apuntar al suelo
         float to = low;
         if (t >= 60 && t < 78) to = std::min(high,low+(t-59)*.375f);  // arco de abajo arriba
-        if (t >= 140) to = std::min(high,low+(t-139)*.375f);          // y arriba, quieto
-        if (to > low) g.pitch = to; else lower();
+        if (t >= kTugUp) g.pitch += Clamp(high-g.pitch,-.375f,.375f);  // y arriba, quieto
+        else if (to > low) g.pitch = to; else lower();
         g.yaw = Approach(g.yaw,0,.3f);
         jerk(34,1);                                      // 1: tirón recto
         jerk(60,1);                                      // 2: tirón con arco
         if (t >= 96 && t < 108) lift = t & 1 ? 3.f:-3.f; // 3: sacudida
         jerk(120,-1);                                    // 4: empujar y sacar
-        jerk(140,1);                                     // 5: arco y espada en alto
-        if (t >= 200) n.tug = 0;
+        if (!n.out) jerk(kTugUp,1);                      // 5: arco y espada en alto
+        if (t == kTugUp + 10) n.out = true;
+        if (t >= kTugUp + 240) n.tug = up && !n.loose ? kTugUp + 200 : 0;
         break;
     }
     case Mode::Lock:
