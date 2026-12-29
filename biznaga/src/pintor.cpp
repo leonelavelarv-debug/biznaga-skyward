@@ -349,7 +349,9 @@ struct Gl {
     // Tiempo de GPU
     bool hayReloj = false;
     GLuint reloj[4] = {};
-    bool relojVivo[4] = {};
+    bool relojVivo[4] = {}, relojMalo[4] = {};
+    u64 relojCuadro[4] = {};
+    int relojModo[4] = {};
     int relojI = 0;
     PFNGLBEGINQUERYEXTPROC begQ = nullptr;
     PFNGLENDQUERYEXTPROC endQ = nullptr;
@@ -628,7 +630,7 @@ struct Gl {
         aplicarGl(d.gl);
         const int vx = R(d.vp[0]), vy = R(d.vp[1] - float(s.y0));
         vista(vx, vy, std::max(1, R(d.vp[0] + d.vp[2]) - vx), std::max(1, R(d.vp[1] + d.vp[3] - float(s.y0)) - vy));
-        if (sonda == SO_SIN_PIXELES && !enTaller) tijera(true, x0, y0, 1, 1);
+        if ((sonda == SO_SIN_PIXELES || sonda == SO_SIN_GEOMETRIA) && !enTaller) tijera(true, x0, y0, 1, 1);
         else tijera(true, x0, y0, x1 - x0, y1 - y0);
         usar(p);
         // Subir usa la unidad 0: primero todas las nuevas, después los enlaces.
@@ -1013,10 +1015,16 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     // Datos del cuadro: el juego de búferes que la GPU soltó hace más tiempo.
     g.turno = (g.turno + 1) % Gl::kJuegos;
     Gl::Juego& j = g.juego[g.turno];
+    bool libre = true;
     if (j.f) {
-        glClientWaitSync(j.f, GL_SYNC_FLUSH_COMMANDS_BIT, 500000000);
+        const GLenum r = esperarGpu ? esperarGpu(j.f, 500000000) : glClientWaitSync(j.f, GL_SYNC_FLUSH_COMMANDS_BIT, 500000000);
+        libre = r == GL_ALREADY_SIGNALED || r == GL_CONDITION_SATISFIED;
         glDeleteSync(j.f);
         j.f = nullptr;
+        if (!libre) {
+            if (r == GL_WAIT_FAILED) glGetError();
+            if (sinSoltar++ < 5) registro("la GPU no soltó los datos del cuadro (%s): uso memoria nueva", r == GL_TIMEOUT_EXPIRED ? "pasó medio segundo" : "falló la espera");
+        }
     }
     // El bloque Geo se enlaza con el tamaño declarado; margen al final.
     const void* src[3] = {c.vtx.data(), c.idx.data(), c.ubo.data()};
@@ -1025,7 +1033,10 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
         const GLenum b = i == 2 ? GL_UNIFORM_BUFFER : GL_ARRAY_BUFFER;
         glBindBuffer(b, j.b[i]);
         const size_t pide = tam[i] + 8192;
+        // Sin saber si la GPU terminó, un almacén nuevo: el viejo lo conserva el driver
+        // hasta que ella acabe con él.
         if (j.cap[i] < pide) j.cap[i] = pide + pide / 2, glBufferData(b, GLsizeiptr(j.cap[i]), nullptr, GL_DYNAMIC_DRAW);
+        else if (!libre) glBufferData(b, GLsizeiptr(j.cap[i]), nullptr, GL_DYNAMIC_DRAW);
         if (!tam[i]) continue;
         // Nadie lee ya este búfer: escribir directo, sin copia del driver.
         if (void* d = glMapBufferRange(b, 0, GLsizeiptr(tam[i]), GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_UNSYNCHRONIZED_BIT)) {
@@ -1039,7 +1050,10 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
 
     bool midiendo = false;
     if (g.hayReloj) {
+        GLint corte = 0;
+        glGetIntegerv(GL_GPU_DISJOINT_EXT, &corte);  // leerlo lo borra
         for (int i = 0; i < 4; i++) {
+            if (corte) g.relojMalo[i] = g.relojVivo[i];
             if (!g.relojVivo[i]) continue;
             GLuint ok = 0;
             glGetQueryObjectuiv(g.reloj[i], GL_QUERY_RESULT_AVAILABLE, &ok);
@@ -1047,10 +1061,12 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
             GLuint64 ns = 0;
             g.getQ(g.reloj[i], GL_QUERY_RESULT, &ns);
             g.relojVivo[i] = false;
-            // El reloj de la Mali devuelve a veces un número absurdo.
-            if (ns < 1000000000ull) msGpu = double(ns) * 1e-6;
+            // El reloj de la Mali devuelve a veces un número absurdo, y tras un salto de
+            // frecuencia o un ahorro de energía avisa de que no vale.
+            if (ns && ns < 1000000000ull && !g.relojMalo[i]) msGpu = double(ns) * 1e-6, msGpuCuadro = g.relojCuadro[i], msGpuModo = g.relojModo[i], msGpuMedidas++;
+            g.relojMalo[i] = false;
         }
-        if (!g.relojVivo[g.relojI]) g.begQ(GL_TIME_ELAPSED_EXT, g.reloj[g.relojI]), midiendo = true;
+        if (!g.relojVivo[g.relojI]) g.begQ(GL_TIME_ELAPSED_EXT, g.reloj[g.relojI]), midiendo = true, g.relojCuadro[g.relojI] = c.numero, g.relojModo[g.relojI] = modoSonda;
     }
 
     if (g.hayTras) g.borrar(g.trasPantalla), g.hayTras = false;

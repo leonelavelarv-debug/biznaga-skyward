@@ -34,6 +34,18 @@ struct CuentaPasos {
     std::atomic<long long> nsConLista{0}, nsSinLista{0}, nsDibujo{0};
     // La escena 3D (con y sin nada que dibujar) y el cálculo de huesos.
     std::atomic<long long> nsEscena{0}, nsEscenaVacia{0}, nsHuesos{0};
+    // Tiempo entero de un paso al siguiente, en cajones de 2 ms.
+    std::atomic<u32> entre[128] = {};
+    void apuntarPaso(long long ns) { entre[ns < 0 ? 0 : ns >= 254000000 ? 127 : ns / 2000000]++; }
+    // El 95 % de los pasos tardó menos que esto (ms). Vacía los cajones.
+    double p95Pasos() {
+        u32 v[128], total = 0, van = 0;
+        for (int i = 0; i < 128; i++) total += v[i] = entre[i].exchange(0);
+        if (!total) return 0;
+        for (int i = 0; i < 128; i++)
+            if ((van += v[i]) * 20 >= total * 19) return (i + 1) * 2;
+        return 256;
+    }
 };
 extern CuentaPasos cuentaPasos;
 extern std::atomic<int> saltoActivo;  // -1: aún sin leer BIZNAGA_SALTO

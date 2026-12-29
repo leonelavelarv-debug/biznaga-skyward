@@ -14,8 +14,6 @@
 #include "tuna_stats.h"
 
 namespace bz {
-void sumarTiempoGx(long long ns);
-void sumarEsperaGx(long long ns);
 namespace {
 void ponerXf(u32 dir, u32 n, const u8* d) {
     // Un valor igual al que ya estaba no corta la corrida de dibujos.
@@ -208,13 +206,15 @@ inline void ponerLleno(size_t n) {
 }
 
 // Con el turno tomado: interpreta lo que haya hasta `hasta`.
-bool leerHasta(size_t hasta) {
-    if (hasta <= leido) return false;
-    const long long t0 = bz::ahoraNs();
+bool leerHasta(size_t hasta, bool enJuego) {
+    if (hasta <= leido && !enJuego) return false;
+    bz::empezarTramo(enJuego);
     size_t u = 0;
-    bz::procesar(fifo + leido, hasta - leido, &u);
+    if (hasta > leido) bz::procesar(fifo + leido, hasta - leido, &u);
     leido += u;
-    bz::sumarTiempoGx(bz::ahoraNs() - t0);
+    if (enJuego) bz::cerrarCorrida();
+    const long long ns = bz::acabarTramo();
+    if (enJuego) bz::esperaLeer.fetch_add(ns, std::memory_order_relaxed);
     return u != 0;
 }
 void lector() {
@@ -226,7 +226,7 @@ void lector() {
         while (!quiere.load(std::memory_order_acquire)) {
             std::lock_guard<std::mutex> l(turno);
             // `publicado` se lee con el turno: vaciar() puede haberlo reiniciado.
-            if (!leerHasta(publicado.load(std::memory_order_acquire))) break;
+            if (!leerHasta(publicado.load(std::memory_order_acquire), false)) break;
         }
     }
 }
@@ -239,16 +239,19 @@ void vaciar() {
         quiere.store(true, std::memory_order_release);
         {
             std::lock_guard<std::mutex> l(turno);
-            leerHasta(lleno());  // lo que falte lo hace este hilo
-            bz::cerrarCorrida();  // las corridas apuntan a este búfer
+            bz::esperaTurno.fetch_add(bz::ahoraNs() - t0, std::memory_order_relaxed);
+            // Lo que falte lo hace este hilo; las corridas apuntan a este búfer.
+            leerHasta(lleno(), true);
+            const long long t1 = bz::ahoraNs();
             const size_t queda = lleno() - leido;
             memmove(fifo, fifo + leido, queda);
             leido = 0, entregado = queda;
             ponerLleno(queda);
             publicado.store(queda, std::memory_order_release);
+            bz::esperaCompactar.fetch_add(bz::ahoraNs() - t1, std::memory_order_relaxed);
         }
         quiere.store(false, std::memory_order_release);
-        bz::sumarEsperaGx(bz::ahoraNs() - t0);
+        bz::esperaGx.fetch_add(bz::ahoraNs() - t0, std::memory_order_relaxed);
     }
     // Entre cuadros y en el hilo del juego: los efectos cambian punteros suyos.
     if (const bz::u64 n = bz::cuadroEnGrabacion(); n != ultimo) ultimo = n, bz::aplicarEfectos(n), bz::perfilHiloJuego();

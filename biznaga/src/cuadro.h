@@ -125,7 +125,8 @@ struct Cuadro {
     u32 copiasTex = 0;
     bool tieneXfb = false;
     u32 mallasFijas = 0, mallasNuevas = 0;
-    long long nsGx = 0;  // interpretar los comandos, en el hilo que sea
+    // Interpretar los comandos: en total, y de eso lo que hizo el hilo del juego.
+    long long nsGx = 0, nsGxJuego = 0;
     void limpiar();
 };
 
@@ -166,6 +167,16 @@ u32 tamVertice(int vat);
 u64 cuadroEnGrabacion();
 // Para pruebas: olvida mallas, texturas y estado.
 void reiniciarGrabador();
-// Lo que el hilo del juego se queda parado en tuna_gx_flush.
-inline std::atomic<long long> esperaGx{0};
+// Lo que el hilo del juego se queda parado en tuna_gx_flush, y en qué: esperar al
+// lector, leer él lo que falte y recolocar la FIFO.
+inline std::atomic<long long> esperaGx{0}, esperaTurno{0}, esperaLeer{0}, esperaCompactar{0};
+// Un tramo de lectura de la FIFO, con el turno tomado. Si dentro se cierra un
+// cuadro, lo de antes va a ese cuadro y lo de después al siguiente.
+void empezarTramo(bool enJuego);
+long long acabarTramo();
+// Lo que costaron los cuadros descartados, que no llegan al hilo de dibujo.
+inline std::atomic<long long> gxDescartado{0};
+// Para pruebas: otro reloj, y cuántos dibujos se han grabado en total.
+extern long long (*relojGx)();
+u64 dibujosGrabados();
 }  // namespace bz

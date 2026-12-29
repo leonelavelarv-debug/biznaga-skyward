@@ -48,7 +48,7 @@ void Cuadro::limpiar() {
     ops.clear(), dibujos.clear(), copias.clear(), claves.clear(), refs.clear(), vtx.clear(), ubo.clear(), idx.clear();
     copiasTex = mallasFijas = mallasNuevas = 0;
     tieneXfb = false;
-    nsGx = 0;
+    nsGx = nsGxJuego = 0;
 }
 
 // --------------------------------------------------------------- entrega --
@@ -1212,19 +1212,38 @@ void cargarPaleta(u32 reg) {
 
 namespace {
 bool descartar = false;
+long long tramo = 0, tramoTotal = 0;
+bool hayTramo = false, tramoJuego = false;
+u64 dibujosAntes = 0;
+void cortarTramo() {
+    if (!hayTramo) return;
+    const long long t = relojGx(), d = t - tramo;
+    cuadro->nsGx += d, tramoTotal += d, tramo = t;
+    if (tramoJuego) cuadro->nsGxJuego += d;
 }
+}
+long long (*relojGx)() = ahoraNs;
+void empezarTramo(bool enJuego) { hayTramo = true, tramoJuego = enJuego, tramoTotal = 0, tramo = relojGx(); }
+long long acabarTramo() {
+    cortarTramo(), hayTramo = false;
+    return tramoTotal;
+}
+u64 dibujosGrabados() { return dibujosAntes + cuadro->dibujos.size(); }
 void descartarCuadro() { descartar = true; }
 void finDeCuadro() {
     cerrarCorrida();
     if (cuadro->ops.empty()) return;
     cuadro->numero = numero;
     numero++;
+    cortarTramo();  // antes de entregarlo: después ya es de otro hilo
+    dibujosAntes += cuadro->dibujos.size();
     if (descartar) {
         // Se queda en pantalla la imagen anterior. Lo que copiara a textura no
         // existe en la GPU: que nadie lo busque ahí.
         descartar = false;
         for (const Copia& c : cuadro->copias)
             if (!c.xfb) copiasVivas.erase(c.destino << 5);
+        gxDescartado.fetch_add(cuadro->nsGx, std::memory_order_relaxed);
         cuadro->limpiar();
     } else {
         cuadro = cola.publicar(std::move(cuadro));
@@ -1237,8 +1256,6 @@ void finDeCuadro() {
     if (numero % 16 == 0) podarMallas(), texturas().podar(numero);
     if (copiasVivas.size() > 512) copiasVivas.clear();
 }
-void sumarTiempoGx(long long ns) { cuadro->nsGx += ns; }
-void sumarEsperaGx(long long ns) { esperaGx.fetch_add(ns, std::memory_order_relaxed); }
 
 void reiniciarGrabador() {
     corrida.clear();

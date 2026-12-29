@@ -41,7 +41,62 @@ static u64 correr(bool imagen) {
     }
     return h;
 }
+// Con un reloj que avanza 1000 ns por dibujo grabado, el tiempo de cada cuadro
+// tiene que ser exactamente el de sus dibujos.
+static int medicion() {
+    int mal = 0;
+    auto ver = [&](bool ok, const char* q, long long a, long long b) {
+        if (!ok) mal++, printf("  MAL %s: %lld en vez de %lld\n", q, a, b);
+    };
+    const bool conHilo = getenv("BIZNAGA_HILO_GX")[0] == '1';
+    tuna_gx_set_memory(ram.data(), u32(ram.size()), nullptr, 0), tuna_gx_init();
+    relojGx = [] { return (long long)(dibujosGrabados()) * 1000; };
+    base(), copiaXfb(true, 608, 456), tuna_gx_flush();
+    while (cola.tomar()) {}
+    const int cuantos[4] = {1800, 1, 2000, 1};
+    u32 destino = 0x200000;
+    for (int cada : {1, 4, 3}) {          // cuadros por entrega
+        for (int trozo : {0, 97, 700}) {  // vaciar también a mitad de cuadro
+            long long enJuego = 0, total = 0;
+            for (int f = 0; f < 12; f += cada) {
+                for (int i = 0; i < cada; i++) {
+                    for (int k = 0; k < cuantos[(f + i) % 4]; k++) {
+                        matriz(0, {1, 0, 0, float(k % 500), 0, 1, 0, float(k % 400), 0, 0, 1, 0});
+                        quad(0, 0, 8, 8, 0xFFFFFFFF);
+                        if (trozo && k % trozo == trozo - 1) tuna_gx_flush();
+                    }
+                    // Una copia propia, para que la cola no se salte el cuadro.
+                    copiaTex(0, 0, 32, 32, destino += 0x1000, 6, false);
+                    copiaXfb(true, 608, 456);
+                }
+                tuna_gx_flush();
+                for (int i = 0; i < cada; i++) {
+                    auto c = cola.tomar();
+                    if (!c) return puts("  MAL falta un cuadro"), 1;
+                    const long long n = cuantos[(f + i) % 4];
+                    ver((long long)c->dibujos.size() == n, "dibujos", (long long)c->dibujos.size(), n);
+                    ver(c->nsGx == n * 1000, "tiempo del cuadro", c->nsGx, n * 1000);
+                    ver(conHilo ? c->nsGxJuego <= c->nsGx : c->nsGxJuego == c->nsGx, "parte del juego", c->nsGxJuego, c->nsGx);
+                    enJuego += c->nsGxJuego, total += c->nsGx;
+                }
+            }
+            (void)enJuego, (void)total;
+        }
+    }
+    // Un cuadro descartado no ensucia al siguiente.
+    gxDescartado = 0;
+    descartarCuadro();
+    for (int n : {300, 2}) {
+        for (int k = 0; k < n; k++) matriz(0, {1, 0, 0, float(k), 0, 1, 0, 0, 0, 0, 1, 0}), quad(0, 0, 8, 8, 0xFFFFFFFF);
+        copiaXfb(true, 608, 456), tuna_gx_flush();
+    }
+    auto c = cola.tomar();
+    ver(c && c->nsGx == 2000, "tras un descarte", c ? c->nsGx : -1, 2000);
+    ver(gxDescartado == 300000, "descartado", gxDescartado, 300000);
+    return mal != 0;
+}
 int main(int argc, char** argv) {
+    if (argc > 1 && argv[1][0] == 'm') return medicion();
     if (argc > 1) {
         const long long t = ahoraNs();
         const u64 h = correr(false);
@@ -56,6 +111,10 @@ int main(int argc, char** argv) {
         FILE* p = popen(o.c_str(), "r");
         if (!p || !fgets(r[i], sizeof r[i], p)) return puts("no corrió"), 1;
         if (pclose(p)) return puts("salió con error"), 1;
+    }
+    for (int i = 0; i < 2; i++) {
+        setenv("BIZNAGA_HILO_GX", i ? "1" : "0", 1);
+        if (system((std::string(argv[0]) + " m").c_str())) return printf("MAL la medición con el hilo %s\n", i ? "encendido" : "apagado"), 1;
     }
     const bool ok = !strcmp(r[0], r[1]);
     printf("%s", ok ? "TODO BIEN\n" : "DISTINTO con el hilo\n");

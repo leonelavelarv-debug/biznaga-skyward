@@ -1,5 +1,5 @@
 // Ventana, bucle de cuadro, eventos y medición (hilo principal).
-#define BIZNAGA_VERSION "0.2.10"
+#define BIZNAGA_VERSION "0.2.11"
 #include <SDL.h>
 
 #include <GLES3/gl32.h>
@@ -291,12 +291,17 @@ struct Prueba {
     double ms[SO_N] = {};
     int cuenta[SO_N] = {};
     u32 efectosAntes = 0;
-    void iniciar() { activa = opcion("BIZNAGA_SONDA", 0), efectosAntes = sinEfectosPedidos(); }
-    void medir(double m) {
+    // La escala se queda fija mientras compara: si no, cambiaría a mitad de una medida.
+    void iniciar() {
+        activa = opcion("BIZNAGA_SONDA", 0), efectosAntes = sinEfectosPedidos();
+        if (activa) escala.automatica = false;
+    }
+    // `m` es de un cuadro pintado con el modo `de`.
+    void medir(double m, int de) {
         if (!activa) return;
         const double t = seg();
         if (t0 == 0) t0 = t;
-        if (t - t0 > 1) suma += m, n++;  // primer segundo: asentarse
+        if (t - t0 > 1 && de == modo) suma += m, n++;  // primer segundo: asentarse
         if (t - t0 < 4 || n < 3) return;
         ms[modo] += suma / n, cuenta[modo]++;
         registro("[sonda] %-18s %6.1f ms por cuadro (%d cuadros)", nombreSonda(modo), suma / n, n);
@@ -446,8 +451,9 @@ int tuna_host_run(volatile int* done) {
     port_tuna_prof_thread("dibujo");
     double tLog = seg();
     unsigned nuevos = 0, vueltas = 0;
-    double sPinta = 0, sSwap = 0, sPeor = 0, sGpu = 0, sGx = 0;
+    double sPinta = 0, sSwap = 0, sPeor = 0, sGpu = 0, sGx = 0, sGxJuego = 0;
     unsigned nGpu = 0;
+    u64 gpuVista = 0;
     BiznagaCuenta acum{};
     std::vector<float> lapsos;
     double tNuevo = 0;
@@ -493,7 +499,7 @@ int tuna_host_run(volatile int* done) {
         if (auto c = cola.tomar()) {
             dibujando.store(1);
             pintor().pintar(c);
-            sGx += double(c->nsGx) * 1e-6;
+            sGx += double(c->nsGx) * 1e-6, sGxJuego += double(c->nsGxJuego) * 1e-6;
             nuevo = hay = true;
             ultimo = std::move(c);
         }
@@ -547,10 +553,14 @@ int tuna_host_run(volatile int* done) {
             // La espera del vsync no es trabajo: con reloj de GPU se usa ese.
             // Bajar la resolución solo alivia a la GPU: si manda la CPU no
             // sirve de nada y se ve peor.
+            // El reloj de la GPU llega unos cuadros tarde y no siempre: cada medida cuenta una vez.
             const double gpu = pintor().msGpu;
-            escala.medir(gpu > 0 ? gpu : ms), prueba.medir(gpu > 0 ? std::max(gpu, (t1 - t0) * 1e3) : ms);
+            const bool medida = pintor().msGpuMedidas != gpuVista;
+            gpuVista = pintor().msGpuMedidas;
+            if (gpu <= 0) escala.medir(ms), prueba.medir(ms, prueba.modo);
+            else if (medida) escala.medir(gpu), prueba.medir(gpu, pintor().msGpuModo);
             sPinta += (t1 - t0) * 1e3, sSwap += (t2 - t1) * 1e3, sPeor = std::max(sPeor, ms);
-            if (pintor().msGpu > 0) sGpu += pintor().msGpu, nGpu++;
+            if (medida && gpu > 0) sGpu += gpu, nGpu++;
             if (tNuevo > 0) lapsos.push_back(float((t2 - tNuevo) * 1e3));
             tNuevo = t2;
             const BiznagaCuenta& q = pintor().cuenta;
@@ -566,6 +576,10 @@ int tuna_host_run(volatile int* done) {
             registro("por cuadro: %.0f dibujos, %.0f triángulos, %.1f pases, %.1f copias (%.1f evitadas), formatos %.1f (%.1f evitados), mallas %.0f fijas y %.1f nuevas, %.0f KiB, sin shader %.1f",
                      acum.dibujos / n, acum.triangulos / n, acum.pases / n, acum.copias / n, acum.copiasOmitidas / n, acum.formatosHechos / n, acum.formatosEvitados / n,
                      acum.mallasFijas / n, acum.mallasNuevas / n, acum.bytesSubidos / n / 1024, acum.sinPrograma / n);
+            const auto msEspera = [&](std::atomic<long long>& ns) { return double(ns.exchange(0)) * 1e-6 / n; };
+            const double eTurno = msEspera(esperaTurno), eLeer = msEspera(esperaLeer), eComp = msEspera(esperaCompactar);
+            registro("GX por cuadro: %.1f ms en su hilo y %.1f en el del juego | el juego espera al hilo %.1f, lee %.1f, recoloca %.1f | sin imagen %.1f | %u medidas de GPU, %u esperas fallidas",
+                     (sGx - sGxJuego) / n, sGxJuego / n, eTurno, eLeer, eComp, msEspera(gxDescartado), nGpu, pintor().sinSoltar);
             u32 sl = 0, se = 0, sp = 0;
             pintor().shaders(sl, se, sp);
             registro("shaders: %u listos, %u en espera, %u preparados por adelantado | brillo de la pantalla %d de 255%s", sl, se, sp, luz,
@@ -575,9 +589,9 @@ int tuna_host_run(volatile int* done) {
                 const auto ms = [](std::atomic<long long>& ns) { return double(ns.exchange(0)) * 1e-6; };
                 const double con = double(cuentaPasos.nsConLista.exchange(0)) * 1e-6, sin = double(cuentaPasos.nsSinLista.exchange(0)) * 1e-6;
                 const double hud = ms(cuentaPasos.nsDibujo), esc = ms(cuentaPasos.nsEscena), vacia = ms(cuentaPasos.nsEscenaVacia), huesos = ms(cuentaPasos.nsHuesos);
-                registro("pasos: %.1f/s de 30 (%.0f %% de velocidad) | salto %s, %u de %u imágenes | un paso: mover y apuntar %.1f ms, solo mover %.1f",
+                registro("pasos: %.1f/s de 30 (%.0f %% de velocidad) | salto %s, %u de %u imágenes | un paso: mover y apuntar %.1f ms, solo mover %.1f | p95 entre pasos %.0f",
                          pasos / dt, pasos / dt / .2997, saltoEncendido() ? "encendido" : "apagado", sal, pasos,
-                         pasos > sal ? con / (pasos - sal) : 0., sal ? sin / sal : 0.);
+                         pasos > sal ? con / (pasos - sal) : 0., sal ? sin / sal : 0., cuentaPasos.p95Pasos());
                 registro("lo demás del paso: escena %.1f ms (sin imagen %.1f), HUD %.1f, huesos %.1f, resto %.1f",
                          dib ? esc / dib : 0., sal ? vacia / sal : 0., dib ? hud / dib : 0., huesos / pasos,
                          (dt * 1000 - con - sin - hud - esc - vacia - huesos) / pasos);
@@ -586,7 +600,7 @@ int tuna_host_run(volatile int* done) {
             registro("%s", usoCpu(dt).c_str());
             perfilInforme(dt);
             luz = -1;
-            tLog = t2, nuevos = vueltas = 0, sPinta = sSwap = sPeor = sGpu = sGx = 0, nGpu = 0, acum = {}, grab0 = g;
+            tLog = t2, nuevos = vueltas = 0, sPinta = sSwap = sPeor = sGpu = sGx = sGxJuego = 0, nGpu = 0, acum = {}, grab0 = g;
             lapsos.clear();
         }
     }

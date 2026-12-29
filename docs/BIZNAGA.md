@@ -253,3 +253,42 @@ la cambia no se sabe todavía: esas funciones no están descifradas en la decomp
 el mismo cambio que haría `TexMap::ReplaceImage`. Solo toca un recuadro que se llame
 `P_map_00`. Lo anota al abrir el mapa: `[mapa] le pongo la del terreno: tenía … 16x16`,
 con cuántas veces la pidió el juego y cuántas no la había. `BIZNAGA_MAPA=0` lo apaga.
+
+## Las funciones más usadas, juntas (0.2.11)
+
+El contador del procesador dice que entre el 44 y el 55 % del tiempo del juego se va en
+esperar código. Unas 1000 funciones hacen el 93 % del trabajo, y estaban repartidas entre
+77 000. `plataforma/orden.py` las junta:
+
+1. `orden.py perfil` lee la tabla que `launcher.log` lleva al final (`== perfil de la
+   partida`) y hace `plataforma/orden/SOUE01.txt`: primero lo común a todo, luego la
+   lógica, la escena, el HUD y lo menos usado; dentro de cada parte, por dirección. El que
+   va en el repositorio sale de seis partidas reales, con 869 865 muestras.
+2. `orden.py fragmentos` copia esas funciones de los fragmentos traducidos a
+   `salida/calientes`, con las pequeñas a las que llaman, para que sigan integradas.
+3. Se compilan con las mismas opciones y cada una en su sección, y el enlazador las pone
+   seguidas y delante. Lo ya compilado no se toca: sus copias quedan sin usar. Las
+   funciones que Biznaga desvía no se copian.
+
+`construir.sh` lo hace solo y dice cuántos KiB ocupan seguidas. `CALIENTES=0` vuelve al
+ejecutable de antes; `CALIENTES_OPT=-Os` las compila más compactas, para comparar. Sin
+archivo de orden para el disco (SOUP01, por ahora) no cambia nada.
+
+Para saber si sirve: en la misma zona, comparar `pasos:` y `[cpu] … espera código` con la
+0.2.10.
+
+## Medir bien (0.2.11)
+
+- **Tiempo de GX.** Un tramo de lectura puede cerrar un cuadro a la mitad; antes todo el
+  tramo se apuntaba al cuadro siguiente. Ahora se corta justo antes de entregarlo. El
+  registro separa lo que hace el hilo de GX, lo que hace el del juego, lo que el juego
+  espera y lo que cuesta un cuadro que no se enseña. `prueba_hilo` lo comprueba con un
+  reloj que avanza un paso por dibujo.
+- **Reloj de la GPU.** Cada medida cuenta una sola vez, con su cuadro y su modo, y se tiran
+  las que el controlador marca como malas (`GL_GPU_DISJOINT_EXT`).
+- **Sonda.** Las dos variantes que comparan geometría recortan a 1x1, y la escala no cambia
+  mientras compara.
+- **Memoria en uso.** Si la GPU no suelta los datos de un cuadro en medio segundo, o la
+  espera falla, se pide memoria nueva en vez de escribir encima. Sale en el registro como
+  `esperas fallidas`.
+- **p95 entre pasos**, para ver tirones y no solo la media.

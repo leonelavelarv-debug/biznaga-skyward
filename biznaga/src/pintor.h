@@ -52,6 +52,14 @@ public:
     BiznagaCuenta cuenta{};
     // Milisegundos de GPU del último cuadro medido (-1: el driver no lo da).
     double msGpu = -1;
+    // De qué cuadro y con qué modo de la sonda es, y cuántas medidas válidas van:
+    // si no cambió, `msGpu` es la de antes.
+    u64 msGpuCuadro = 0, msGpuMedidas = 0;
+    int msGpuModo = 0;
+    // Veces que la GPU no soltó los búferes a tiempo y hubo que pedir otros.
+    u32 sinSoltar = 0;
+    // Para pruebas: sustituye a glClientWaitSync.
+    u32 (*esperarGpu)(void* valla, u64 ns) = nullptr;
     // Lee la escena (pruebas y capturas): RGBA8, fila 0 arriba.
     void leer(std::vector<u8>& px, int& w, int& h);
     // Textura de una copia (pruebas); 0 si no existe.

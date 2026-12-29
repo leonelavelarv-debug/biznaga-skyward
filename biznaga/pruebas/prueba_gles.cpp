@@ -1004,6 +1004,34 @@ static void profundidadEnAlfa(float esc) {
 
 // Un cuadro atrasado cuyas copias son pasos de un efecto se puede saltar aunque
 // el siguiente no las repita; si alguna vez se leyó fuera de su cuadro, no.
+// La GPU no suelta los búferes a tiempo, o la espera falla: la imagen no cambia.
+static void esperasDeGpu() {
+    puts("esperas de la GPU: a tiempo, sin acabar y con error");
+    auto escena = [](int f) {
+        limpiar();
+        for (int k = 0; k < 200; k++) quad(float((k * 37 + f * 5) % 600), float((k * 53 + f * 3) % 440), 30, 20, (u32(k) * 0x1234567u + u32(f) * 99u) | 255);
+        copiaXfb();
+        return cuadroListo();
+    };
+    std::vector<u32> buena;
+    for (int f = 0; f < 9; f++) { const auto im = escena(f); buena.push_back(u32(huella(im.px.data(), im.px.size(), 1))); }
+    using Espera = u32 (*)(void*, u64);
+    const Espera casos[3] = {[](void* v, u64 ns) -> u32 { return glClientWaitSync(GLsync(v), GL_SYNC_FLUSH_COMMANDS_BIT, ns); },
+                             [](void*, u64) -> u32 { return GL_TIMEOUT_EXPIRED; }, [](void*, u64) -> u32 { return GL_WAIT_FAILED; }};
+    for (int i = 0; i < 3; i++) {
+        const u32 antes = pintor().sinSoltar;
+        pintor().esperarGpu = casos[i];
+        int distintas = 0;
+        for (int f = 0; f < 9; f++) {
+            const auto im = escena(f);
+            distintas += u32(huella(im.px.data(), im.px.size(), 1)) != buena[size_t(f)];
+        }
+        VER(!distintas, "caso %d: %d imágenes distintas", i, distintas);
+        VER(pintor().sinSoltar - antes == (i ? 9u : 0u), "caso %d: %u avisos", i, pintor().sinSoltar - antes);
+    }
+    pintor().esperarGpu = nullptr;
+}
+
 static void cuadrosAtrasados() {
     puts("cuadros atrasados: copias de paso y copias que perduran");
     for (bool fuera : {false, true}) {
@@ -1055,6 +1083,7 @@ int main(int argc, char** argv) {
     for (float e : {1.f, .9f, .8f, .7f}) restauraEfb(e);
     copiasDeDosCanales();
     cuadrosAtrasados();
+    esperasDeGpu();
     for (float e : {1.f, .9f}) profundidadEnAlfa(e);
     videoThp();
     const int casos = argc > 1 ? atoi(argv[1]) : 480;

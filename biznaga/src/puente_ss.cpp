@@ -151,6 +151,9 @@ extern "C" void DESVIO(BIZNAGA_BUCLE_DIR)(CpuContext* c) {
     static_assert(offsetof(CpuContext, lr) == 33 * 4 && offsetof(CpuContext, fpr) == 38 * 4 && sizeof(PPC_FPR) == 8);
     registrosJuego.store(reinterpret_cast<const u32*>(c), std::memory_order_relaxed);
     const long long t0 = ahoraNs();
+    static long long anterior = 0;
+    if (anterior) cuentaPasos.apuntarPaso(t0 - anterior);
+    anterior = t0;
     u8* p = const_cast<u8*>(memoria.ver(BIZNAGA_PARO, 4));
     // El compilador pudo meter drawBefore() dentro de quien la llama, y entonces
     // no pasa por el desvío: dibujó una lista vacía en este mismo cuadro, que
