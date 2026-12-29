@@ -96,6 +96,19 @@ extern "C" void DESVIO(BIZNAGA_TERRENO_DIR)(CpuContext* c) {
 }
 #endif
 
+#ifdef BIZNAGA_VOCES_DIR
+// VoiceManager::UpdateAllVoices(): pasa volumen, eco y posición de cada voz al
+// mezclador, 333 veces por segundo. Era un 6 % del hilo del juego. Las notas, las
+// envolventes y el tiempo se calculan aparte y siguen igual: solo se entrega a la
+// mitad de ritmo, cada 6 ms.
+extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_VOCES_DIR);
+extern "C" void DESVIO(BIZNAGA_VOCES_DIR)(CpuContext* c) {
+    static const u32 cada = u32(std::max(1, std::min(8, opcion("BIZNAGA_VOCES", 2))));
+    static u32 n = 0;
+    if (n++ % cada == 0) REAL(BIZNAGA_VOCES_DIR)(c);
+}
+#endif
+
 #ifdef BIZNAGA_CON_SALTO
 #include "tuna_gx.h"
 extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_LISTA_DIR);

@@ -66,7 +66,7 @@ En `env.txt`, usa `TUNA_SS_MENU_VEL=70` para ir un 30 % más despacio. Se admite
 | Vagón | Izquierdo, B, R2 | Inclinación, freno, salto. |
 | Barca | Izquierdo, A, B, derecho, R2 | Dirigir, acelerar, cambiar a la mira del cañón, apuntar y confirmar. |
 | Pedestal | R2 + derecho | Mantener A y mover verticalmente. |
-| Sacar la espada de la piedra | Derecho hacia arriba, o R2 | Un toque basta: el mando apunta al suelo, mantiene A y tira hacia arriba de varias formas durante unos segundos. Sostenido, al final se queda con la espada en alto; con un toque, unos 8 s. Después, otro toque la alza directo. En alto y con el stick suelto, abajo o Y da el tajo. B cancela y vuelve a empezar por el tirón. A sola solo agarra la espada. |
+| Sacar la espada de la piedra | Derecho hacia arriba, o R2 | Un toque basta: el mando apunta al suelo, mantiene A, empuja y saca, y la alza en cuanto sale. Sostenido, se queda con la espada en alto; con un toque, unos 8 s. Después, otro toque la alza directo. En alto y con el stick suelto, abajo o Y da el tajo. B cancela y vuelve a empezar por el tirón. A sola solo agarra la espada. |
 | Salida | Select + Start durante 1,5 s | Regresar a KNULLI. |
 
 ## Cuando la detección falle
@@ -105,10 +105,10 @@ cambios de botones, modo del mando y estado de Link (renglones `[caja]`). Desde 
 La acción 9b es la de Link agarrando la espada. Hasta la 0.2.9 se trataba como «a pie»:
 el mando nunca apuntaba al suelo con A sostenida y a la vez daba el tirón. En el registro,
 A sí agarraba la espada (`flags` pasa de 80006101 a 80006001), pero girar el mando con el
-modo cerradura no la sacaba: faltaba la aceleración. La función que lo mide no está
-descifrada, así que el gesto prueba un tirón recto, uno en arco, una sacudida, empujar y
-sacar, y termina con la espada en alto. `launcher.log` dice en qué paso funcionó:
-`la espada salió en el paso N`.
+modo cerradura no la sacaba: faltaba la aceleración. En la consola salió
+con empujar y sacar (paso 122 de la 0.2.11), así que desde la 0.2.13 va primero, y los
+otros tirones quedan detrás. El bit 100 de `flags` se apaga al agarrarla y vuelve al salir:
+en ese momento el gesto la alza sin esperar más.
 
 Cuando el juego pide alzarla al cielo, la acción sigue siendo 9b. En la 0.2.11 el gesto la
 subía 2 s y la volvía a bajar justo cuando empezaba a brillar (medido en un video de la

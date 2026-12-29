@@ -121,7 +121,8 @@ struct NaturalState {
     int watch = 0, lines = 0;
     uint32_t attack = 0;
     int tug = 0;   // paso del tirón que saca la espada de la piedra (0: quieto)
-    bool out = false;    // ya se dio un tirón completo: lo siguiente es alzarla
+    bool out = false;    // ya salió de la piedra: lo siguiente es alzarla
+    bool grab = false;   // A la tiene agarrada (el juego apaga el bit 100 de flags)
     bool loose = false;  // se soltó el stick con la espada en alto
 } n;
 
@@ -377,9 +378,9 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         n.armed = center;
         n.posture = n.queued = n.cannon = false;
         n.high = aloft;
-        if (n.tug) std::fprintf(stderr,"[ss-pad] la espada salió en el paso %d del tirón (accion=%x)\n",n.tug,p.action);
+        if (n.tug) std::fprintf(stderr,"[ss-pad] fin de la escena de la espada, paso %d (accion=%x)\n",n.tug,p.action);
         n.tug = 0;
-        n.out = n.loose = false;
+        n.out = n.loose = n.grab = false;
         n.shake = n.pulse = 0;
         n.player = p.ptr;
         n.mode = mode;
@@ -483,14 +484,14 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
     case Mode::Pull: {
         // Sacar la espada de la piedra: mando hacia el suelo, A y un tirón hacia arriba.
         // Con un solo pulgar no se puede sostener A y mover el stick derecho, y girar el
-        // mando sin aceleración no basta (0.2.9). Stick arriba o R2 lo hacen completo;
-        // qué movimiento mide el juego no se sabe, así que prueba cuatro seguidos.
+        // mando sin aceleración no basta (0.2.9). Stick arriba o R2 lo hacen completo.
+        // En la consola salió con empujar y sacar: va primero; los demás, por si acaso.
         // La escena sigue en esta misma acción cuando pide alzarla al cielo: al final
         // se queda arriba mientras se sostenga (con un toque, unos 8 s). La 0.2.11 la
         // bajaba a los 2 s, justo antes de terminar de cargar.
         constexpr float low = -1.5f, high = 1.5f;
         const bool up = rt || y > .5f;
-        if (!n.tug && !cancel && up) n.tug = n.out ? kTugUp : 1, n.loose = false;
+        if (!n.tug && !cancel && up) n.tug = n.out ? kTugUp : 1, n.loose = n.grab = false;
         if (cancel) n.tug = 0, n.out = false;            // B: volver a empezar por el tirón
         if (n.tug > kTugUp + 8 && !up) {
             n.loose = true;
@@ -509,10 +510,24 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
             break;
         }
         const int t = n.tug++;
+        if (t == 1) n.grab = false;
         static uint32_t seen = 0;
         if (t == 1 || seen != p.flags) {
             if (++n.lines <= 400) std::fprintf(stderr,"[ss-pad] tirón de la espada, paso %d: flags=%08x estado=%08x\n",t,p.flags,p.state);
             seen = p.flags;
+        }
+        // A la agarra y el bit 100 se apaga; vuelve cuando sale. Si A no lo apaga, ya
+        // estaba fuera (la escena sigue en 9b).
+        if (t > 14 && t < kTugUp && !n.out) {
+            const bool idle = p.flags & 0x100;
+            if (!idle) n.grab = true;
+            if (idle && (n.grab || t == 33)) {
+                std::fprintf(stderr,"[ss-pad] espada fuera de la piedra (%s), paso %d: a lo alto\n",n.grab ? "salió":"ya lo estaba",t);
+                n.out = true;
+                n.tug = kTugUp;
+                hold |= kWA;
+                break;
+            }
         }
         auto jerk = [&](int from, float dir) {
             const int k = t-from;
@@ -520,17 +535,19 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         };
         if (t > 14) hold |= kWA;                         // antes, solo apuntar al suelo
         float to = low;
-        if (t >= 60 && t < 78) to = std::min(high,low+(t-59)*.375f);  // arco de abajo arriba
+        if (t >= 70 && t < 88) to = std::min(high,low+(t-69)*.375f);  // arco de abajo arriba
         if (t >= kTugUp) g.pitch += Clamp(high-g.pitch,-.375f,.375f);  // y arriba, quieto
         else if (to > low) g.pitch = to; else lower();
         g.yaw = Approach(g.yaw,0,.3f);
-        jerk(34,1);                                      // 1: tirón recto
-        jerk(60,1);                                      // 2: tirón con arco
-        if (t >= 96 && t < 108) lift = t & 1 ? 3.f:-3.f; // 3: sacudida
-        jerk(120,-1);                                    // 4: empujar y sacar
+        jerk(34,-1);                                     // 1: empujar y sacar
+        jerk(52,1);                                      // 2: tirón recto
+        jerk(70,1);                                      // 3: tirón con arco
+        if (t >= 106 && t < 118) lift = t & 1 ? 3.f:-3.f; // 4: sacudida
+        jerk(124,-1);                                    // y otra vez el primero
         if (!n.out) jerk(kTugUp,1);                      // 5: arco y espada en alto
-        if (t == kTugUp + 10) n.out = true;
-        if (t >= kTugUp + 240) n.tug = up && !n.loose ? kTugUp + 200 : 0;
+        if (t == kTugUp + 10 && (p.flags & 0x100)) n.out = true;
+        if (t == kTugUp + 40 && !n.out) n.tug = up ? 1 : 0;   // sigue en la piedra: otra vuelta
+        else if (t >= kTugUp + 240) n.tug = up && !n.loose ? kTugUp + 200 : 0;
         break;
     }
     case Mode::Lock:

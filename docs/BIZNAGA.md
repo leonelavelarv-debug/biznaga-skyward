@@ -274,8 +274,19 @@ esperar código. Unas 1000 funciones hacen el 93 % del trabajo, y estaban repart
 ejecutable de antes; `CALIENTES_OPT=-Os` las compila más compactas, para comparar. Sin
 archivo de orden para el disco (SOUP01, por ahora) no cambia nada.
 
-Para saber si sirve: en la misma zona, comparar `pasos:` y `[cpu] … espera código` con la
-0.2.10.
+**Resultado en la consola (sesión de 0.2.11):** nada apreciable. Con 600-700 dibujos por
+imagen, 32,7 ms por paso contra 32,9 de la 0.2.9, y los mismos fallos de L1 de código (42
+por mil instrucciones). Casi cada línea de código que se ejecuta falla en la L1: importa
+cuánto código hay, no dónde está. Por eso desde la 0.2.13 esas funciones se compilan con
+`-Os`; `CALIENTES_OPT= bash scripts/construir.sh` vuelve a las opciones de antes.
+
+## El sonido, a la mitad de ritmo (0.2.13)
+
+El sonido del juego (`nw4r/snd`, AX y el eco) ocupa un 16 % del hilo del juego. Una parte,
+`VoiceManager::UpdateAllVoices`, entrega 333 veces por segundo el volumen, el eco y la
+posición de cada voz, y es cerca del 6 %. Ahora lo hace una vez de cada dos, cada 6 ms. Las notas,
+las envolventes, el tempo y la mezcla siguen igual. `BIZNAGA_VOCES=1` lo deja como en el
+original; admite hasta 8.
 
 ## Medir bien (0.2.11)
 
