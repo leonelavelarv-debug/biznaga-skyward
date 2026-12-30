@@ -87,7 +87,7 @@ La 0.2.1 en la consola, 60 minutos: 20,5 pasos por segundo de mediana. El eco ba
 
 - **Llamadas por puntero.** `InvokeIndirectCpu` y `__ptmf_scall` sumaban un 4,2 %:
   buscan cada destino en una tabla que no cabe en la caché. Ahora los últimos 512 se
-  recuerdan en 8 KiB por hilo. Misma traza que el runtime en 800 000 llamadas al azar.
+  recuerdan en 8 KiB por hilo (16 desde la 0.2.14). Misma traza que el runtime en 800 000 llamadas al azar.
 - **Pasos sin imagen.** Tampoco pasan ya por la escena 3D, que costaba 3 ms sin nada
   que dibujar. `BIZNAGA_ESCENA_VACIA=1` vuelve a lo de antes.
 - **Medidas.** La línea `[cpu]` da los contadores del Cortex-A53: cuánto espera por
@@ -271,7 +271,7 @@ esperar código. Unas 1000 funciones hacen el 93 % del trabajo, y estaban repart
    funciones que Biznaga desvía no se copian.
 
 `construir.sh` lo hace solo y dice cuántos KiB ocupan seguidas. `CALIENTES=0` vuelve al
-ejecutable de antes; `CALIENTES_OPT=-Os` las compila más compactas, para comparar. Sin
+ejecutable de antes; `CALIENTES_OPT` cambia sus opciones de compilación. Sin
 archivo de orden para el disco (SOUP01, por ahora) no cambia nada.
 
 **Resultado en la consola (sesión de 0.2.11):** nada apreciable. Con 600-700 dibujos por
@@ -280,13 +280,27 @@ por mil instrucciones). Casi cada línea de código que se ejecuta falla en la L
 cuánto código hay, no dónde está. Por eso desde la 0.2.13 esas funciones se compilan con
 `-Os`; `CALIENTES_OPT= bash scripts/construir.sh` vuelve a las opciones de antes.
 
+**Resultado de `-Os` (sesión de 0.2.13):** con 600-700 dibujos, 34,2 ms por paso contra 33,3
+de la 0.2.11: nada que se note. Los fallos de L1 bajaron de 42 a 40 por mil, pero `-Os` dejó
+fuera de línea las guardas de registros (`PpcNonvolatileFprGuard`), que pasaron del 0,33 al
+1,4 % del hilo. La 0.2.14 mantiene `-Os` con `-inline-threshold=225`, el de `-O2`, para que
+vuelvan a ir integradas.
+
+## Llamadas por puntero con guardas (0.2.14)
+
+La memoria de destinos solo guardaba los que no hay que envolver. Los que conservan
+registros buscaban en el registro cada vez, y `llamarLento` seguía en un 1,2 % del hilo.
+Ahora tienen su propia tabla, y la principal pasa de 512 a 1024 entradas. Misma traza que
+el runtime en 800 000 llamadas al azar, con destinos nativos y con guardas incluidos.
+
 ## El sonido, a la mitad de ritmo (0.2.13)
 
 El sonido del juego (`nw4r/snd`, AX y el eco) ocupa un 16 % del hilo del juego. Una parte,
 `VoiceManager::UpdateAllVoices`, entrega 333 veces por segundo el volumen, el eco y la
 posición de cada voz, y es cerca del 6 %. Ahora lo hace una vez de cada dos, cada 6 ms. Las notas,
 las envolventes, el tempo y la mezcla siguen igual. `BIZNAGA_VOCES=1` lo deja como en el
-original; admite hasta 8.
+original; admite hasta 8. En la consola, las funciones de esa parte bajaron a la mitad (la
+mayor, del 1,86 al 0,90 %).
 
 ## Medir bien (0.2.11)
 

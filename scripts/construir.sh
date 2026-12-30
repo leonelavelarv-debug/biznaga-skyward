@@ -111,7 +111,8 @@ D_DIBUJO=$(dir_de draw__13dLytMapMain_cFv); D_TERRENO=$(dir_de fn_801B5970__10Ma
 echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ | escena: $D_ESCENA $D_HUESOS | punteros: $D_PUNTERO | valores inválidos: $D_SONIDO $D_LINK | mapa: $D_MAPA $D_ETAPA $D_DIBUJO $D_TERRENO | voces: $D_VOCES"
 # Las funciones más usadas, juntas en el ejecutable (plataforma/orden.py). Se
 # compilan solo esas, una vez. CALIENTES=0 lo deja como antes. Van
-# compactas (-Os): lo que frena es el tamaño del código; CALIENTES_OPT= quita eso.
+# compactas (-Os): lo que frena es el tamaño del código, pero con las funciones
+# chicas integradas como en -O2. CALIENTES_OPT= quita eso.
 CAL=""
 ORDEN="$REPO/plataforma/orden/$JUEGO.txt"
 if [ "${CALIENTES:-1}" != 0 ] && [ -f "$ORDEN" ]; then
@@ -124,7 +125,7 @@ find "$REPO/biznaga" -type f -exec touch {} +   # más nuevos que los objetos cl
 mkdir -p "$SALIDA"
 aviso "compilando"; date
 docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/build" -v "$SALIDA:/salida" -v "$SALIDA:$SALIDA" \
-  -e CAL="$CAL" -e CALIENTES_OPT="${CALIENTES_OPT--Os}" \
+  -e CAL="$CAL" -e CALIENTES_OPT="${CALIENTES_OPT--Os;SHELL:-mllvm -inline-threshold=225}" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
   -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" -e D_SONIDO="$D_SONIDO" -e D_LINK="$D_LINK" -e D_MAPA="$D_MAPA" -e D_ETAPA="$D_ETAPA" -e D_DIBUJO="$D_DIBUJO" -e D_TERRENO="$D_TERRENO" -e D_VOCES="$D_VOCES" \
   -e MANDO_NUEVO="$MANDO_NUEVO" -e VERSION="$VERSION" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '

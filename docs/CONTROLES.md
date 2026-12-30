@@ -107,7 +107,8 @@ el mando nunca apuntaba al suelo con A sostenida y a la vez daba el tirón. En e
 A sí agarraba la espada (`flags` pasa de 80006101 a 80006001), pero girar el mando con el
 modo cerradura no la sacaba: faltaba la aceleración. En la consola salió
 con empujar y sacar (paso 122 de la 0.2.11), así que desde la 0.2.13 va primero, y los
-otros tirones quedan detrás. El bit 100 de `flags` se apaga al agarrarla y vuelve al salir:
+otros tirones quedan detrás. En la 0.2.13 salió otra vez con ese tirón, pero en su segunda
+vuelta (paso 125), no en la primera (paso 34). El bit 100 de `flags` se apaga al agarrarla y vuelve al salir:
 en ese momento el gesto la alza sin esperar más.
 
 Cuando el juego pide alzarla al cielo, la acción sigue siendo 9b. En la 0.2.11 el gesto la

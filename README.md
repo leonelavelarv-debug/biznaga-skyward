@@ -7,7 +7,7 @@ cero para su Mali-G31.
 No contiene código, datos ni imágenes de Nintendo. Todo sale de tu propio
 disco, en tu PC, y ahí se queda.
 
-## Estado (0.2.13)
+## Estado (0.2.14)
 
 | Parte | Estado |
 |---|---|
@@ -16,7 +16,9 @@ disco, en tu PC, y ahí se queda.
 | Enganche con el runtime | El runtime de WiiCompiled compila (x86) con Biznaga y no falta ningún símbolo |
 | Juego completo con Biznaga | SOUE01 se puede jugar; el hilo del juego es el freno. con el salto de dibujo (L3+R3), 20,6 pasos por segundo de mediana (0.2.0) |
 | Congelamiento al fijar con L1 | Un cuadro de animación NaN en un bucle que no acaba. Con la 0.2.7, una sesión entera en la consola sin colgarse, con L1 y la espada (docs/BIZNAGA.md) |
-| Código del juego repartido por todo el ejecutable | Juntarlo (0.2.11) no dio más velocidad: con los mismos dibujos, los mismos ms por paso. La 0.2.13 lo compila además más compacto, por medir |
+| Código del juego repartido por todo el ejecutable | Juntarlo (0.2.11) no dio más velocidad: con los mismos dibujos, los mismos ms por paso. Compilarlo más compacto (0.2.13) tampoco se nota por paso |
+| Sonido | A la mitad de ritmo (0.2.13): sus funciones bajaron a la mitad en el perfil de la consola |
+| Espada de la piedra | Sale y se queda en alto; la partida siguió después (0.2.13) |
 | Mapa (Start) sin terreno | El recuadro seguía con la textura de relleno. El registro de la 0.2.11 dice que Biznaga le pone la del terreno; falta confirmarlo en pantalla |
 | Lógica del juego, SOUP01 | La misma traducción que ya arranca en tuna-skyward |
 | Lógica del juego, SOUE01 | Traducida y arrancada en la consola |

@@ -209,16 +209,23 @@ extern "C" void DESVIO(BIZNAGA_MATRIZ_DIR)(CpuContext* c) {
 
 // Llamadas por puntero (métodos virtuales): unas miles por paso. El runtime busca el
 // destino en una tabla de cientos de KiB, casi siempre fuera de la caché. Aquí se
-// recuerdan los últimos en 8 KiB por hilo. Solo los destinos sin guardas: lo que el
-// registro publica ya no cambia.
+// recuerdan los últimos en 16 KiB por hilo, y aparte los que hay que envolver para
+// conservar registros. Lo que el registro publica ya no cambia.
 extern "C" __attribute__((weak)) void __real__Z17InvokeIndirectCpujP10CpuContext(u32, CpuContext*);
 namespace {
 struct Destino {
     u32 clave;  // dirección + 1: vacío no coincide con nada
     void (*entrada)(CpuContext*);
 };
-constexpr u32 kDestinos = 512;
+constexpr u32 kDestinos = 1024;
 thread_local Destino destinos[kDestinos];
+struct ConGuarda {
+    u32 clave, mascara;
+    void (*entrada)(CpuContext*);
+    bool enteros;
+};
+constexpr u32 kConGuarda = 256;
+thread_local ConGuarda conGuarda[kConGuarda];
 
 #ifdef BIZNAGA_CON_CORDURA
 // dSndSourceAnimSound_c::setFrame(cuadro): suena lo que toca hasta ese cuadro. Con
@@ -242,11 +249,29 @@ void mapaDibujo(CpuContext* c) {
     mapaOriginal(c);
 }
 #endif
+// Los que tienen algo que hacer aquí antes de entrar no se saltan este camino.
+constexpr bool desviado([[maybe_unused]] u32 dir) {
+#ifdef BIZNAGA_CON_CORDURA
+    if (dir == BIZNAGA_SONIDO) return true;
+#endif
+#ifdef BIZNAGA_CON_MAPA
+    if (dir == BIZNAGA_DIBUJO) return true;
+#endif
+    return false;
+}
 __attribute__((noinline)) void llamarLento(u32 dir, CpuContext* c, Destino& d) {
+    ConGuarda& g = conGuarda[(dir >> 2) * 2654435761u >> 24];
+    if (g.clave == dir + 1 && TryGetCpuContext() == c) {
+        // Lo mismo que TryDispatchRawCpuTarget, sin buscar en el registro.
+        RecompMod::ScopedTranslatedExecutionAddress marca(dir);
+        PpcNonvolatileGprGuard enteros(c, g.enteros);
+        PpcNonvolatileFprGuard decimales(c, g.mascara);
+        return g.entrada(c);
+    }
     const RawDispatchRecord* r = TranslatedFunctionRegistry::FindRawByAddressPtr(dir);
-    if (dir && r && r->entry && !r->preserveNonvolatileGprs && !r->nonvolatileFprWriteMask && r->address == dir &&
-        !GuestRegion::Is<0x8023BD38u>(dir))
-        d.clave = dir + 1, d.entrada = r->entry;
+    const bool vale = dir && r && r->entry && r->address == dir && !GuestRegion::Is<0x8023BD38u>(dir);
+    if (vale && !r->preserveNonvolatileGprs && !r->nonvolatileFprWriteMask) d.clave = dir + 1, d.entrada = r->entry;
+    else if (vale && !desviado(dir)) g = {dir + 1, r->nonvolatileFprWriteMask, r->entry, r->preserveNonvolatileGprs};
 #ifdef BIZNAGA_CON_CORDURA
     if (dir == BIZNAGA_SONIDO) {
         if (d.clave == dir + 1) sonidoOriginal = r->entry, d.entrada = sonidoAnim;
@@ -262,7 +287,7 @@ __attribute__((noinline)) void llamarLento(u32 dir, CpuContext* c, Destino& d) {
     __real__Z17InvokeIndirectCpujP10CpuContext(dir, c);
 }
 inline __attribute__((always_inline)) void llamar(u32 dir, CpuContext* c) {
-    Destino& d = destinos[(dir >> 2) * 2654435761u >> 23];
+    Destino& d = destinos[(dir >> 2) * 2654435761u >> 22];
     if (__builtin_expect(d.clave != dir + 1 || TryGetCpuContext() != c, 0)) return llamarLento(dir, c, d);
     RecompMod::ScopedTranslatedExecutionAddress marca(dir);
     d.entrada(c);
