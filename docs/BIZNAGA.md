@@ -143,6 +143,27 @@ suave se veían rayas.
   ni pasaba por la matriz de entorno, y se dividía entre su propia Z. Biznaga arranca con
   ese registro encendido.
 
+## Los dos fallos de las capturas (0.2.19)
+
+Siete incidentes de la consola (docs/GLITCH.md). Tres son un personaje que se mueve rápido
+a 9 imágenes por segundo. Los otros cuatro son dos fallos de Biznaga:
+
+- **Un cuadro roto al cambiar la escala interna** (incidentes 1, 2 y 3: 100 → 90 % y
+  90 → 100 %). Al cambiar la escala, todas las copias del EFB cambian de tamaño y sobran
+  texturas viejas. A partir de nueve se borran a mitad del cuadro, y al borrarlas se olvida
+  el estado de GL conocido. El recorte olvidado se daba por apagado, pero en GL seguía
+  encendido: las copias siguientes salían cortadas por el último recorte y el resto era
+  memoria sin escribir. La escena se repone desde una de esas copias. Ahora el recorte
+  olvidado queda como «no se sabe» y se vuelve a poner. Puede pasar también sin cambio de
+  escala, si un efecto cambia de tamaño con muchas texturas de sobra.
+- **Banda gris a la derecha y abajo al abrir el manto** (incidente 7, continuo). Es la banda
+  de la 0.1.8 con otra medida: el juego repone 448x255 de 608x340. El arreglo de entonces
+  solo completaba el ancho; ahora también el alto. De dónde saca el juego ese tamaño sigue
+  sin saberse. Cada medida nueva queda en el registro (`reposición de pantalla: …`).
+
+`prueba_gles` reproduce los dos (`cambioDeEscala`, `reposicionEstrecha`): sin los arreglos
+fallan todos los puntos del primer cuadro tras cada cambio de escala.
+
 ## Banda lateral, línea vertical y luz de la ropa (0.1.8)
 
 - **Banda clara a la derecha.** EGG guarda la escena (608 px) antes de sus efectos y la

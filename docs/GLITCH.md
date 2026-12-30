@@ -1,4 +1,4 @@
-# Capturar fallos gráficos de un solo cuadro (0.2.18)
+# Capturar fallos gráficos de un solo cuadro
 
 Una imagen sale mal, dura un cuadro y el juego sigue. Este diagnóstico guarda en RAM lo
 último que salió a la pantalla: se pulsa un botón **después** de ver el fallo y se recupera.
@@ -85,6 +85,17 @@ fallo cambiando **una sola opción por prueba** y volviendo a la referencia entr
 Los shaders se guardan en `cache/`: la segunda vez que se pasa por un sitio ya están, y ese
 fallo no vuelve a salir. Si el fallo se ve al filmar la pantalla y no en `cuadros/`, puede estar
 en la presentación, después de esta captura, o ser más pequeño que la miniatura.
+
+## Dos ejemplos reales (0.2.19)
+
+- **`escala, %` cambia justo en la sospechosa** y la imagen siguiente ya sale bien: era el
+  primer cuadro a la escala nueva. Corregido.
+- **Marca con R3 y `SELECCIÓN PROVISIONAL`**: el fallo seguía en todas las imágenes siguientes,
+  y el detector solo busca lo que dura un cuadro. Se vio mirando `cuadros/` en orden y
+  comparando las copias de `dibujos_todos.csv` antes y después. Corregido.
+
+Un personaje que se mueve deprisa a menos de 10 imágenes por segundo da alertas de uno o dos
+bloques. Gastan el cupo automático: con `BIZNAGA_GLITCH_MAX=20` queda sitio para las demás.
 
 ## Cómo funciona
 

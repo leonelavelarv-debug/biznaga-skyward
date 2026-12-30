@@ -366,7 +366,11 @@ struct Gl {
         GLuint uboBuf = 0;
         int unidad = -1;
         EstadoGl gl;
-        bool glValido = false, tijera = false;
+        bool glValido = false;
+        // -1: no se sabe. Darla por apagada dejaba encendida la de GL cuando el estado se
+        // olvida a mitad del cuadro: la copia siguiente salía cortada por el último recorte
+        // y el resto de su textura era memoria sin escribir.
+        int tijera = -1;
         int vp[4] = {-1, -1, -1, -1}, sc[4] = {-1, -1, -1, -1};
     } e;
     void olvidarEstado() {
@@ -391,7 +395,7 @@ struct Gl {
         e.vp[0] = x, e.vp[1] = y, e.vp[2] = w, e.vp[3] = h;
     }
     void tijera(bool si, int x = 0, int y = 0, int w = 0, int h = 0) {
-        if (si != e.tijera) si ? glEnable(GL_SCISSOR_TEST) : glDisable(GL_SCISSOR_TEST), e.tijera = si;
+        if (int(si) != e.tijera) si ? glEnable(GL_SCISSOR_TEST) : glDisable(GL_SCISSOR_TEST), e.tijera = si;
         if (!si || (e.sc[0] == x && e.sc[1] == y && e.sc[2] == w && e.sc[3] == h)) return;
         glScissor(x, y, w, h);
         e.sc[0] = x, e.sc[1] = y, e.sc[2] = w, e.sc[3] = h;

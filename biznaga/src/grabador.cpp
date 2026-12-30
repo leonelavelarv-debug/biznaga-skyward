@@ -994,10 +994,10 @@ Rect cajaOrto(const Lectura& L, const u8* v, u32 n, u32 pd) {
 
 namespace {
 // EGG guarda la escena entera antes de sus efectos de pantalla y luego la
-// repone con un cuadro. En algunas salas de Skyward Sword ese cuadro llega más
-// estrecho que lo guardado (527 de 608): la escena sale encogida y a la derecha
-// asoma lo que dejó el efecto. Lo que se guardó de una región se repone en esa
-// misma región.
+// repone con un cuadro. En algunos momentos de Skyward Sword ese cuadro llega más
+// pequeño que lo guardado (527x340 en la habitación de Link, 448x255 al abrir el
+// manto, de 608x340): a la derecha y abajo asoma lo que dejó el efecto. Lo que se
+// guardó de una región se repone en esa misma región.
 void ensancharReposicion(Dibujo& d, const Lectura& L, const u8* v, u32 pd) {
     const ClaveTev& k = act.clave;
     if (k.etapas != 1 || k.color[0] != 0x08FFF8 || k.indirectas || d.gl.mezcla || d.gl.logica || d.gl.zPrueba || !(d.gl.mascara & 1)) return;
@@ -1011,9 +1011,12 @@ void ensancharReposicion(Dibujo& d, const Lectura& L, const u8* v, u32 pd) {
         if (cuadro->copias[i].destino == dir) q = &cuadro->copias[i];
     if (!q || q->mitad || q->z || q->formato != 6) return;
     const Rect& r = q->origen;
-    const int an = r.x1 - r.x0, hecho = d.toca.x1 - r.x0;
-    if (an < 512 || d.toca.x0 != r.x0 || d.toca.y0 != r.y0 || d.toca.y1 != r.y1 || hecho >= an - 1 || hecho * 2 < an) return;
+    const int an = r.x1 - r.x0, al = r.y1 - r.y0, hechoX = d.toca.x1 - r.x0, hechoY = d.toca.y1 - r.y0;
+    if (an < 512 || al < 224 || d.toca.x0 != r.x0 || d.toca.y0 != r.y0 || hechoX * 4 < an || hechoY * 4 < al) return;
+    const bool faltaX = hechoX < an - 1, faltaY = hechoY < al - 1;
+    if (!faltaX && !faltaY) return;
     if (std::lround(d.vp[0]) != r.x0 || std::lround(d.vp[2]) != an) return;
+    if (faltaY && (std::lround(d.vp[1]) != r.y0 || std::lround(d.vp[3]) != al)) return;
     const Disposicion p = disponer(k);
     std::vector<float> g(size_t(p.total) * 4);
     memcpy(g.data(), cuadro->ubo.data() + d.geo, g.size() * 4);
@@ -1028,7 +1031,7 @@ void ensancharReposicion(Dibujo& d, const Lectura& L, const u8* v, u32 pd) {
         if (src < 5 || src > 12 || !L.fmt.uv[src - 5]) return;
         for (int i = 0; i < src - 5; i++) du += L.fmt.uv[i] == UV_NADA ? 0 : L.fmt.uv[i] == UV_FLOAT ? 8 : 4;
     }
-    float x1 = -9, u0 = 9, u1 = -9;
+    float x1 = -9, y1 = -9, u0 = 9, u1 = -9, v0 = 9, v1 = -9;
     for (u32 i = 0; i < 4; i++) {
         const u8* b = v + size_t(i) * pd;
         auto num = [&](const u8* a, int c, bool real, bool sin) {
@@ -1039,19 +1042,30 @@ void ensancharReposicion(Dibujo& d, const Lectura& L, const u8* v, u32 pd) {
         };
         float e[4] = {0, 0, 0, 1};
         for (int c = 0; c < 3; c++) e[c] = num(b, c, L.fmt.pos == P_FLOAT, L.fmt.pos == P_U16);
-        x1 = std::max(x1, fila(0, e));
+        x1 = std::max(x1, fila(0, e)), y1 = std::max(y1, fila(1, e));
         if (src) e[0] = num(b + du, 0, L.fmt.uv[src - 5] == UV_FLOAT, L.fmt.uv[src - 5] == UV_U16), e[1] = num(b + du, 1, L.fmt.uv[src - 5] == UV_FLOAT, L.fmt.uv[src - 5] == UV_U16), e[2] = 1;
-        const float u = fila(p.gen[gen], e);
-        u0 = std::min(u0, u), u1 = std::max(u1, u);
+        const float u = fila(p.gen[gen], e), w = fila(p.gen[gen] + 1, e);
+        u0 = std::min(u0, u), u1 = std::max(u1, u), v0 = std::min(v0, w), v1 = std::max(v1, w);
     }
-    if (!(x1 > -1) || std::abs(u0) > .01f || !(u1 > .4f)) return;
-    static bool dicho = false;
-    if (!dicho) dicho = true, registro("reposición de pantalla: %.2f de %d px (u hasta %.4f), se completa", double((x1 + 1) * .5f * d.vp[2]), an, double(u1));
-    const float fx = 2 / (x1 + 1);
-    for (int j = 0; j < 4; j++) g[j] *= fx, g[p.gen[gen] * 4 + j] /= u1;
-    g[3] += fx - 1;
+    if (faltaX && (!(x1 > -1) || std::abs(u0) > .01f || !(u1 > .2f))) return;
+    if (faltaY && (!(y1 > -1) || std::abs(v0) > .01f || !(v1 > .2f))) return;
+    // Cada medida distinta, una vez: el juego la cambia según el momento.
+    static u32 dichas[8], cuantas = 0;
+    const u32 medida = u32(hechoX) << 16 | u32(hechoY);
+    if (cuantas < 8 && std::find(dichas, dichas + cuantas, medida) == dichas + cuantas) {
+        dichas[cuantas++] = medida;
+        registro("reposición de pantalla: %.2fx%.2f de %dx%d px (u hasta %.4f, v hasta %.4f), se completa", double((x1 + 1) * .5f * d.vp[2]),
+                 double((y1 + 1) * .5f * d.vp[3]), an, al, double(u1), double(v1));
+    }
+    // El origen está arriba a la izquierda en los dos ejes (-1): se estira desde ahí.
+    auto estirar = [&](int fPos, int fTex, float fin, float hasta) {
+        const float f = 2 / (fin + 1);
+        for (int j = 0; j < 4; j++) g[fPos * 4 + j] *= f, g[fTex * 4 + j] /= hasta;
+        g[fPos * 4 + 3] += f - 1;
+    };
+    if (faltaX) estirar(0, p.gen[gen], x1, u1), d.toca.x1 = r.x1;
+    if (faltaY) estirar(1, p.gen[gen] + 1, y1, v1), d.toca.y1 = r.y1;
     d.geo = subirBloque(g.data(), g.size() * 4);
-    d.toca.x1 = r.x1;
 }
 }  // namespace
 

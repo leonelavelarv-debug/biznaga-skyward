@@ -501,26 +501,85 @@ static void cuadroDescartado() {
     VER(cerca(cuadroListo().en(50, 50), 0x0000FF), "el siguiente");
 }
 
-// Una reposición de pantalla más estrecha que lo guardado se completa.
+// Una reposición de pantalla más pequeña que lo guardado se completa.
 static void reposicionEstrecha(float esc) {
     printf("reposición de pantalla encogida, escala %.0f %%\n", double(esc * 100));
-    for (float uMax : {1.f, 527.f / 608}) {
-        limpiar();
-        pintor().escala(esc);
-        colorBorrado(0x000000FF), copiaXfb(true, 608), cuadroListo();
-        base(), bp(0x40, 0), vista(0, 58, 608, 340), recorte(0, 58, 608, 340), orto(608, 340);
-        for (int x = 0; x < 608; x += 76) quad(float(x), 0, 76, 340, u32(30 + x / 3) << 24 | 0x4000FF);
-        bp(0x41, 0), copiaTex(0, 58, 608, 340, 0xD0000, 6, true), bp(0x41, 0x18);
-        quad(0, 0, 608, 340, 0xFFFFFFFF);
-        uvSi(), tex(0, 0xD0000, 608, 340, 6), quadUv(0, 0, 527, 340, ~0u, uMax);
-        base(), vista(0, 0, 608, 456), recorte(0, 0, 608, 456), orto(608, 456), quad(10, 70, 20, 20, 0x00FF00FF);
-        copiaXfb(true, 608);
-        auto im = cuadroListo();
-        for (int x : {40, 120, 300, 420, 500, 580}) {
-            const u32 q = u32(30 + x / 76 * 76 / 3) << 16 | 0x4000;
-            VER(cerca(im.en(x, 200), q, 3), "u %.3f x %d: %02x%02x%02x quería %06x", double(uMax), x, im.en(x, 200)[0], im.en(x, 200)[1], im.en(x, 200)[2], q);
+    // Medidas vistas en la consola: 527x340 (habitación de Link) y 448x255 (al abrir el
+    // manto). La coordenada llega entera o recortada igual que el cuadro.
+    for (auto [an, al] : {std::pair{527, 340}, {448, 255}, {600, 255}, {608, 255}, {200, 110}})
+        for (bool entera : {true, false}) {
+            limpiar();
+            pintor().escala(esc);
+            colorBorrado(0x000000FF), copiaXfb(true, 608), cuadroListo();
+            base(), bp(0x40, 0), vista(0, 58, 608, 340), recorte(0, 58, 608, 340), orto(608, 340);
+            for (int y = 0; y < 340; y += 85)
+                for (int x = 0; x < 608; x += 76) quad(float(x), float(y), 76, 85, u32(30 + x / 3) << 24 | u32(40 + y / 2) << 16 | 0xFF);
+            bp(0x41, 0), copiaTex(0, 58, 608, 340, 0xD0000, 6, true), bp(0x41, 0x18);
+            quad(0, 0, 608, 340, 0xFFFFFFFF);
+            uvSi(), tex(0, 0xD0000, 608, 340, 6);
+            quadUv(0, 0, float(an), float(al), ~0u, entera ? 1.f : float(an) / 608, entera ? 1.f : float(al) / 340);
+            base(), vista(0, 0, 608, 456), recorte(0, 0, 608, 456), orto(608, 456), quad(10, 70, 20, 20, 0x00FF00FF);
+            copiaXfb(true, 608);
+            auto im = cuadroListo();
+            for (int y : {30, 130, 200, 300})
+                for (int x : {40, 120, 300, 420, 500, 580}) {
+                    const u32 q = u32(30 + x / 76 * 76 / 3) << 16 | u32(40 + y / 85 * 85 / 2) << 8;
+                    const u8* v = im.en(x, 58 + y);
+                    VER(cerca(v, q, 3), "%dx%d %s en %d,%d: %02x%02x%02x quería %06x", an, al, entera ? "entera" : "recortada", x, y, v[0], v[1], v[2], q);
+                }
         }
-    }
+    // Un cuadro que repone solo un trozo del centro es otra cosa: no se toca.
+    limpiar();
+    pintor().escala(esc);
+    colorBorrado(0x000000FF), copiaXfb(true, 608), cuadroListo();
+    base(), bp(0x40, 0), vista(0, 58, 608, 340), recorte(0, 58, 608, 340), orto(608, 340);
+    quad(0, 0, 608, 340, 0x3060A0FF);
+    bp(0x41, 0), copiaTex(0, 58, 608, 340, 0xD0000, 6, true), bp(0x41, 0x18);
+    quad(0, 0, 608, 340, 0xFFFFFFFF);
+    uvSi(), tex(0, 0xD0000, 608, 340, 6), quadUv(80, 40, 448, 255);
+    base(), vista(0, 0, 608, 456), recorte(0, 0, 608, 456), orto(608, 456), quad(10, 70, 20, 20, 0x00FF00FF);
+    copiaXfb(true, 608);
+    auto im = cuadroListo();
+    VER(cerca(im.en(580, 200), 0xFFFFFF) && cerca(im.en(300, 200), 0x3060A0), "trozo del centro");
+    pintor().escala(1);
+}
+
+// Cambiar la escala con muchas copias vivas: todas cambian de tamaño, sobran texturas y se
+// borran a mitad del cuadro. El primer cuadro a la escala nueva debe salir igual que los demás.
+// Incidentes 1 y 2 de la consola (100 -> 90 % y 90 -> 100 %).
+static void cambioDeEscala() {
+    puts("primer cuadro después de cambiar la escala, con muchas copias");
+    auto cuadro = [&] {
+        base(), bp(0x43, 1), vista(0, 0, 608, 456), recorte(0, 0, 608, 456), orto(608, 456);
+        for (int y = 0; y < 456; y += 57)
+            for (int x = 0; x < 608; x += 76) quad(float(x), float(y), 76, 57, u32(30 + x / 3) << 24 | u32(40 + y / 3) << 16 | 0x50FF);
+        // Copias pequeñas de tamaños distintos, como las de los efectos, y la escena entera.
+        for (int i = 0; i < 15; i++) {
+            recorte(200 + i, 200, 40, 30);
+            quad(215, 210, 4, 4, 0xFF0000FF);  // el recorte pequeño queda puesto antes de copiar
+            if (i < 14) copiaTex(0, 0, 100 + 16 * i, 80 + 8 * i, 0x100000 + u32(i) * 0x40000, 6, false);
+            else copiaTex(0, 0, 608, 456, 0x600000, 6, false);
+        }
+        recorte(0, 0, 608, 456);
+        quad(0, 0, 608, 456, 0xFFFFFFFF);
+        uvSi(), tex(0, 0x600000, 608, 456, 6), quadUv(0, 0, 608, 456);
+        base(), vista(0, 0, 608, 456), recorte(0, 0, 608, 456), orto(608, 456), quad(4, 4, 8, 8, 0x00FF00FF);
+        copiaXfb(true, 608);
+        return cuadroListo();
+    };
+    limpiar();
+    pintor().escala(1);
+    colorBorrado(0x000000FF), copiaXfb(true, 608), cuadroListo();
+    for (float e : {1.f, .9f, 1.f, .8f, .5f, 1.f})
+        for (int n = 0; n < 3; n++) {
+            pintor().escala(e);
+            auto im = cuadro();
+            int mal = 0;
+            // Con el HUD nítido la imagen sale a tamaño completo a cualquier escala.
+            for (int y = 28; y < 456; y += 57)
+                for (int x = 38; x < 608; x += 76) mal += !cerca(im.en(x, y), u32(30 + x / 76 * 76 / 3) << 16 | u32(40 + y / 57 * 57 / 3) << 8 | 0x50, 3);
+            VER(!mal, "al %.0f %%, cuadro %d tras el cambio: %d de 64 puntos mal", double(e * 100), n, mal);
+        }
     pintor().escala(1);
 }
 
@@ -1073,6 +1132,7 @@ int main(int argc, char** argv) {
             for (int b : {0, 1})
                 for (int fm : {0, 1}) aguaRefractada(e, ss, b, fm);
     for (float e : {1.f, .9f}) reposicionEstrecha(e);
+    cambioDeEscala();
     franja();
     formatosEfb();
     copiasZ();
