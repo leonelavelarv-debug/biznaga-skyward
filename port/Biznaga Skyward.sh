@@ -3,8 +3,9 @@
 # No incluye nada del juego: necesita TU disco extraído (SOUP01 o SOUE01, el
 # mismo con que se compiló: juego.txt), en biznagaskyward/data (sys/ y files/)
 # o en tunaskyward/data si ya lo tenías.
-PORTSDIR="$(cd "$(dirname "$0")" && pwd)"
-GAMEDIR="$PORTSDIR/biznagaskyward"
+# BIZNAGA_PORTSDIR, BIZNAGA_GAMEDIR y BIZNAGA_BIN solo los pone biznagaskyward-exp/correr.sh.
+PORTSDIR="${BIZNAGA_PORTSDIR:-$(cd "$(dirname "$0")" && pwd)}"
+GAMEDIR="${BIZNAGA_GAMEDIR:-$PORTSDIR/biznagaskyward}"
 cd "$GAMEDIR" || exit 1
 [ -f launcher.log ] && mv -f launcher.log launcher.anterior.log
 exec > "$GAMEDIR/launcher.log" 2>&1
@@ -41,6 +42,10 @@ DATA="$GAMEDIR/data"
 if [ "$(disco_id "$DATA")" != "$JUEGO" ] && [ "$(disco_id "$PORTSDIR/tunaskyward/data")" = "$JUEGO" ]; then
   DATA="$PORTSDIR/tunaskyward/data"
 fi
+# Una carpeta de pruebas lee el disco de la instalación normal; no lo copia ni lo cambia.
+if [ "$(disco_id "$DATA")" != "$JUEGO" ] && [ "$(disco_id "$PORTSDIR/biznagaskyward/data")" = "$JUEGO" ]; then
+  DATA="$PORTSDIR/biznagaskyward/data"
+fi
 for f in sys/boot.bin sys/fst.bin sys/main.dol files/rels.arc; do
   [ -s "$DATA/$f" ] || falla "Falta $f. Copia tu disco extraído a biznagaskyward/data"
 done
@@ -48,7 +53,7 @@ ID=$(disco_id "$DATA")
 [ "$ID" = "$JUEGO" ] || falla "Este ejecutable es para el disco $JUEGO (el tuyo es '$ID')."
 echo "disco: $ID en $DATA"
 echo "núcleo $(uname -r), páginas grandes: $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo no), $(awk '/MemTotal|MemAvailable|SwapTotal/ {printf "%s %d MB  ", $1, $2/1024}' /proc/meminfo)"
-BIN="$GAMEDIR/biznagaskyward"
+BIN="${BIZNAGA_BIN:-$GAMEDIR/biznagaskyward}"
 chmod +x "$BIN" "$GAMEDIR/ayuda-mpls/visor" 2>/dev/null
 [ -x "$BIN" ] || falla "Falta el ejecutable biznagaskyward."
 

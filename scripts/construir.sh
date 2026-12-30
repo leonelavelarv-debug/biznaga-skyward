@@ -10,6 +10,10 @@
 #             (muchas horas emulando ARM; si se corta, sigue donde iba).
 # CAMINO=rapido|completo lo fuerza. LIMPIAR=1 borra el volumen de Biznaga.
 # JOBS y SHARD_JOBS limitan las compilaciones a la vez.
+#
+# Para experimentos (docs/EXPERIMENTO_H700.md), apagado por defecto:
+#   PAGINA4K=1   no mira el tamaño de página en cada acceso (BIZNAGA_PAGINA4K)
+#   AISLADO=1    no escribe en la carpeta de WiiCompiled: monta los cambios encima
 set -euo pipefail
 source "$(dirname "$0")/comun.sh"
 command -v docker >/dev/null || falla "falta Docker Desktop con integración WSL"
@@ -17,6 +21,9 @@ command -v docker >/dev/null || falla "falta Docker Desktop con integración WSL
 WS="$(cd "$WS" && pwd)"
 RAIZ="$(cd "$WS/../.." && pwd)"
 hay_vol() { docker volume inspect "$1" >/dev/null 2>&1; }
+PAGINA4K="${PAGINA4K:-0}"; AISLADO="${AISLADO:-0}"
+[ "$PAGINA4K" != 1 ] || [ "${CALIENTES:-1}" != 0 ] || falla "PAGINA4K=1 no hace nada con CALIENTES=0"
+[ "$PAGINA4K" != 1 ] || [ -f "$REPO/plataforma/orden/$JUEGO.txt" ] || falla "PAGINA4K=1 necesita la lista de funciones de $JUEGO, que no existe"
 
 NUEVO="biznaga-$MIN"; VIEJO="skyward-$MIN"
 if [ -z "${CAMINO:-}" ]; then
@@ -28,6 +35,8 @@ fi
 [ "$CAMINO" = rapido ] && ID="$VIEJO" || ID="$NUEVO"
 RT="runtime-$ID"; GEN="generated-$ID"; GX="$WS/$RT/tuna_gx"
 aviso "camino $CAMINO ($RT)"
+# Con el camino rápido o aislado, la carpeta de WiiCompiled solo se lee.
+MONTAR=0; if [ "$CAMINO" = rapido ] || [ "$AISLADO" = 1 ]; then MONTAR=1; fi
 
 if ! docker image inspect "$IMG" >/dev/null 2>&1; then
   docker run --privileged --rm tonistiigi/binfmt --install arm64 >/dev/null
@@ -42,7 +51,7 @@ fi
 [ "${LIMPIAR:-0}" = 1 ] && docker volume rm -f "$VOL" >/dev/null 2>&1 || true
 if ! hay_vol "$VOL"; then
   docker volume create "$VOL" >/dev/null
-  if [ "$CAMINO" = rapido ]; then
+  if [ "$MONTAR" = 1 ]; then
     aviso "clonando la compilación anterior (unos minutos; ocupa lo mismo que ella)"
     docker run --rm --platform linux/arm64 -v "$VOL_ANT:/a:ro" -v "$VOL:/b" "$IMG" cp -a /a/. /b/ \
       || { docker volume rm -f "$VOL" >/dev/null; falla "no se pudo clonar el volumen (¿espacio en disco?)"; }
@@ -51,7 +60,7 @@ fi
 # En el camino rápido Biznaga se monta encima de la carpeta de la GPU anterior,
 # solo dentro del contenedor: las rutas no cambian y el juego no se recompila.
 MONTA=()
-if [ "$CAMINO" = rapido ]; then
+if [ "$MONTAR" = 1 ]; then
   [ -d "$GX" ] || falla "falta $GX"
   MONTA=(-v "$REPO/biznaga:$GX:ro")
 else
@@ -62,7 +71,7 @@ SIMB="$CFG/symbols.txt"; [ -f "$SIMB" ] || SIMB="$ANTERIOR/config/$JUEGO/symbols
 # camino rápido el archivo de tuna-skyward no se toca: se monta la copia encima.
 mkdir -p "$SALIDA"
 LISTAS="$WS/$RT/src/hle/gx_tuna/gx_tuna.cpp"
-if [ "$CAMINO" = rapido ]; then
+if [ "$MONTAR" = 1 ]; then
   if python3 "$REPO/plataforma/runtime/listas.py" "$LISTAS" --symbols "$SIMB" -o "$SALIDA/gx_tuna.cpp"; then
     touch "$SALIDA/gx_tuna.cpp"   # más nuevo que el objeto clonado
     MONTA+=(-v "$SALIDA/gx_tuna.cpp:$LISTAS:ro")
@@ -72,7 +81,7 @@ else
 fi
 # El eco del sonido, por tandas (plataforma/runtime/eco.py). Igual que arriba.
 ECO="$WS/$RT/src/hle/audio/ax_effects.cpp"
-if [ "$CAMINO" = rapido ]; then
+if [ "$MONTAR" = 1 ]; then
   if python3 "$REPO/plataforma/runtime/eco.py" "$ECO" -o "$SALIDA/ax_effects.cpp"; then
     touch "$SALIDA/ax_effects.cpp"
     MONTA+=(-v "$SALIDA/ax_effects.cpp:$ECO:ro")
@@ -82,7 +91,7 @@ else
 fi
 # El mando (plataforma/runtime/mando.py). Igual que arriba, pero sin él no se sigue.
 MANDO="$WS/$RT/src/hle/os/tuna_ss_$ID.cpp"
-if [ "$CAMINO" = rapido ]; then
+if [ "$MONTAR" = 1 ]; then
   python3 "$REPO/plataforma/runtime/mando.py" "$MANDO" -o "$SALIDA/tuna_ss.cpp" --pad "$SALIDA/pad.cpp" \
     || falla "no pude preparar los controles nuevos; el ejecutable saldría con los viejos"
   touch "$SALIDA/tuna_ss.cpp" "$SALIDA/pad.cpp"
@@ -120,6 +129,7 @@ if [ "${CALIENTES:-1}" != 0 ] && [ -f "$ORDEN" ]; then
     CAL="$SALIDA/calientes/calientes.cmake"
   else echo "sigo sin juntar las funciones más usadas"; fi
 fi
+[ "$PAGINA4K" != 1 ] || [ -n "$CAL" ] || falla "PAGINA4K=1 sin la lista de funciones más usadas: el ejecutable saldría igual que el normal"
 find "$REPO/biznaga" -type f -exec touch {} +   # más nuevos que los objetos clonados
 mkdir -p "$SALIDA"
 aviso "compilando"; date
@@ -127,7 +137,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   -e CAL="$CAL" -e CALIENTES_OPT="${CALIENTES_OPT--Os;SHELL:-mllvm -inline-threshold=225}" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
   -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" -e D_SONIDO="$D_SONIDO" -e D_LINK="$D_LINK" -e D_MAPA="$D_MAPA" -e D_ETAPA="$D_ETAPA" -e D_DIBUJO="$D_DIBUJO" -e D_TERRENO="$D_TERRENO" -e D_VOCES="$D_VOCES" \
-  -e VERSION="$VERSION" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
+  -e VERSION="$VERSION" -e PAGINA4K="$PAGINA4K" -e VARIANTE="${VARIANTE:-}" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
   set -eo pipefail
   J=${JOBS:-$(nproc)}
   GB=$(awk "/MemTotal/ {print int(\$2/1048576)}" /proc/meminfo)
@@ -141,6 +151,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
         -DBIZNAGA_SONIDO_DIR="$D_SONIDO" -DBIZNAGA_LINK_DIR="$D_LINK" \
         -DBIZNAGA_MAPA_DIR="$D_MAPA" -DBIZNAGA_ETAPA_DIR="$D_ETAPA" -DBIZNAGA_DIBUJO_DIR="$D_DIBUJO" -DBIZNAGA_TERRENO_DIR="$D_TERRENO" -DBIZNAGA_VOCES_DIR="$D_VOCES" \
         -DBIZNAGA_CALIENTES="$CAL" -DBIZNAGA_CALIENTES_OPT="$CALIENTES_OPT" \
+        -DBIZNAGA_PAGINA4K="$([ "$PAGINA4K" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_VARIANTE="$VARIANTE" \
         -DMKW_ENABLE_OPENXR=OFF -DMKW_ENABLE_VOICECHAT=OFF -DMKW_TRANSLATED_COMPILE_JOBS=$SJ \
         -DMKW_GENERATED_DIR="$WS/$GEN" -DMKW_TRANSLATED_SHARD_MANIFEST="$WS/$GEN/build_shards/shards.cmake" > /salida/cmake.log 2>&1 \
         || { tail -25 /salida/cmake.log; exit 1; }
@@ -164,7 +175,10 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   grep -qa "biznaga" "$BIN" || { echo "el ejecutable no lleva Biznaga"; exit 1; }
   grep -qa "versión $VERSION" "$BIN" || { echo "el ejecutable no es de la $VERSION"; exit 1; }
   grep -qa "mando $VERSION" "$BIN" && grep -qa "controles=%s origen=%s" "$BIN" || { echo "el ejecutable no lleva los controles de la $VERSION"; exit 1; }
-  echo "ejecutable de la $VERSION"
+  if [ "$PAGINA4K" = 1 ]; then grep -qa "ginas de 4 KiB comprobadas" "$BIN" || { echo "el ejecutable no lleva la opción de páginas de 4 KiB"; exit 1; }
+  elif grep -qa "ginas de 4 KiB comprobadas" "$BIN"; then echo "el ejecutable lleva la opción de páginas de 4 KiB sin haberla pedido"; exit 1; fi
+  [ -z "$VARIANTE" ] || grep -qa "variante de prueba: $VARIANTE" "$BIN" || { echo "el ejecutable no es la variante $VARIANTE"; exit 1; }
+  echo "ejecutable de la $VERSION${VARIANTE:+, variante $VARIANTE}"
   cp "$BIN" /salida/biznagaskyward
   grep -qa "video THP nativo" "$BIN" && echo "video del juego: decodificador nativo" || echo "aviso: el video sigue con el decodificador traducido (lento)"
   # Nombres de las funciones para BIZNAGA_PERFIL=1
