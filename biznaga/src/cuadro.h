@@ -45,6 +45,10 @@ struct Malla {
     u32 numVtx = 0, numIdx = 0;
     // Hilo de dibujo
     u32 vbo = 0, ibo = 0;
+    // Diagnóstico (glitch.h): de qué contenido salió, y si trae un vértice no finito.
+    u64 ident = 0;
+    bool revisada = false;
+    u32 malVertice = 0, malValor = 0;  // vértice + 1
     ~Malla();
 };
 
@@ -56,6 +60,7 @@ struct Imagen {
     FormatoImg fmt = I_RGBA8;
     std::vector<u8> px;  // todos los niveles; se libera al subir
     u32 tex = 0;         // hilo de dibujo
+    u64 ident = 0;       // diagnóstico: de qué contenido salió
     ~Imagen();
 };
 void borrarLuego(u32 tex, u32 bufA, u32 bufB);

@@ -177,7 +177,8 @@ std::shared_ptr<Imagen> Texturas::buscar(const TexPedida& p, u64 cuadro) {
     const u32 k[4] = {p.dir, p.ancho | p.alto << 12 | p.fmt << 24, p.niveles | p.paletaFmt << 8, 0};
     u64 hp = 0;
     if (p.fmt >= 8 && p.fmt <= 10) hp = huella(p.paleta, std::min<u32>(p.fmt == 8 ? 32 : p.fmt == 9 ? 512 : 32768, p.paletaMax), 7);
-    Entrada& e = mapa[huella(k, sizeof k, hp)];
+    const u64 clave = huella(k, sizeof k, hp);
+    Entrada& e = mapa[clave];
     e.usada = cuadro;
     if (e.img && e.revisada == cuadro) return e.img;
     e.revisada = cuadro;
@@ -194,6 +195,7 @@ std::shared_ptr<Imagen> Texturas::buscar(const TexPedida& p, u64 cuadro) {
             auto img = std::make_shared<Imagen>();
             if (!decodificarTextura(*img, p, src, bytes)) return nullptr;
             e.escritura = escrita, e.hMuestra = 0;
+            img->ident = clave ^ u64(escrita) << 32;
             e.bytes = u32(img->px.size());
             return e.img = img;
         }
@@ -213,6 +215,7 @@ std::shared_ptr<Imagen> Texturas::buscar(const TexPedida& p, u64 cuadro) {
     auto img = std::make_shared<Imagen>();
     if (!decodificarTextura(*img, p, src, bytes)) return nullptr;
     e.hMuestra = hm;
+    img->ident = huella(&hm, 8, clave);
     for (u32 i = 0; i < 16; i++) e.hTrozo[i] = hTrozo(i);
     e.bytes = u32(img->px.size());
     e.img = img;

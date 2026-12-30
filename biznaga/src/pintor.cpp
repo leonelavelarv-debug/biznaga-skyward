@@ -1,5 +1,7 @@
 #include "pintor.h"
 
+#include "glitch.h"
+
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl32.h>
@@ -372,6 +374,10 @@ struct Gl {
         memset(e.tex, 255, sizeof e.tex), memset(e.muestra, 255, sizeof e.muestra), memset(e.ubo, 255, sizeof e.ubo);
     }
     BiznagaCuenta* n = nullptr;
+    Ejecucion* ej = nullptr;  // solo con el diagnóstico
+    void suerte(const Cuadro& c, const Dibujo& d, Suerte s) {
+        if (ej) ej->dibujo[size_t(&d - c.dibujos.data())] |= s;
+    }
 
     void fbo(GLuint f) {
         if (e.fbo == f) return;
@@ -620,13 +626,14 @@ struct Gl {
         if (!p) p = prog.pedir(c.claves[d.clave], enTaller || d.orto || espera);
         if (!p) {
             if (n) n->sinPrograma++;
+            suerte(c, d, SU_SIN_SHADER);
             return;
         }
         const float k = s.s;
         auto R = [k](float v) { return int(std::lround(v * k)); };
         const int x0 = R(float(d.recorte.x0)), x1 = R(float(d.recorte.x1));
         const int y0 = std::max(0, R(float(d.recorte.y0 - s.y0))), y1 = std::min(s.h, R(float(d.recorte.y1 - s.y0)));
-        if (x1 <= x0 || y1 <= y0) return;
+        if (x1 <= x0 || y1 <= y0) return suerte(c, d, SU_SIN_AREA);
         aplicarGl(d.gl);
         const int vx = R(d.vp[0]), vy = R(d.vp[1] - float(s.y0));
         vista(vx, vy, std::max(1, R(d.vp[0] + d.vp[2]) - vx), std::max(1, R(d.vp[1] + d.vp[3] - float(s.y0)) - vy));
@@ -680,6 +687,8 @@ struct Gl {
         const u32 cuenta = sonda == SO_SIN_GEOMETRIA && !enTaller ? std::min<u32>(3, d.idxCuenta) : d.idxCuenta;
         glDrawElements(pr, GLsizei(cuenta), GL_UNSIGNED_SHORT, reinterpret_cast<const void*>(uintptr_t(idx) * 2));
         if (n) n->dibujos++, n->triangulos += cuenta / 3;
+        suerte(c, d, SU_HECHO);
+        if (sonda) suerte(c, d, SU_SONDA);
     }
     std::vector<int> dispCache;
     std::vector<GLuint> progCache;
@@ -1006,6 +1015,11 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     glDisable(GL_STENCIL_TEST);
     cuenta = {};
     g.n = &cuenta;
+    g.ej = ejecucion;
+    if (g.ej) g.ej->empezar(c.dibujos.size(), c.copias.size());
+    auto suerteCopia = [&](u32 i, Suerte q) {
+        if (g.ej) g.ej->copia[i] |= q;
+    };
     cuenta.mallasFijas = c.mallasFijas, cuenta.mallasNuevas = c.mallasNuevas;
     g.dispCache.assign(c.claves.size(), -1);
     g.progCache.assign(c.claves.size(), 0);
@@ -1090,6 +1104,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
             const bool franja = q.origen.y0 >= kEscenaAlto;
             if (franja && saltaTaller) {
                 cuenta.copiasOmitidas++;
+                suerteCopia(s.copia, SU_FRANJA_IGUAL);
                 continue;
             }
             if (q.xfb) {
@@ -1110,17 +1125,23 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
                 // `salida` es la propia escena y aún no se ha presentado: el
                 // borrado espera al cuadro siguiente.
                 g.trasPantalla = q, g.hayTras = q.borra;
+                suerteCopia(s.copia, SU_HECHO);
                 continue;
             }
             if (!s.omitida && !(modoSonda == SO_SIN_COPIAS && !franja)) {
                 g.copiar(q, c.numero);
+                suerteCopia(s.copia, SU_HECHO);
                 if (franja) g.tallerDst.emplace_back(q.destino, g.copias[q.destino].version);
-            }
+            } else suerteCopia(s.copia, s.omitida ? SU_SOBRA : SU_SONDA);
             g.borrar(q);
             continue;
         }
         Superficie* sup = s.tipo == Paso::TALLER ? &g.taller : &g.escena;
-        if (s.tipo == Paso::TALLER && saltaTaller) continue;
+        if (s.tipo == Paso::TALLER && saltaTaller) {
+            if (g.ej)
+                for (u32 i : s.dibujos) g.ej->dibujo[i] |= SU_FRANJA_IGUAL;
+            continue;
+        }
         const bool corta = int(i) == p.pasoHud && hudNitido && g.escena.s < .999f;
         for (u32 k = 0; k < s.dibujos.size(); k++) {
             if (corta && k == p.desdeHud) {
@@ -1171,7 +1192,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     glColorMask(1, 1, 1, 1), glDepthMask(GL_TRUE);
     glActiveTexture(GL_TEXTURE0);
     g.olvidarEstado();
-    g.n = nullptr;
+    g.n = nullptr, g.ej = nullptr;
 }
 
 void Pintor::leer(std::vector<u8>& px, int& w, int& h) {

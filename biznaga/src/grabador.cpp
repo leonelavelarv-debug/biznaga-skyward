@@ -542,14 +542,14 @@ std::shared_ptr<Malla> buscarMalla(const Lectura& L, int vat) {
         e.cambios++;
         if (e.malla) mallasBytes -= e.malla->numVtx * e.malla->fmt.tam();
         e.malla = e.cambios > 2 ? nullptr : construirMalla(L, e);
-        if (e.malla) mallasBytes += e.malla->numVtx * e.malla->fmt.tam(), cuadro->mallasNuevas++;
+        if (e.malla) mallasBytes += e.malla->numVtx * e.malla->fmt.tam(), cuadro->mallasNuevas++, e.malla->ident = clave ^ u64(e.cambios) << 56;
         return e.malla;
     }
     EntradaMalla e;
     e.usado = numero;
     e.malla = construirMalla(L, e);
     auto m = e.malla;
-    if (m) mallasBytes += m->numVtx * m->fmt.tam(), cuadro->mallasNuevas++;
+    if (m) mallasBytes += m->numVtx * m->fmt.tam(), cuadro->mallasNuevas++, m->ident = clave;
     mallas.emplace(clave, std::move(e));
     return m;
 }

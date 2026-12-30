@@ -7,7 +7,7 @@ cero para su Mali-G31.
 No contiene código, datos ni imágenes de Nintendo. Todo sale de tu propio
 disco, en tu PC, y ahí se queda.
 
-## Estado (0.2.17)
+## Estado (0.2.18)
 
 | Parte | Estado |
 |---|---|
@@ -22,6 +22,7 @@ disco, en tu PC, y ahí se queda.
 | Rayo celestial | R2 sostenido, o el stick derecho sostenido arriba, y un golpe al brillar (0.2.15). Simulado en PC; falta la consola |
 | Sentido de los cortes | Hasta la 0.2.15 casi todos salían al revés del stick. Corregido en la 0.2.16; falta la consola |
 | Controles | Distribución dolphin por defecto (0.2.17): L2 fija, X estocada, Y escudo, R1 giro. `BIZNAGA_CONTROLES=clasico` vuelve a la anterior. 80 de 80 cortes y todas las combinaciones en `scripts/probar_mando.sh`; falta la consola |
+| Fallos de un solo cuadro | Diagnóstico opcional, apagado por defecto (docs/GLITCH.md): R3 o un detector guardan lo último que salió. Probado en PC; falta medirlo en la consola |
 | Mapa (Start) sin terreno | El recuadro seguía con la textura de relleno. El registro de la 0.2.11 dice que Biznaga le pone la del terreno; falta confirmarlo en pantalla |
 | Lógica del juego, SOUP01 | La misma traducción que ya arranca en tuna-skyward |
 | Lógica del juego, SOUE01 | Traducida y arrancada en la consola |
@@ -103,8 +104,10 @@ el HUD nítido; un número de 50 a 100 la fija.
 - [docs/ANALISIS.md](docs/ANALISIS.md): qué aportó cada repositorio y por qué este camino
 - [docs/BIZNAGA.md](docs/BIZNAGA.md): cómo funciona la capa gráfica
 - [docs/CONTROLES.md](docs/CONTROLES.md): mandos
+- [docs/GLITCH.md](docs/GLITCH.md): capturar fallos gráficos de un solo cuadro
 
-Pruebas sin el juego: `bash scripts/probar.sh`.
+Pruebas sin el juego: `bash scripts/probar.sh` (gráficos), `bash scripts/probar_mando.sh`
+(controles) y `bash scripts/probar_glitch.sh` (captura de fallos).
 
 Licencia: GPL-3.0 (el runtime de WiiCompiled lo es). Créditos: Señor Cactus.
 Hecho con ayuda de IA.

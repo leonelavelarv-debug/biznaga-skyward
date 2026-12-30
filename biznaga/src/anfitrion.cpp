@@ -1,5 +1,5 @@
 // Ventana, bucle de cuadro, eventos y medición (hilo principal).
-#define BIZNAGA_VERSION "0.2.17"
+#define BIZNAGA_VERSION "0.2.18"
 #include <SDL.h>
 
 #include <GLES3/gl32.h>
@@ -19,8 +19,10 @@
 #include <string>
 #include <vector>
 
+#include "clics.h"
 #include "cuadro.h"
 #include "efectos.h"
+#include "glitch.h"
 #include "perfil.h"
 #include "pintor.h"
 #include "salto.h"
@@ -46,6 +48,7 @@ std::atomic<uint64_t> presentados{0};
 std::atomic<uint32_t> esperas{0};
 std::atomic<int> pideCaptura{0};
 GLuint progPant, vaoPant;
+int vpPant[4];  // dónde quedó la imagen en la última presentación
 
 double seg() { return double(ahoraNs()) * 1e-9; }
 
@@ -76,7 +79,8 @@ void presentar(const Pantalla* p) {
     int w = anchoP, h = anchoP * 3 / 4;
     if (h > altoP) h = altoP, w = altoP * 4 / 3;
     if (estirar) w = anchoP, h = altoP;
-    glViewport((anchoP - w) / 2, (altoP - h) / 2, w, h);
+    vpPant[0] = (anchoP - w) / 2, vpPant[1] = (altoP - h) / 2, vpPant[2] = w, vpPant[3] = h;
+    glViewport(vpPant[0], vpPant[1], w, h);
     glUseProgram(progPant);
     static const GLint lr = glGetUniformLocation(progPant, "r"), lv = glGetUniformLocation(progPant, "vol");
     glUniform4f(lr, p->u0, p->v0, p->u1, p->v1);
@@ -346,6 +350,107 @@ int mhzGpu() {
 }
 
 void alSenal(int) { salir.store(1); }
+
+// ------------------------------------------- fallos de un solo cuadro --
+// BIZNAGA_GLITCH (glitch.h). Apagado, `fallos` es nulo y no se hace nada de esto.
+struct Diagnostico {
+    Glitch* g = nullptr;
+    LectorPantalla lector;
+    Ejecucion hecho;
+    bool conR3 = false;
+    int asaR3 = 0;
+    double msTraza = 0;
+    u64 muestras = 0;
+
+    void iniciar() {
+        ConfigGlitch c;
+        c.modo = std::min(2, opcion("BIZNAGA_GLITCH", 0));
+        if (c.modo <= 0) return;
+        c.maximo = std::clamp(opcion("BIZNAGA_GLITCH_MAX", 5), 0, 50);
+        if (opcion("BIZNAGA_GLITCH_ANCHO", 320) <= 160) c.ancho = 160, c.alto = 120;
+        c.carpeta = carpeta + "/Capturas/Glitches";
+        c.version = BIZNAGA_VERSION;
+        if (FILE* f = fopen((carpeta + "/juego.txt").c_str(), "r")) {
+            char b[16] = {};
+            if (fscanf(f, "%15s", b) == 1) c.region = b;
+            fclose(f);
+        }
+        if (!lector.iniciar(c.ancho, c.alto)) {
+            registro("[glitch] la GPU no acepta la lectura reducida: diagnóstico apagado");
+            return;
+        }
+        g = new Glitch(c);
+        conR3 = opcion("TUNA_DEBUG", 0);
+        pintor().ejecucion = &hecho;
+        registro("[glitch] modo %d (%s), %dx%d, %s, historial de %d imágenes: %.1f MiB de RAM y %.1f de GPU | marca: %sF11 | carpeta %s", c.modo, c.modo > 1 ? "manual y automático" : "manual", c.ancho, c.alto,
+                 lector.directo565() ? "lectura RGB565" : "lectura RGBA8", kAntes + 1, double(g->bytes()) / 1048576, double(lector.bytesGpu()) / 1048576, conR3 ? "R3 o " : "", c.carpeta.c_str());
+        if (opcion("BIZNAGA_FOTOS", 0)) registro("[glitch] BIZNAGA_FOTOS repinta la escena: esas imágenes quedan como intervenidas y no se analizan");
+    }
+    void clic(int q) {
+        if (!g) return;
+        const double t = seg();
+        if (q & Clics::MARCA) asaR3 = g->marcar(t);
+        if (q & Clics::CONFIRMA) g->confirmar(asaR3);
+        if (q & Clics::CANCELA) g->retirar(asaR3);
+    }
+    // Entre presentar() y todo lo que pueda repintar o intercambiar los búferes.
+    Muestra* tomar(const Cuadro* c, bool nuevo, bool esNegro, double msPintar, int sonda) {
+        MetaCuadro m;
+        m.t = seg();
+        m.nueva = nuevo, m.negra = esNegro, m.sonda = sonda;
+        m.salto = saltoEncendido(), m.escala = pintor().escala(), m.sinSoltar = pintor().sinSoltar;
+        static u32 saltosAntes = 0, videoAntes = 0;
+        static int trasVideo = 0;
+        const u32 s = cuentaPasos.saltos.load(), v = thpCuadros.load();
+        m.saltados = s >= saltosAntes ? s - saltosAntes : s, saltosAntes = s;
+        if (v != videoAntes && v) trasVideo = 4;
+        videoAntes = v;
+        m.video = trasVideo > 0;
+        if (nuevo && trasVideo > 0) trasVideo--;
+        m.pant[0] = anchoP, m.pant[1] = altoP, m.volteada = voltear;
+        memcpy(m.vp, vpPant, sizeof m.vp);
+        if (nuevo) m.cuenta = pintor().cuenta, m.msPintar = msPintar;
+        if (c) {
+            m.gx = c->numero;
+            for (const Copia& q : c->copias)
+                if (q.xfb) m.efb = q.origen.corte({0, 0, kEfbAncho, kEscenaAlto});
+        }
+        for (GLenum e; (e = glGetError()) != GL_NO_ERROR && m.glError != e;) m.glError = e;
+        static int dichos = 0;
+        if (m.glError && dichos++ < 5) registro("[glitch] error 0x%04x de OpenGL en la presentación %llu", m.glError, static_cast<unsigned long long>(g->presentadas() + 1));
+        Muestra* x = g->presentar(m);
+        muestras++;
+        if (!x) return nullptr;
+        if (c && nuevo) {
+            const double t0 = seg();
+            trazar(*c, hecho, x->traza);
+            msTraza += (seg() - t0) * 1e3;
+        }
+        if (!lector.pedir(x, anchoP, altoP)) g->perdida(x, "las tres lecturas de la GPU seguían ocupadas");
+        return x;
+    }
+    void informe() {
+        const double n = double(std::max<u64>(1, muestras));
+        registro("[glitch] %llu muestras, %llu sin imagen y %llu sin sitio en total | por muestra: pedir %.2f ms, recoger %.2f, trazas %.2f, detector %.2f | RAM %.1f MiB | candidatos %llu, en pausa %llu, en movimiento %llu, "
+                 "por tope %llu, por cola %llu | guardados %llu",
+                 static_cast<unsigned long long>(muestras), static_cast<unsigned long long>(g->cuenta.perdidas), static_cast<unsigned long long>(g->cuenta.sinSitio), lector.msPedir / n, lector.msRecoger / n, msTraza / n,
+                 g->msDetector / n, double(g->bytes()) / 1048576, static_cast<unsigned long long>(g->cuenta.detectados), static_cast<unsigned long long>(g->cuenta.enPausa), static_cast<unsigned long long>(g->cuenta.moviles),
+                 static_cast<unsigned long long>(g->cuenta.porTope), static_cast<unsigned long long>(g->cuenta.porCola), static_cast<unsigned long long>(g->escritos()));
+        muestras = 0, lector.msPedir = lector.msRecoger = msTraza = g->msDetector = 0;
+    }
+    // Al salir el proceso termina sin destructores: lo pendiente se escribe aquí, con límite.
+    void cerrar() {
+        if (!g) return;
+        lector.recoger(*g, 20000000);
+        g->cerrar(4);
+        informe();
+        pintor().ejecucion = nullptr;
+        lector.cerrar();
+        delete g;
+        g = nullptr;
+    }
+};
+Diagnostico fallos;
 }  // namespace
 
 extern "C" {
@@ -403,6 +508,7 @@ int tuna_host_init(const TunaHostConfig* c) {
         pedirSinEfectos((sin.find("dof") != std::string::npos ? EF_DOF : 0u) | (sin.find("bloom") != std::string::npos ? EF_BLOOM : 0u));
     }
     escala.iniciar(), prueba.iniciar();
+    fallos.iniciar();
     signal(SIGTERM, alSenal), signal(SIGINT, alSenal);
     presentar(nullptr);
     SDL_GL_SwapWindow(ventana);
@@ -427,7 +533,7 @@ void tuna_host_set_black(int b) { negro.store(b != 0); }
 void tuna_host_debug_buttons(int l3, int r3) {
     static const bool dep = opcion("TUNA_DEBUG", 0);
     static bool a, b;
-    if (dep && r3 && !b) pideCaptura.store(1);
+    if (dep && r3 && !b && !fallos.g) pideCaptura.store(1);  // con el diagnóstico, R3 es la marca
     if (dep && l3 && !a) {
         // L3 recorre las resoluciones a mano.
         static int i = 0;
@@ -463,6 +569,7 @@ int tuna_host_run(volatile int* done) {
     int avisos = 0;
     bool marcado = false;
     bool hay = false, eraNegro = false, negroAhora = false;
+    Clics clics;
     int luz = -1;
     uint64_t grab0 = tuna_gx_recording_frame();
     while (true) {
@@ -475,26 +582,26 @@ int tuna_host_run(volatile int* done) {
                 else saliendo = seg();
             }
             if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F12) pideCaptura.store(1);
+            if (fallos.g && ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F11 && !ev.key.repeat) fallos.g->confirmar(fallos.g->marcar(seg()));
             // L3 y R3 a la vez: enciende o apaga el salto de dibujo.
             // En dolphin L3 es la alforja, que se sostiene mientras se elige con el otro
-            // stick: solo vale si los dos clics llegan en 120 ms (kClickMs en ss_natural.inc).
+            // stick: solo vale si los dos clics llegan en 120 ms (clics.h).
             if (ev.type == SDL_CONTROLLERBUTTONDOWN || ev.type == SDL_CONTROLLERBUTTONUP) {
-                static bool l3, r3;
-                static Uint32 tL, tR;
-                static const bool junto = BiznagaControles && BiznagaControles() == 2;
-                const bool baja = ev.type == SDL_CONTROLLERBUTTONDOWN;
-                if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) l3 = baja, tL = ev.cbutton.timestamp;
-                if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) r3 = baja, tR = ev.cbutton.timestamp;
-                if (l3 && r3) {
-                    if (!junto || (tL > tR ? tL - tR : tR - tL) < 120) saltoCambiar();
-                    l3 = r3 = false;
+                clics.ventana = BiznagaControles && BiznagaControles() == 2;
+                clics.marcas = fallos.g && fallos.conR3;
+                const bool l3 = ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK;
+                if (l3 || ev.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
+                    const int q = clics.boton(l3, ev.type == SDL_CONTROLLERBUTTONDOWN, ev.cbutton.timestamp);
+                    if (q & Clics::SALTO) saltoCambiar();
+                    fallos.clic(q);
                 }
             }
             if (cbEvento) cbEvento(&ev, usuEvento);
         }
         if (cbMando) cbMando(usuMando);
-        if (salir.load()) return 1;
-        if (*done) return 0;
+        if (fallos.g) fallos.clic(clics.reloj(SDL_GetTicks())), fallos.lector.recoger(*fallos.g);
+        if (salir.load()) return fallos.cerrar(), 1;
+        if (*done) return fallos.cerrar(), 0;
         if (!iniciada) {
             usleep(20000);
             continue;
@@ -507,6 +614,7 @@ int tuna_host_run(volatile int* done) {
         // hacía que el atraso no bajara nunca: cuatro por imagen, a 3 fps.
         if (auto c = cola.tomar()) {
             dibujando.store(1);
+            if (fallos.g) revisarMallas(*c);
             pintor().pintar(c);
             sGx += double(c->nsGx) * 1e-6, sGxJuego += double(c->nsGxJuego) * 1e-6;
             nuevo = hay = true;
@@ -539,6 +647,7 @@ int tuna_host_run(volatile int* done) {
             continue;
         }
         presentar(!esNegro && hay ? &pintor().pantalla() : nullptr);
+        Muestra* muestra = fallos.g ? fallos.tomar(ultimo.get(), nuevo, esNegro, (t1 - t0) * 1e3, prueba.activa ? prueba.modo : -1) : nullptr;
         // BIZNAGA_FOTOS=1: una captura cada medio minuto, hasta 30.
         static int fotos = opcion("BIZNAGA_FOTOS", 0) ? 30 : 0;
         if (nuevo && t1 - tLog >= 10) {
@@ -547,6 +656,7 @@ int tuna_host_run(volatile int* done) {
             if (fotos > 0 && turno++ % 3 == 0) fotos--, pideCaptura.store(1);
         }
         if (pideCaptura.exchange(0)) {
+            if (muestra) muestra->m.intervenida = true;  // lo que se verá es el repintado
             capturar(ultimo);
             if (saliendo > 0) salir.store(1);
         }
@@ -570,6 +680,7 @@ int tuna_host_run(volatile int* done) {
             else if (medida) escala.medir(gpu), prueba.medir(gpu, pintor().msGpuModo);
             sPinta += (t1 - t0) * 1e3, sSwap += (t2 - t1) * 1e3, sPeor = std::max(sPeor, ms);
             if (medida && gpu > 0) sGpu += gpu, nGpu++;
+            if (medida && fallos.g) fallos.g->gpu(pintor().msGpuCuadro, gpu);
             if (tNuevo > 0) lapsos.push_back(float((t2 - tNuevo) * 1e3));
             tNuevo = t2;
             const BiznagaCuenta& q = pintor().cuenta;
@@ -607,6 +718,7 @@ int tuna_host_run(volatile int* done) {
             }
             if (const u32 v = thpCuadros.exchange(0)) registro("video: %.1f cuadros/s, %.1f ms cada uno", v / dt, double(thpNs.exchange(0)) * 1e-6 / v);
             registro("%s", usoCpu(dt).c_str());
+            if (fallos.g) fallos.informe();
             perfilInforme(dt);
             luz = -1;
             tLog = t2, nuevos = vueltas = 0, sPinta = sSwap = sPeor = sGpu = sGx = sGxJuego = 0, nGpu = 0, acum = {}, grab0 = g;

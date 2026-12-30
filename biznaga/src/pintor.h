@@ -34,6 +34,8 @@ void volcar(const Cuadro& c, FILE* f);  // volcado.cpp
 enum Sonda : int { SO_NORMAL, SO_SIN_PIXELES, SO_SIN_GEOMETRIA, SO_MEDIA, SO_SIN_COPIAS, SO_SIN_EFECTOS, SO_N };
 const char* nombreSonda(int s);
 
+struct Ejecucion;  // glitch.h
+
 struct Pantalla {
     u32 tex = 0;
     float u0 = 0, v0 = 0, u1 = 1, v1 = 1;  // v0 arriba
@@ -58,6 +60,8 @@ public:
     int msGpuModo = 0;
     // Veces que la GPU no soltó los búferes a tiempo y hubo que pedir otros.
     u32 sinSoltar = 0;
+    // Diagnóstico: dónde apuntar qué pasó con cada orden; nullptr no apunta nada.
+    Ejecucion* ejecucion = nullptr;
     // Para pruebas: sustituye a glClientWaitSync.
     u32 (*esperarGpu)(void* valla, u64 ns) = nullptr;
     // Lee la escena (pruebas y capturas): RGBA8, fila 0 arriba.
