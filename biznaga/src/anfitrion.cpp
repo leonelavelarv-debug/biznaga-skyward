@@ -1,5 +1,5 @@
 // Ventana, bucle de cuadro, eventos y medición (hilo principal).
-#define BIZNAGA_VERSION "0.2.14"
+#define BIZNAGA_VERSION "0.2.17"
 #include <SDL.h>
 
 #include <GLES3/gl32.h>
@@ -444,6 +444,8 @@ void tuna_host_surface_size(uint32_t* w, uint32_t* h) {
 }
 uint64_t tuna_host_presented_frames(void) { return presentados.load(); }
 
+// Esquema de controles (ss_input.py): 2 es dolphin. Tampoco está en las pruebas de PC.
+extern "C" __attribute__((weak)) int BiznagaControles();
 // Lo último que pidió el mando (ss_natural.inc); no está en las pruebas de PC.
 __attribute__((weak)) void TunaSS_VolcarCaja();
 
@@ -474,12 +476,19 @@ int tuna_host_run(volatile int* done) {
             }
             if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F12) pideCaptura.store(1);
             // L3 y R3 a la vez: enciende o apaga el salto de dibujo.
+            // En dolphin L3 es la alforja, que se sostiene mientras se elige con el otro
+            // stick: solo vale si los dos clics llegan en 120 ms (kClickMs en ss_natural.inc).
             if (ev.type == SDL_CONTROLLERBUTTONDOWN || ev.type == SDL_CONTROLLERBUTTONUP) {
                 static bool l3, r3;
+                static Uint32 tL, tR;
+                static const bool junto = BiznagaControles && BiznagaControles() == 2;
                 const bool baja = ev.type == SDL_CONTROLLERBUTTONDOWN;
-                if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) l3 = baja;
-                if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) r3 = baja;
-                if (l3 && r3) l3 = r3 = false, saltoCambiar();
+                if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) l3 = baja, tL = ev.cbutton.timestamp;
+                if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) r3 = baja, tR = ev.cbutton.timestamp;
+                if (l3 && r3) {
+                    if (!junto || (tL > tR ? tL - tR : tR - tL) < 120) saltoCambiar();
+                    l3 = r3 = false;
+                }
             }
             if (cbEvento) cbEvento(&ev, usuEvento);
         }

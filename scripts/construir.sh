@@ -83,13 +83,12 @@ fi
 # El mando (plataforma/runtime/mando.py). Igual que arriba, pero sin él no se sigue.
 MANDO="$WS/$RT/src/hle/os/tuna_ss_$ID.cpp"
 if [ "$CAMINO" = rapido ]; then
-  if python3 "$REPO/plataforma/runtime/mando.py" "$MANDO" -o "$SALIDA/tuna_ss.cpp"; then
-    touch "$SALIDA/tuna_ss.cpp"
-    MONTA+=(-v "$SALIDA/tuna_ss.cpp:$MANDO:ro"); MANDO_NUEVO=1
-  else echo "sigo con el mando de tuna-skyward"; MANDO_NUEVO=0; fi
+  python3 "$REPO/plataforma/runtime/mando.py" "$MANDO" -o "$SALIDA/tuna_ss.cpp" --pad "$SALIDA/pad.cpp" \
+    || falla "no pude preparar los controles nuevos; el ejecutable saldría con los viejos"
+  touch "$SALIDA/tuna_ss.cpp" "$SALIDA/pad.cpp"
+  MONTA+=(-v "$SALIDA/tuna_ss.cpp:$MANDO:ro" -v "$SALIDA/pad.cpp:$WS/$RT/src/hle/input/pad.cpp:ro")
 else
-  python3 "$REPO/plataforma/runtime/mando.py" "$MANDO" || falla "no pude poner el mando nuevo en el runtime"
-  MANDO_NUEVO=1
+  python3 "$REPO/plataforma/runtime/mando.py" "$MANDO" || falla "no pude poner los controles nuevos en el runtime"
 fi
 VERSION="$(sed -n 's/^#define BIZNAGA_VERSION "\([0-9.]*\)".*/\1/p' "$REPO/biznaga/src/anfitrion.cpp" | head -1)"
 # Dirección del decodificador de video en este disco, solo si está confirmada.
@@ -128,7 +127,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   -e CAL="$CAL" -e CALIENTES_OPT="${CALIENTES_OPT--Os;SHELL:-mllvm -inline-threshold=225}" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
   -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" -e D_SONIDO="$D_SONIDO" -e D_LINK="$D_LINK" -e D_MAPA="$D_MAPA" -e D_ETAPA="$D_ETAPA" -e D_DIBUJO="$D_DIBUJO" -e D_TERRENO="$D_TERRENO" -e D_VOCES="$D_VOCES" \
-  -e MANDO_NUEVO="$MANDO_NUEVO" -e VERSION="$VERSION" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
+  -e VERSION="$VERSION" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
   set -eo pipefail
   J=${JOBS:-$(nproc)}
   GB=$(awk "/MemTotal/ {print int(\$2/1048576)}" /proc/meminfo)
@@ -164,7 +163,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   BIN=$(find /build -maxdepth 2 -type f -name WiiCompiled -print -quit); D=$(dirname "$BIN")
   grep -qa "biznaga" "$BIN" || { echo "el ejecutable no lleva Biznaga"; exit 1; }
   grep -qa "versión $VERSION" "$BIN" || { echo "el ejecutable no es de la $VERSION"; exit 1; }
-  [ "$MANDO_NUEVO" = 0 ] || grep -qa "mando $VERSION" "$BIN" || { echo "el ejecutable no lleva el mando de la $VERSION"; exit 1; }
+  grep -qa "mando $VERSION" "$BIN" && grep -qa "controles=%s origen=%s" "$BIN" || { echo "el ejecutable no lleva los controles de la $VERSION"; exit 1; }
   echo "ejecutable de la $VERSION"
   cp "$BIN" /salida/biznagaskyward
   grep -qa "video THP nativo" "$BIN" && echo "video del juego: decodificador nativo" || echo "aviso: el video sigue con el decodificador traducido (lento)"

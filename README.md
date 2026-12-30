@@ -7,7 +7,7 @@ cero para su Mali-G31.
 No contiene código, datos ni imágenes de Nintendo. Todo sale de tu propio
 disco, en tu PC, y ahí se queda.
 
-## Estado (0.2.14)
+## Estado (0.2.17)
 
 | Parte | Estado |
 |---|---|
@@ -19,6 +19,9 @@ disco, en tu PC, y ahí se queda.
 | Código del juego repartido por todo el ejecutable | Juntarlo (0.2.11) no dio más velocidad: con los mismos dibujos, los mismos ms por paso. Compilarlo más compacto (0.2.13) tampoco se nota por paso |
 | Sonido | A la mitad de ritmo (0.2.13): sus funciones bajaron a la mitad en el perfil de la consola |
 | Espada de la piedra | Sale y se queda en alto; la partida siguió después (0.2.13) |
+| Rayo celestial | R2 sostenido, o el stick derecho sostenido arriba, y un golpe al brillar (0.2.15). Simulado en PC; falta la consola |
+| Sentido de los cortes | Hasta la 0.2.15 casi todos salían al revés del stick. Corregido en la 0.2.16; falta la consola |
+| Controles | Distribución dolphin por defecto (0.2.17): L2 fija, X estocada, Y escudo, R1 giro. `BIZNAGA_CONTROLES=clasico` vuelve a la anterior. 80 de 80 cortes y todas las combinaciones en `scripts/probar_mando.sh`; falta la consola |
 | Mapa (Start) sin terreno | El recuadro seguía con la textura de relleno. El registro de la 0.2.11 dice que Biznaga le pone la del terreno; falta confirmarlo en pantalla |
 | Lógica del juego, SOUP01 | La misma traducción que ya arranca en tuna-skyward |
 | Lógica del juego, SOUE01 | Traducida y arrancada en la consola |

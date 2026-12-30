@@ -15,8 +15,9 @@ PC o de la consola:
   espadazos (velocidad angular de MotionPlus y aceleración) y el Nunchuk.
 
 Espada (TUNA_SS_ESPADA):
-* "natural" (lanzador KNULLI): perfil contextual y gestos de ocho direcciones.
-* "stick" (por omisión sin lanzador): el stick derecho es la dirección del corte; al
+* "natural": perfil contextual y gestos de ocho direcciones. Es el de la consola aunque
+  no se elija nada, con la distribución "dolphin" (BIZNAGA_CONTROLES=clasico: la anterior).
+* "stick" (por omisión en la PC): el stick derecho es la dirección del corte; al
   soltarlo se da el golpe. Con R2 (o F) el stick derecho apunta.
 * "botones": el stick derecho siempre apunta; con R2 (o F) apretado, la
   cruceta da el corte en esa dirección y A la estocada.
@@ -202,6 +203,35 @@ CPP = r"""
 #include <mutex>
 
 extern "C" bool TunaSS_FileSelect();
+extern "C" int TunaSS_LayoutNintendo();   // hle/input/pad.cpp
+
+// Qué controles se usan. Lo consultan este archivo, pad.cpp y Biznaga; la regla vive aquí.
+//   1. BIZNAGA_CONTROLES=dolphin o clasico    2. TUNA_SS_ESPADA=stick o botones
+//   3. cualquier otra cosa: dolphin (en la PC sin TUNA_SS_ESPADA sigue el teclado de siempre)
+#ifndef BIZNAGA_CONSOLA
+#ifdef __aarch64__
+#define BIZNAGA_CONSOLA 1
+#else
+#define BIZNAGA_CONSOLA 0
+#endif
+#endif
+struct BiznagaEsquema { int tipo; const char *nombre, *origen; };   // 2 dolphin, 1 clasico, 0 otro
+static const BiznagaEsquema& BiznagaElegido() {
+    static const BiznagaEsquema e = []() -> BiznagaEsquema {
+        const char* c = std::getenv("BIZNAGA_CONTROLES");
+        const char* s = std::getenv("TUNA_SS_ESPADA");
+        auto es = [](const char* a, const char* b) { return a && std::strcmp(a, b) == 0; };
+        if (es(c, "dolphin")) return {2, "dolphin", "BIZNAGA_CONTROLES"};
+        if (es(c, "clasico")) return {1, "clasico", "BIZNAGA_CONTROLES"};
+        if (c && *c) std::fprintf(stderr, "[ss-pad] BIZNAGA_CONTROLES=%s no existe (dolphin o clasico): no se usa\n", c);
+        if (es(s, "stick")) return {0, "stick", "TUNA_SS_ESPADA"};
+        if (es(s, "botones")) return {0, "botones", "TUNA_SS_ESPADA"};
+        if (!BIZNAGA_CONSOLA && !es(s, "natural")) return {0, "stick", "pc"};
+        return {2, "dolphin", "predeterminado"};
+    }();
+    return e;
+}
+extern "C" int BiznagaControles() { return BiznagaElegido().tipo; }
 
 namespace {
 constexpr float kPi = 3.14159265f;
@@ -261,15 +291,16 @@ struct State {
 void InitLocked() {
     if (g.init) return;
     g.init = true;
-    const char* e = std::getenv("TUNA_SS_ESPADA");
-    g.modo = (e && std::strcmp(e, "botones") == 0) ? Espada::Botones : Espada::Stick;
-    if (e && std::strcmp(e, "natural") == 0) g.modo = Espada::Natural;
+    const auto& e = BiznagaElegido();
+    g.modo = e.tipo ? Espada::Natural : std::strcmp(e.nombre, "botones") == 0 ? Espada::Botones : Espada::Stick;
     const char* ix = std::getenv("TUNA_SS_INVERTIR_X");
     const char* iy = std::getenv("TUNA_SS_INVERTIR_Y");
     g.invX = (ix && std::strcmp(ix, "1") == 0) ? -1.0f : 1.0f;
     g.invY = (iy && std::strcmp(iy, "1") == 0) ? -1.0f : 1.0f;
-    std::fprintf(stderr, "[tuna-ss] Wii Remote virtual (MotionPlus + Nunchuk) en el canal 1; mando 0.2.14; espada: %s\n",
+    std::fprintf(stderr, "[tuna-ss] Wii Remote virtual (MotionPlus + Nunchuk) en el canal 1; mando 0.2.17; espada: %s\n",
                  g.modo == Espada::Natural ? "natural v2" : g.modo == Espada::Stick ? "stick derecho (soltar = golpe)" : "R2 + cruceta / R2 + A");
+    std::fprintf(stderr, "[ss-pad] controles=%s origen=%s layout=%s\n", e.nombre, e.origen,
+                 TunaSS_LayoutNintendo() ? "nintendo" : "xbox");
 }
 
 float Dz(float v) { return std::fabs(v) < 0.15f ? 0.0f : v; }

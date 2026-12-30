@@ -124,8 +124,50 @@ struct NaturalState {
     bool out = false;    // ya salió de la piedra: lo siguiente es alzarla
     bool grab = false;   // A la tiene agarrada (el juego apaga el bit 100 de flags)
     bool loose = false;  // se soltó el stick con la espada en alto
+    // Rayo celestial a pie.
+    bool sky = false;    // R2 sin mover el stick: espada al cielo
+    bool own = false;    // la alzó este gesto, no la escena de la piedra
+    bool lit = false;    // el juego avisó que está cargada
+    bool strike = false; // tajo en curso que R2 no debe cortar
+    bool spent = false;  // disparó y el stick aún no vuelve al centro
+    uint32_t rightMs = 0;
+    int wrongT = 0;      // muestras con un modo forzado que no cuadra con Link
+    int upT = 0;         // muestras con el stick derecho sostenido arriba
+    uint32_t raiseMs = 0;
+    // Distribución dolphin.
+    bool gate = false;     // el stick derecho no cuenta hasta volver al centro
+    bool leftB = false;    // cruceta izquierda hace de B (rueda de objetos)
+    bool pouch = false;    // → + ↓: alforja sin L3
+    bool recenter = false; // → + ↑: recentrar sin R3
+    uint32_t spinMs = 0;   // R1 pulsado, a la espera de saber qué giro es
+    uint32_t vertMs = 0;   // stick arriba o abajo, a la espera de R1
+    float vertY = 0;
+    int hold0 = 0;         // muestras con el sector de la rueda fijo tras soltar
+    struct Click { uint32_t ms = 0; bool down = false, wait = false, on = false; int tap = 0; } l3, r3;
+    bool chord = false;
 } n;
 
+// Un corte sale de donde esté la espada y va hacia el lado del stick. Antes empezaba con un
+// salto al lado contrario y el juego leía ese salto: arriba cortaba hacia abajo. Un giro así,
+// sin aceleración, es el que en la consola dio el lado correcto 56 veces de 57.
+// TUNA_SS_CORTE=antes vuelve al de la 0.2.15.
+bool SSOldCut() {
+    static const bool old = [] { const auto* s = std::getenv("TUNA_SS_CORTE"); return s && std::strcmp(s,"antes") == 0; }();
+    return old;
+}
+void SSCut(float mx, float my) {
+    StartSwing(mx,my,false,false);
+    if (SSOldCut()) return;
+    auto& s = g.sw;
+    s.len = 5;
+    const float along = g.yaw*s.mx+g.pitch*s.my;
+    float offX = g.yaw-along*s.mx, offY = g.pitch-along*s.my;
+    if (offX*offX+offY*offY > 1) offX = offY = 0;     // desde lo alto, al centro
+    const float end = std::min(1.5f,std::max(1.05f,along+.85f));
+    s.yaw1 = offX+end*s.mx;
+    s.pitch1 = offY+end*s.my;
+    s.yaw0 = Clamp(.42f/std::max(.1f,end-along),.4f,.85f);   // parte del camino por muestra
+}
 void NaturalAxes(float cy, float sy, float cp, float sp, V3& x, V3& y) {
     const float c = std::cos(g.roll), s = std::sin(g.roll);
     x = {cy*c - sy*sp*s, cp*s, -sy*c - cy*sp*s};
@@ -187,7 +229,9 @@ void SSRestoreMenuPoint() {
 void SSMenuPoint(TunaSSRaw& r, uint32_t b, uint32_t down, uint32_t hold) {
     static const float scale = SSMenuScale();
     auto& m = n.menu;
-    const uint32_t dt = m.clock ? std::min<uint32_t>(r.ms - m.last, 50u) : 0;
+    // En dolphin el cursor recorre lo mismo aunque el juego lea despacio, hasta 100 ms.
+    const bool dol = BiznagaControles() == 2;
+    const uint32_t dt = m.clock ? std::min<uint32_t>(r.ms - m.last, dol ? 100u : 50u) : 0;
     m.last = r.ms;
     m.clock = true;
 
@@ -208,7 +252,7 @@ void SSMenuPoint(TunaSSRaw& r, uint32_t b, uint32_t down, uint32_t hold) {
     // Galaxy 2 suma 0,035 por eje al máximo. Adaptar a 30 Hz con el reloj
     // SDL, sin repetir el avance si KPAD lee dos veces la misma muestra.
     const float speed = (b & kTunaSSRShoulder) ? .16f : .035f*30.f;
-    const float step = scale*std::min(.035f, speed*(.001f*dt));
+    const float step = scale*std::min(dol ? .105f : .035f, speed*(.001f*dt));
     m.x = Clamp(m.x + x*step, -1.f, 1.f);
     m.y = Clamp(m.y - y*step, -1.f, 1.f);
     SSMenuOrientation(m.x,m.y);
@@ -299,9 +343,13 @@ void SSCaja(const TunaSSRaw& r, const PlayerView& p, uint32_t in, uint32_t out, 
 
 // Mantener derecha y pulsar una tecla. Ninguna de las dos se filtra al juego.
 constexpr uint32_t ssLT = 1u<<29, ssRT = 1u<<30;
-uint32_t SSOverride(uint32_t keys, uint32_t down) {
+// Órdenes de la distribución dolphin que no son una tecla de la clásica.
+constexpr uint32_t ssOne = 1u<<27, ssSpin = 1u<<28, ssReset = 1u<<31;
+uint32_t SSOverride(uint32_t keys, uint32_t down, uint32_t ms) {
     n.consumed &= keys;
-    if ((keys & kTunaSSRight) && !(n.consumed & kTunaSSRight)) {
+    if (down & kTunaSSRight) n.rightMs = ms;
+    // Un cuarto de segundo antes de la segunda tecla: un roce no debe cambiar el modo.
+    if ((keys & kTunaSSRight) && !(n.consumed & kTunaSSRight) && ms-n.rightMs >= 250) {
         struct Pair { uint32_t key; Mode mode; };
         static constexpr Pair modes[] = {
             {kTunaSSSouth,Mode::Auto}, {kTunaSSEast,Mode::Bomb}, {kTunaSSWest,Mode::Bird},
@@ -316,13 +364,100 @@ uint32_t SSOverride(uint32_t keys, uint32_t down) {
             break;
         }
     }
+    // Con el depurador, L3 y R3 son suyos: → + ↓ abre la alforja y → + ↑ recentra.
+    if (BiznagaControles() == 2 && (keys & kTunaSSRight) && !(n.consumed & (kTunaSSUp|kTunaSSDown)) && ms-n.rightMs >= 250) {
+        if (down & kTunaSSDown) n.pouch = true, n.consumed |= kTunaSSRight | kTunaSSDown;
+        else if (down & kTunaSSUp) n.recenter = true, n.consumed |= kTunaSSRight | kTunaSSUp;
+    }
+    if (!(keys & kTunaSSDown)) n.pouch = false;
     return keys & ~n.consumed;
+}
+
+// ---- Distribución dolphin ----
+// L3 + R3 es el salto de dibujo. Cada clic espera 120 ms por si llega el otro: juntos no
+// hacen nada más en el juego. Un toque más corto sale igual, al soltarlo.
+constexpr uint32_t kClickMs = 120;
+uint32_t SSClicks(uint32_t keys, uint32_t ms) {
+    auto edge = [&](NaturalState::Click& c, uint32_t bit) {
+        const bool now = keys & bit;
+        if (now && !c.down) c.ms = ms, c.wait = true, c.on = false;
+        c.down = now;
+    };
+    edge(n.l3,kTunaSSLStick);
+    edge(n.r3,kTunaSSRStick);
+    const uint32_t gap = n.l3.ms > n.r3.ms ? n.l3.ms-n.r3.ms : n.r3.ms-n.l3.ms;
+    if (n.l3.wait && n.r3.wait && n.l3.down && n.r3.down && gap < kClickMs) n.chord = true;
+    keys &= ~(kTunaSSLStick|kTunaSSRStick);
+    if (n.chord) {
+        n.l3.wait = n.r3.wait = n.l3.on = n.r3.on = false;
+        if (!n.l3.down && !n.r3.down) n.chord = false;
+        return keys;
+    }
+    auto out = [&](NaturalState::Click& c, uint32_t bit) {
+        if (c.wait && c.down && ms-c.ms >= kClickMs) c.wait = false, c.on = true;
+        if (!c.down) { if (c.wait) c.tap = 2; c.wait = c.on = false; }
+        if (c.on || c.tap > 0) keys |= bit;
+        if (c.tap > 0) --c.tap;
+    };
+    out(n.l3,kTunaSSLStick);
+    out(n.r3,kTunaSSRStick);
+    return keys;
+}
+// De la tecla física a la función, con los nombres de la clásica: L1 = Z, X = C, R1 = agitar
+// el Nunchuk, Start = +, Select = −, R3 = estocada (o centrar en menús y miras). Así el
+// resto del archivo es el mismo para las dos.
+uint32_t SSDolphin(uint32_t k, Mode mode) {
+    uint32_t o = k & (kTunaSSSouth|kTunaSSEast|kTunaSSGuide|kTunaSSUp|kTunaSSDown|kTunaSSRight|ssRT);
+    if (k & kTunaSSStart) o |= ssOne;
+    if (k & kTunaSSBack) o |= kTunaSSStart;
+    if (k & kTunaSSLStick) o |= kTunaSSBack;
+    if ((k & kTunaSSLeft) && !n.leftB) o |= kTunaSSLeft;
+    if (mode == Mode::Lock)   // cerraduras: las teclas de siempre, y L2 también es Z
+        return o | (k & (kTunaSSLShoulder|kTunaSSRShoulder|kTunaSSWest|kTunaSSNorth)) | (k & ssLT ? kTunaSSNorth : 0u);
+    if (k & ssLT) o |= kTunaSSLShoulder;
+    if (k & kTunaSSLShoulder) o |= kTunaSSWest;
+    if (k & kTunaSSNorth) o |= kTunaSSRShoulder;
+    switch (mode) {
+    case Mode::Menu:
+        o = (o & ~kTunaSSRShoulder) | (k & (kTunaSSRShoulder|kTunaSSRStick));
+        break;
+    case Mode::Aim:
+    case Mode::Boat:
+        o |= k & kTunaSSRStick;
+        break;
+    case Mode::Foot:
+    case Mode::Gesture:
+    case Mode::Pull:
+        if (k & kTunaSSWest) o |= kTunaSSRStick;
+        if (k & kTunaSSRShoulder) o |= ssSpin;
+        break;
+    default: break;
+    }
+    return o;
+}
+// Al perder el foco o el mando: nada a medias, y lo que siga apretado no cuenta como nuevo.
+void SSSoltar(uint32_t keys) {
+    g.sw = {};
+    n.queued = n.sky = n.high = n.own = n.lit = n.strike = n.spent = n.armed = false;
+    n.leftB = n.pouch = n.recenter = n.chord = false;
+    n.shake = n.pulse = n.upT = n.hold0 = 0;
+    n.spinMs = n.vertMs = 0;
+    n.l3 = n.r3 = {};
+    n.gate = true;
+    n.menu.blocked = true;
+    n.menu.clock = false;
+    n.consumed = keys;
 }
 
 uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fsAcc, bool files = false) {
     SSWatch(p);
     const float walkX = r.lx, walkY = r.ly;
-    const uint32_t raw = r.buttons | (r.lt>.5f ? ssLT:0) | (r.rt>.5f ? ssRT:0);
+    const bool dol = BiznagaControles() == 2;
+    uint32_t raw = (r.buttons & 0x7fffu) | (r.lt>.5f ? ssLT:0) | (r.rt>.5f ? ssRT:0);
+    if (dol) {
+        if (r.buttons & ssReset) SSSoltar(raw);
+        raw = SSClicks(raw,r.ms);
+    }
     if (p.ptr != n.player) { n.forced = Mode::Auto; n.harp = false; n.panel = 0; }
     const bool rightTap = !files && (n.prev & kTunaSSRight) && !(raw & kTunaSSRight);
     if (files) {
@@ -331,19 +466,39 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         n.panel = 0;
         n.consumed &= raw & ssRT;
     }
-    const uint32_t b = files ? raw : SSOverride(raw, raw & ~g.prevRaw);
+    uint32_t b = files ? raw : SSOverride(raw, raw & ~g.prevRaw, r.ms);
     g.prevRaw = raw;
-    const uint32_t down = b & ~n.prev;
+    uint32_t down = b & ~n.prev;
     n.prev = b;
-    const bool rt = b & ssRT, cancel = b & (kTunaSSEast|ssLT);
+    bool rt = b & ssRT;
     const bool quit = (b & (kTunaSSStart|kTunaSSBack)) == (kTunaSSStart|kTunaSSBack);
     Mode mode = DetectMode(p);
+    if (dol) {
+        // A pie, ← es otra B: deja libre el pulgar derecho para elegir en la rueda.
+        if (down & kTunaSSLeft)
+            n.leftB = !files && !n.panel && (n.forced == Mode::Auto || n.forced == Mode::Foot) &&
+                      (mode == Mode::Foot || mode == Mode::Wheel);
+        if (!(b & kTunaSSLeft)) n.leftB = false;
+    }
+    const bool cancel = b & (dol ? kTunaSSEast : kTunaSSEast|ssLT) || n.leftB;
+    // Vuelo y agua se reconocen solos: forzados con Link a pie, el stick izquierdo movería
+    // la espada y el derecho nada. Y «a pie» forzado estorba en lo que sí se reconoce.
+    const bool wrong = p.ptr && (((n.forced == Mode::Bird || n.forced == Mode::Swim) && mode == Mode::Foot) ||
+        (n.forced == Mode::Foot && (mode == Mode::Bird || mode == Mode::Fall || mode == Mode::Swim || mode == Mode::Cart ||
+                                    mode == Mode::Boat || mode == Mode::Rope || mode == Mode::Beetle)));
+    n.wrongT = wrong ? n.wrongT+1 : 0;
+    if (n.wrongT > 30) {
+        std::fprintf(stderr,"[ss-pad] el modo elegido a mano no cuadra con Link (accion=%x): vuelve a automático\n",p.action);
+        n.forced = Mode::Auto;
+        n.wrongT = 0;
+    }
     // El actor puede seguir a pie durante una pausa. Recordar el botón que la abrió.
     const bool shortcuts = (mode == Mode::Foot && !n.panel && n.forced == Mode::Auto)
         || n.forced == Mode::Foot;
     const bool leftKey = shortcuts || n.panel == kW1;
     const bool rightKey = shortcuts || n.panel == kW2;
-    const uint32_t panelKey = (down & kTunaSSStart) ? kWPlus :
+    const uint32_t panelKey = dol ? (down & kTunaSSBack) ? kWPlus : (down & kTunaSSStart) ? kW1 : rightTap ? kW2 : 0 :
+                              (down & kTunaSSStart) ? kWPlus :
                               (down & kTunaSSLeft) ? kW1 : rightTap ? kW2 : 0;
     if (cancel || quit || (mode != Mode::Foot && mode != Mode::Menu)) n.panel = 0;
     else if ((shortcuts || n.panel) && panelKey && n.forced == Mode::Auto && (!n.panel || panelKey == n.panel))
@@ -354,6 +509,15 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
     if (n.harp) mode = Mode::Harp;
     if (n.forced != Mode::Auto && mode != Mode::Wheel) mode = n.forced;
     if (quit) mode = Mode::Menu;
+    if (dol && !files) {
+        // Las pulsaciones se cuentan con la tecla física: al cambiar de modo, una tecla
+        // sostenida cambia de función pero no vale como recién pulsada.
+        b = SSDolphin(b,mode);
+        down = SSDolphin(down,mode);
+        if (n.pouch) b |= kTunaSSBack;
+        if (n.recenter && (mode == Mode::Menu || mode == Mode::Aim || mode == Mode::Boat)) down |= kTunaSSRStick;
+        n.recenter = false;
+    }
 
     float lift = 0;   // aceleración hacia el techo, en g
     float x = r.rx*g.invX, y = r.ry*g.invY, lx = r.lx, ly = r.ly;
@@ -372,12 +536,25 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
                            (mode == Mode::Foot || mode == Mode::Gesture);
         // No generar velocidad angular artificial al pasar de un modo a otro.
         n.neutral = !center && (n.mode == Mode::Wheel || n.mode == Mode::Foot || n.mode == Mode::Gesture);
-        g.pitch = aloft ? 1.5f : 0;
-        g.yaw = 0;
+        // En dolphin la espada vuelve al frente poco a poco: el salto desde el sector de una
+        // rueda o desde el puntero le parecía un corte al juego.
+        if (!dol || (mode != Mode::Foot && mode != Mode::Gesture) || aloft) {
+            g.pitch = aloft ? 1.5f : 0;
+            g.yaw = 0;
+        }
         g.roll = 0;
         n.armed = center;
         n.posture = n.queued = n.cannon = false;
         n.high = aloft;
+        if (dol) {
+            // Ni el stick desviado ni R2 sostenido de lo anterior hacen nada en lo nuevo.
+            n.gate = !center && !aloft && mode != Mode::Menu && mode != Mode::Wheel && mode != Mode::Pull;
+            if (rt && !(down & ssRT) && !aloft && mode != Mode::Pull) n.consumed |= ssRT, rt = false;
+            n.spinMs = n.vertMs = 0;
+            n.hold0 = 0;
+        }
+        n.sky = n.own = n.lit = n.strike = n.spent = false;
+        n.upT = 0;
         if (n.tug) std::fprintf(stderr,"[ss-pad] fin de la escena de la espada, paso %d (accion=%x)\n",n.tug,p.action);
         n.tug = 0;
         n.out = n.loose = n.grab = false;
@@ -393,6 +570,8 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         }
         g.sw = {};
     }
+    if (center) n.gate = false;
+    if (n.gate) x = y = 0;
     const float yaw = g.yaw, pitch = g.pitch, roll = g.roll;
     uint32_t hold = 0;
     if (b & kTunaSSSouth) hold |= kWA;
@@ -404,7 +583,8 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
     if (b & kTunaSSGuide) hold |= kWHome;
     if (b & kTunaSSUp) hold |= kWUp;
     if (b & kTunaSSDown) hold |= kWDown;
-    if (b & kTunaSSLeft) hold |= leftKey ? kW1:kWLeft;
+    if (b & kTunaSSLeft) hold |= leftKey && !dol ? kW1:kWLeft;
+    if (b & ssOne) hold |= kW1;
     if (files && (b & kTunaSSRight)) hold |= kWRight;
     if (rightTap) hold |= rightKey ? kW2:kWRight;
     if (quit) hold = 0;
@@ -430,7 +610,17 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         aim();
         break;
     case Mode::Wheel:
-        if (p.state & (1u<<23)) { x = lx; y = ly; r.lx = r.ly = 0; }
+        if (p.state & (1u<<23)) {
+            // Rastreo: el izquierdo, y en dolphin también el derecho si se mueve.
+            if (!dol || x*x+y*y <= .04f) { x = lx; y = ly; }
+            r.lx = r.ly = 0;
+        }
+        if (dol) {
+            // Al soltar, el pulgar vuelve al centro a la vez: que no cambie el sector.
+            const bool held = hold & (kWB|kWC|kWMinus);
+            if (held) n.hold0 = 8;
+            else if (n.hold0 > 0) { --n.hold0; x = y = 0; }
+        }
         if (x*x+y*y > .04f) { g.yaw = -.59f*x; g.pitch = .445f*y; }
         break;
     case Mode::Bird:
@@ -444,6 +634,7 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
                 const auto* s = std::getenv("TUNA_SS_PELICARO");
                 return s && std::strcmp(s,"normal") == 0;
             }();
+            if (dol) lx = x, ly = y;
             if (!same) lx = -lx;
         }
         steer();
@@ -451,6 +642,7 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
     case Mode::Fall:
     case Mode::Beetle:
     case Mode::Swim:
+        if (dol && mode == Mode::Swim) lx = x, ly = y;
         steer();
         if (mode == Mode::Swim && (down & kTunaSSRShoulder)) n.shake = 4;
         if (rt && mode == Mode::Beetle) hold |= kWA;
@@ -496,9 +688,9 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         if (n.tug > kTugUp + 8 && !up) {
             n.loose = true;
             // En alto y con el stick suelto: abajo o Y es el tajo que la descarga.
-            if (y < -.5f || (down & kTunaSSNorth)) {
+            if (y < -.5f || (down & kTunaSSNorth) || (dol && (down & kTunaSSRStick))) {
                 n.tug = 0;
-                StartSwing(0,-1,false,false);
+                SSCut(0,-1);
                 break;
             }
         }
@@ -569,14 +761,72 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         const bool foot = mode == Mode::Foot;
         if (foot && (down & kTunaSSRShoulder)) n.shake = 4;
         const bool blocked = (b & (kTunaSSStart|kTunaSSBack|kTunaSSWest)) || cancel;
+        if (!g.sw.len) n.strike = false;
+        if (center) n.spent = false;
+        if (n.strike && !blocked) break;
+        // Rayo celestial: R2 solo, o el stick sostenido arriba, alzan la espada y la dejan
+        // quieta. El juego enciende un bit de estado al cargarla (20; 22 con rayo eléctrico)
+        // y sigue cargada aunque se suelte todo. Entonces cualquier golpe del stick la dispara.
+        const bool lit = (p.state & ((1u<<20)|(1u<<22))) != 0;
+        const bool up = y > .7f && std::fabs(x) < .35f;
+        n.upT = up && !g.sw.len && !blocked && !(dol && n.spent) ? n.upT+1 : 0;
+        if (!rt || blocked) n.sky = false;
+        else if (!n.posture) n.sky = center || up;
+        else if (!center && !up && !lit && !n.spent) n.sky = false;
+        if (n.high && lit && !blocked) {
+            if (!n.lit) std::fprintf(stderr,"[ss-pad] rayo celestial cargado a los %u ms\n",n.own ? r.ms-n.raiseMs : 0);
+            n.lit = true;
+            const bool thrust = down & kTunaSSRStick;
+            const bool drop = y < -.5f || (down & (kTunaSSNorth|kTunaSSLStick|ssSpin));
+            if (flick || thrust || drop) {
+                const float a = std::round(std::atan2(y,x)*4/kPi)*kPi/4;
+                float mx = -std::cos(a), my = std::sin(a);
+                if (my > .3f || !flick) { mx = 0; my = -1; }   // ya está arriba: el tajo baja
+                std::fprintf(stderr,"[ss-pad] rayo celestial: tajo\n");
+                if (thrust) StartSwing(mx,my,true,false); else SSCut(mx,my);
+                n.strike = n.spent = true;
+                n.high = n.lit = n.queued = n.armed = false;
+                n.posture = rt;
+                n.watch = 20;
+                n.attack = p.attack;
+                break;
+            }
+        }
+        if (!blocked && ((n.sky && !n.spent) || n.upT >= 6)) {
+            n.posture = rt;
+            n.queued = false;
+            if (!lit) n.armed = center;
+            if (p.action == 0x6d) break;                 // que acabe el golpe anterior
+            if (!n.high) {
+                n.high = n.own = true;
+                n.lit = false;
+                n.raiseMs = r.ms;
+                if (++n.lines <= 400) std::fprintf(stderr,"[ss-pad] espada al cielo: accion=%x estado=%08x flags=%08x\n",p.action,p.state,p.flags);
+                if (foot && (p.state & 4)) {             // envainada: un golpe la saca
+                    SSCut(0,1);
+                    n.strike = true;
+                    break;
+                }
+            }
+            // Despacio, para que no cuente como un golpe hacia arriba.
+            g.sw = {};
+            g.pitch += Clamp(1.5f-g.pitch,-.12f,.12f);
+            g.yaw = Approach(g.yaw,0,.2f);
+            break;
+        }
+        if (n.high && !lit && (n.own || n.lit)) {
+            if (n.own && !n.lit && ++n.lines <= 400)
+                std::fprintf(stderr,"[ss-pad] espada abajo sin cargar, %u ms: accion=%x estado=%08x flags=%08x\n",r.ms-n.raiseMs,p.action,p.state,p.flags);
+            n.high = n.own = n.lit = false;
+        }
         if (n.posture && !rt) {
             n.posture = false;
             n.armed = center;
-            n.high = (p.state & (1u<<20)) != 0;
         }
         if (rt || blocked) {
             n.armed = center;
             n.queued = false;
+            n.spinMs = n.vertMs = 0;
             g.sw = {};
             if (rt && !blocked) {
                 n.posture = true;
@@ -590,29 +840,56 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         }
         n.posture = false;
         const bool stick = foot && (down & kTunaSSRStick);
-        if (foot && (b & kTunaSSRStick)) n.armed = false;
-        const bool left = foot && (down & kTunaSSLStick);
-        const bool finish = left && (hold & kWZ);
-        const bool spin = foot && ((down & kTunaSSNorth) || left);
-        if ((flick && !(foot && (b & kTunaSSRStick))) || stick || spin) {
-            const float a = std::round(std::atan2(y,x)*4/kPi)*kPi/4;
+        if (foot && (b & kTunaSSRStick) && !dol) n.armed = false;
+        bool left = foot && (down & kTunaSSLStick), spin = foot && ((down & kTunaSSNorth) || left);
+        bool cut = flick && !(foot && !dol && (b & kTunaSSRStick));
+        float cutX = x, cutY = y;
+        if (dol && foot) {
+            // R1 y el stick llegan casi a la vez y en cualquier orden. Un golpe arriba o
+            // abajo espera una muestra a R1, y R1 espera 40 ms al stick. Sale una sola cosa:
+            // remate, giro o corte, por ese orden.
+            const uint32_t now = r.ms ? r.ms : 1;
+            const bool vert = std::fabs(y) > .5f && std::fabs(y) > 1.5f*std::fabs(x);
+            if (down & ssSpin) n.spinMs = now;
+            if (cut && vert && !n.spinMs) { n.vertMs = now; n.vertY = y; cut = false; }
+            if (n.spinMs) {
+                if (vert) n.vertMs = now, n.vertY = y;
+                cut = false;
+                if (now-n.spinMs >= 40 || (n.vertMs && (hold & kWZ))) {
+                    spin = true;
+                    left = n.vertMs != 0;
+                    n.spinMs = n.vertMs = 0;
+                    n.armed = false;
+                    n.spent = !center;
+                }
+            } else if (n.vertMs && now-n.vertMs >= 25) {
+                cut = true;
+                cutX = 0; cutY = n.vertY;
+                n.vertMs = 0;
+            }
+            if (stick) { cut = false; n.vertMs = 0; if (!center) n.armed = false; }
+        }
+        const bool finish = left && (hold & kWZ) && !(dol && n.vertY > 0);
+        if (cut || stick || spin) {
+            const float a = std::round(std::atan2(cutY,cutX)*4/kPi)*kPi/4;
             n.pending = {spin ? (left ? 0.f:1.f) : -std::cos(a), spin ? (left ? -1.f:0.f):std::sin(a),
-                         stick || finish, spin, r.ms};
+                         (stick && !(dol && spin)) || finish, spin, r.ms};
             n.high = false;
             n.queued = true;
         }
         if (n.queued && !g.sw.len) {
             const auto& q = n.pending;
             if (r.ms-q.ms <= 180) {
-                StartSwing(q.x,q.y,q.thrust,q.both);
+                if (q.thrust || q.both) StartSwing(q.x,q.y,q.thrust,q.both); else SSCut(q.x,q.y);
                 n.watch = 20;
                 n.attack = p.attack;
             }
             n.queued = false;
         }
         if (!g.sw.len && !n.high) {
-            g.yaw = Approach(g.yaw,0,.25f);
-            g.pitch = Approach(g.pitch,0,.25f);
+            // Volver despacio: de golpe, el juego lo toma por otro corte al revés.
+            g.yaw -= Clamp(g.yaw*.25f,-.15f,.15f);
+            g.pitch -= Clamp(g.pitch*.25f,-.15f,.15f);
         }
         break;
     }
@@ -628,6 +905,12 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         auto& s = g.sw;
         const float amp = s.frame < 2 ? 4.f : s.frame < 4 ? -4.5f:0.f;
         if (s.stab) a.z = amp;
+        else if (!s.spin && !SSOldCut()) {
+            const float k = s.yaw0;
+            g.yaw = Approach(g.yaw,s.yaw1,k);
+            g.pitch = Approach(g.pitch,s.pitch1,k);
+            rot = {-(g.pitch-pitch)/(2*kPi*kDt),(g.yaw-yaw)/(2*kPi*kDt),0};
+        }
         else {
             const float t = (s.frame+1.f)/s.len;
             g.yaw = Approach(s.yaw0,s.yaw1,t);

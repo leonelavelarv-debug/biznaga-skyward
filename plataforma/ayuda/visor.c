@@ -100,9 +100,14 @@ static int visor(void) {
     if (!ren || RenderSetLogicalSize(ren,640,480)<0) goto fin;
     const char *layout=getenv("TUNA_PAD_LAYOUT");
     const int aceptar=layout && !strcmp(layout,"xbox") ? 0 : 1;
+    // Las láminas del esquema en uso: dolphin (6 a 10) salvo que se haya pedido otro.
+    const char *esquema=getenv("BIZNAGA_CONTROLES"), *espada=getenv("TUNA_SS_ESPADA");
+    int base=5;
+    if (esquema && !strcmp(esquema,"clasico")) base=0;
+    else if (!(esquema && !strcmp(esquema,"dolphin")) && espada && (!strcmp(espada,"stick")||!strcmp(espada,"botones"))) base=0;
     for (int i=0;i<PAGINAS;i++) {
         char path[48];
-        snprintf(path,sizeof path,"ayuda-mpls/pagina-%d.bmp",i==0 && !aceptar ? 5 : i+1);
+        snprintf(path,sizeof path,"ayuda-mpls/pagina-%d.bmp",base+(i==0 && !aceptar ? 5 : i+1));
         void *rw=RWFromFile(path,"rb");
         if (!rw) goto fin;
         void *s=LoadBMP_RW(rw,1);

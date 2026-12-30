@@ -72,7 +72,7 @@ printf '%s\n' "$JUEGO" > "$GAMEDIR/UserData/disco.txt"
 bash "$GAMEDIR/configurar.sh" "$GAMEDIR" "$DATA" || falla "No pude escribir UserData/Config.toml (¿tarjeta llena?)."
 
 export TUNA_GAMEDIR="$GAMEDIR" TUNA_CACHE="$GAMEDIR/cache"
-export TUNA_SS_ESPADA=natural
+unset BIZNAGA_CONTROLES TUNA_SS_ESPADA TUNA_PAD_LAYOUT
 if [ -f "$GAMEDIR/env.txt" ]; then
   while IFS= read -r l || [ -n "$l" ]; do
     l="${l%$'\r'}"
@@ -81,6 +81,12 @@ if [ -f "$GAMEDIR/env.txt" ]; then
     else echo "env.txt: línea ignorada: $l"; fi
   done < "$GAMEDIR/env.txt"
 fi
+# Controles: la regla completa está en el ejecutable, que la anota en este registro.
+# Aquí solo hace falta saber si es el perfil natural (dolphin o clasico) por las letras.
+case "${BIZNAGA_CONTROLES:-}" in
+  dolphin|clasico) export TUNA_SS_ESPADA=natural ;;
+  *) case "${TUNA_SS_ESPADA:-}" in stick|botones) ;; *) export TUNA_SS_ESPADA=natural ;; esac ;;
+esac
 # Letras físicas del mando
 layout="${TUNA_PAD_LAYOUT:-}"
 [ -z "$layout" ] && [ -f layout.txt ] && layout="$(tr -d '\r\n' < layout.txt)"

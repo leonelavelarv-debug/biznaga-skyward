@@ -18,8 +18,28 @@ PAGES = [
       ('Depuración','Desactívala para jugar con esos clics.'),('Salir','Mantén Select y Start para ir a KNULLI.')])
 ]
 
+# Distribución dolphin (la predeterminada): páginas 6 a 9, y 10 con las letras Xbox.
+DOLPHIN = [
+    ('Perfil Nintendo', 'MotionPlus es virtual. Usa los botones de la consola.',
+     [('A · derecha','Confirma. Mantén A para correr.'),('B · abajo','Cancela. Mantén: rueda de objetos.'),
+      ('X · arriba','Estocada hacia delante.'),('Y · izquierda','Escudo. Corriendo, voltereta.')]),
+    ('La espada', 'El stick derecho corta hacia donde lo mueves.',
+     [('R2','Mantén para el rayo. Si brilla, da un corte.'),('R1','Giro. Con el stick arriba o abajo, vertical.'),
+      ('L2','Fija un objetivo o centra la cámara.'),('L2+R1+abajo','Remate del enemigo caído.')]),
+    ('Objetos y mapa', 'Elige con el stick derecho y suelta el botón.',
+     [('← o B','Mantén para la rueda de objetos.'),('L3','Mantén para la alforja.'),
+      ('L1','Vista y rastreo.'),('Start / Select','Inventario / mapa.')]),
+    ('Menús, vuelo y salida', 'Al cerrar la ayuda, el juego arranca en el título.',
+     [('Menús','Stick derecho. R1 afina, R3 centra.'),('Pelícaro','Stick derecho. A aletea, B frena.'),
+      ('L3 y R3','Son los clics. Juntos: salto de dibujo.'),('Salir','Mantén Select y Start para ir a KNULLI.')])
+]
+
 def generar(dest):
     dest.mkdir(parents=True,exist_ok=True)
+    laminas(dest,PAGES,0)
+    laminas(dest,DOLPHIN,5)
+
+def laminas(dest,PAGES,base):
     xbox=('Perfil Xbox', PAGES[0][1], list(zip(['A · abajo','B · derecha','X · izquierda','Y · arriba'],
                                                    [r[1] for r in PAGES[0][2]])))
     for num,(titulo,sub,items) in enumerate(PAGES+[xbox],1):
@@ -45,7 +65,7 @@ def generar(dest):
         text(25,425,'B   Volver al título',17,'#ffcf7a',True)
         text(241,425,'Cruceta   Anterior / siguiente',16)
         text(526,425,'A   Volver' if num==4 else 'A   Seguir',17,mint,True,94)
-        im.resize((640,480),getattr(Image,'Resampling',Image).LANCZOS).quantize(128).save(dest/f'pagina-{num}.bmp')
+        im.resize((640,480),getattr(Image,'Resampling',Image).LANCZOS).quantize(128).save(dest/f'pagina-{base+num}.bmp')
 
 if __name__=='__main__':
     generar(Path(sys.argv[1]))
