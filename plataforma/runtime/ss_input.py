@@ -297,7 +297,7 @@ void InitLocked() {
     const char* iy = std::getenv("TUNA_SS_INVERTIR_Y");
     g.invX = (ix && std::strcmp(ix, "1") == 0) ? -1.0f : 1.0f;
     g.invY = (iy && std::strcmp(iy, "1") == 0) ? -1.0f : 1.0f;
-    std::fprintf(stderr, "[tuna-ss] Wii Remote virtual (MotionPlus + Nunchuk) en el canal 1; mando 0.2.19; espada: %s\n",
+    std::fprintf(stderr, "[tuna-ss] Wii Remote virtual (MotionPlus + Nunchuk) en el canal 1; mando 0.2.20; espada: %s\n",
                  g.modo == Espada::Natural ? "natural v2" : g.modo == Espada::Stick ? "stick derecho (soltar = golpe)" : "R2 + cruceta / R2 + A");
     std::fprintf(stderr, "[ss-pad] controles=%s origen=%s layout=%s\n", e.nombre, e.origen,
                  TunaSS_LayoutNintendo() ? "nintendo" : "xbox");

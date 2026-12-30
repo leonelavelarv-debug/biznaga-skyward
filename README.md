@@ -7,7 +7,7 @@ cero para su Mali-G31.
 No contiene código, datos ni imágenes de Nintendo. Todo sale de tu propio
 disco, en tu PC, y ahí se queda.
 
-## Estado (0.2.19)
+## Estado (0.2.20)
 
 | Parte | Estado |
 |---|---|
@@ -21,7 +21,7 @@ disco, en tu PC, y ahí se queda.
 | Espada de la piedra | Sale y se queda en alto; la partida siguió después (0.2.13) |
 | Rayo celestial | R2 sostenido, o el stick derecho sostenido arriba, y un golpe al brillar (0.2.15). Simulado en PC; falta la consola |
 | Sentido de los cortes | Hasta la 0.2.15 casi todos salían al revés del stick. Corregido en la 0.2.16; falta la consola |
-| Controles | Distribución dolphin por defecto (0.2.17): L2 fija, X estocada, Y escudo, R1 giro. `BIZNAGA_CONTROLES=clasico` vuelve a la anterior. 80 de 80 cortes y todas las combinaciones en `scripts/probar_mando.sh`; falta la consola |
+| Controles | Distribución dolphin por defecto (0.2.17): L2 fija, X estocada, Y escudo, R1 giro, cruceta ← o L3 alforja (−, 0.2.20). `BIZNAGA_CONTROLES=clasico` vuelve a la anterior. 80 de 80 cortes y todas las combinaciones en `scripts/probar_mando.sh`; falta la consola |
 | Fallos de un solo cuadro | Diagnóstico opcional, apagado por defecto (docs/GLITCH.md). Las capturas de la consola dieron con dos fallos, corregidos en la 0.2.19: la imagen rota al cambiar la escala interna y la banda gris al abrir el manto. Reproducidos y probados en PC; falta la consola |
 | Mapa (Start) sin terreno | El recuadro seguía con la textura de relleno. El registro de la 0.2.11 dice que Biznaga le pone la del terreno; falta confirmarlo en pantalla |
 | Lógica del juego, SOUP01 | La misma traducción que ya arranca en tuna-skyward |

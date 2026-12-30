@@ -136,7 +136,7 @@ struct NaturalState {
     uint32_t raiseMs = 0;
     // Distribución dolphin.
     bool gate = false;     // el stick derecho no cuenta hasta volver al centro
-    bool leftB = false;    // cruceta izquierda hace de B (rueda de objetos)
+    bool leftMinus = false;  // cruceta izquierda hace de − (alforja), como L3
     bool pouch = false;    // → + ↓: alforja sin L3
     bool recenter = false; // → + ↑: recentrar sin R3
     uint32_t spinMs = 0;   // R1 pulsado, a la espera de saber qué giro es
@@ -411,7 +411,7 @@ uint32_t SSDolphin(uint32_t k, Mode mode) {
     if (k & kTunaSSStart) o |= ssOne;
     if (k & kTunaSSBack) o |= kTunaSSStart;
     if (k & kTunaSSLStick) o |= kTunaSSBack;
-    if ((k & kTunaSSLeft) && !n.leftB) o |= kTunaSSLeft;
+    if ((k & kTunaSSLeft) && !n.leftMinus) o |= kTunaSSLeft;
     if (mode == Mode::Lock)   // cerraduras: las teclas de siempre, y L2 también es Z
         return o | (k & (kTunaSSLShoulder|kTunaSSRShoulder|kTunaSSWest|kTunaSSNorth)) | (k & ssLT ? kTunaSSNorth : 0u);
     if (k & ssLT) o |= kTunaSSLShoulder;
@@ -439,7 +439,7 @@ uint32_t SSDolphin(uint32_t k, Mode mode) {
 void SSSoltar(uint32_t keys) {
     g.sw = {};
     n.queued = n.sky = n.high = n.own = n.lit = n.strike = n.spent = n.armed = false;
-    n.leftB = n.pouch = n.recenter = n.chord = false;
+    n.leftMinus = n.pouch = n.recenter = n.chord = false;
     n.shake = n.pulse = n.upT = n.hold0 = 0;
     n.spinMs = n.vertMs = 0;
     n.l3 = n.r3 = {};
@@ -474,13 +474,13 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
     const bool quit = (b & (kTunaSSStart|kTunaSSBack)) == (kTunaSSStart|kTunaSSBack);
     Mode mode = DetectMode(p);
     if (dol) {
-        // A pie, ← es otra B: deja libre el pulgar derecho para elegir en la rueda.
+        // A pie, ← es otro −: abre la alforja sin apretar el stick. Con la rueda de B abierta, no.
         if (down & kTunaSSLeft)
-            n.leftB = !files && !n.panel && (n.forced == Mode::Auto || n.forced == Mode::Foot) &&
+            n.leftMinus = !files && !n.panel && !(b & kTunaSSEast) && (n.forced == Mode::Auto || n.forced == Mode::Foot) &&
                       (mode == Mode::Foot || mode == Mode::Wheel);
-        if (!(b & kTunaSSLeft)) n.leftB = false;
+        if (!(b & kTunaSSLeft)) n.leftMinus = false;
     }
-    const bool cancel = b & (dol ? kTunaSSEast : kTunaSSEast|ssLT) || n.leftB;
+    const bool cancel = b & (dol ? kTunaSSEast : kTunaSSEast|ssLT);
     // Vuelo y agua se reconocen solos: forzados con Link a pie, el stick izquierdo movería
     // la espada y el derecho nada. Y «a pie» forzado estorba en lo que sí se reconoce.
     const bool wrong = p.ptr && (((n.forced == Mode::Bird || n.forced == Mode::Swim) && mode == Mode::Foot) ||
@@ -514,7 +514,7 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         // sostenida cambia de función pero no vale como recién pulsada.
         b = SSDolphin(b,mode);
         down = SSDolphin(down,mode);
-        if (n.pouch) b |= kTunaSSBack;
+        if (n.pouch || n.leftMinus) b |= kTunaSSBack;
         if (n.recenter && (mode == Mode::Menu || mode == Mode::Aim || mode == Mode::Boat)) down |= kTunaSSRStick;
         n.recenter = false;
     }

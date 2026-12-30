@@ -27,7 +27,7 @@ DOLPHIN = [
      [('R2','Mantén para el rayo. Si brilla, da un corte.'),('R1','Giro. Con el stick arriba o abajo, vertical.'),
       ('L2','Fija un objetivo o centra la cámara.'),('L2+R1+abajo','Remate del enemigo caído.')]),
     ('Objetos y mapa', 'Elige con el stick derecho y suelta el botón.',
-     [('← o B','Mantén para la rueda de objetos.'),('L3','Mantén para la alforja.'),
+     [('B','Mantén para la rueda de objetos.'),('← o L3','Mantén para la alforja.'),
       ('L1','Vista y rastreo.'),('Start / Select','Inventario / mapa.')]),
     ('Menús, vuelo y salida', 'Al cerrar la ayuda, el juego arranca en el título.',
      [('Menús','Stick derecho. R1 afina, R3 centra.'),('Pelícaro','Stick derecho. A aletea, B frena.'),

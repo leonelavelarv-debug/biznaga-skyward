@@ -155,11 +155,11 @@ void dolphin() {
         tecla(L1, true); ms(100); OK(hold() == kWC); tecla(L1, false); ms(80);
         tecla(tB, true); ms(100); OK(hold() == kWB); tecla(tB, false); ms(80);
         tecla(tA, true); izq(0, 1); ms(100); OK(hold() == kWA && F(S + kFsStick + 4) > .9f); tecla(L2, true); ms(80); OK(hold() == (kWA | kWZ)); tecla(L2, false); tecla(tA, false); izq(0, 0); ms(80);
-        toque(IZQ, 200); ms(100); OK(v.pulsos[kWB] == 2 && !v.pulsos[kW1] && !v.pulsos[kWLeft]);
+        toque(IZQ, 200); ms(100); OK(v.pulsos[kWMinus] == 1 && v.pulsos[kWB] == 1 && !v.pulsos[kW1] && !v.pulsos[kWLeft]);
         tecla(L3, true); ms(250); OK(hold() == kWMinus); tecla(L3, false); ms(100); OK(!hold());
         toque(ABA); ms(80); OK(v.pulsos[kWDown] == 1); toque(R3, 200); ms(150);
         OK(!v.total() && !v.escudo);
-        toque(START); ms(80); OK(v.pulsos[kW1] == 1 && n.mode == Mode::Menu); toque(START); ms(80); OK(v.pulsos[kW1] == 2 && n.mode == Mode::Foot);
+        toque(START); ms(80); OK(v.pulsos[kW1] == 1 && n.mode == Mode::Menu); v = {}; tecla(IZQ, true); ms(200); OK(hold() == kWLeft && !v.pulsos[kWMinus]); tecla(IZQ, false); ms(80); v.pulsos[kW1] = 1; toque(START); ms(80); OK(v.pulsos[kW1] == 2 && n.mode == Mode::Foot);
         toque(SELECT); ms(80); OK(v.pulsos[kWPlus] == 1 && n.mode == Mode::Menu); toque(tB); ms(80); OK(n.mode == Mode::Foot);
         toque(DER, 80); ms(80); OK(v.pulsos[kW2] == 1); toque(DER, 80); ms(80); OK(v.pulsos[kW2] == 2);
     }
@@ -213,8 +213,10 @@ void dolphin() {
         v = {}; toque(tX); ms(100); OK(!v.total());
     }
     PARTE("ruedas") {
+        // ← con la rueda de B abierta no mete un − en medio.
+        tecla(tB, true); ms(160); estado(0x80); ms(60); v = {}; toque(IZQ, 200); ms(60); OK(!v.pulsos[kWMinus] && hold() == kWB); tecla(tB, false); estado(0); ms(300); v = {};
         for (Tecla t : {tB, IZQ, L3}) {
-            tecla(t, true); ms(160); estado(t == L3 ? 0x100 : 0x80); ms(60); OK(n.mode == Mode::Wheel); OK(hold() == uint32_t(t == L3 ? kWMinus : kWB));
+            tecla(t, true); ms(160); estado(t != tB ? 0x100 : 0x80); ms(60); OK(n.mode == Mode::Wheel); OK(hold() == uint32_t(t != tB ? kWMinus : kWB));
             der(-.7f, .7f); ms(150); const float y = g.yaw, p = g.pitch; OK(y > .3f && p > .2f); tecla(t, false); der(.3f, -.3f); ms(40); OK(g.yaw == y && g.pitch == p);
             der(-.9f, .3f); estado(0); v = {}; ms(900); OK(n.mode == Mode::Foot && !v.total()); der(0, 0); ms(300); flick(0); ms(500); OK(v.cortes[0] == 1 && v.total() == 1);
         }
@@ -293,6 +295,7 @@ void depurador() {
     PARTE("con el depurador, L3 y R3 son suyos") {
         tecla(L3, true); ms(300); OK(!hold()); tecla(L3, false); toque(R3, 200); ms(200); OK(!v.total() && !v.pulsos[kWMinus]);
         tecla(DER, true); ms(300); tecla(ABA, true); ms(100); OK(hold() == kWMinus); tecla(ABA, false); tecla(DER, false); ms(200);
+        tecla(IZQ, true); ms(200); OK(hold() == kWMinus); tecla(IZQ, false); ms(200); OK(!hold());
         estado(0x40000); ms(200); der(1, 0); ms(300); der(0, 0); ms(100); OK(g.yaw < -.05f); tecla(DER, true); ms(300); tecla(ARR, true); ms(100); OK(g.yaw == 0 && !hold()); tecla(ARR, false); tecla(DER, false); ms(100); OK(!v.pulsos[kW2] && !v.pulsos[kWUp]);
     }
 }

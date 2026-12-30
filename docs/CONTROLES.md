@@ -7,7 +7,7 @@ Desde la 0.2.17 el port arranca con la distribución **dolphin**, sin crear ni e
 | Stick izquierdo | Caminar. Con A, correr. |
 | Stick derecho | Un corte por golpe de stick, en ocho direcciones. Sostenido arriba, alza la espada. |
 | A | Acción, hablar, confirmar, correr, guardar la espada. |
-| B, o cruceta ← | Cancelar u objeto. Mantener abre la rueda: elige con el derecho y suelta. |
+| B | Cancelar u objeto. Mantener abre la rueda: elige con el derecho y suelta. |
 | X | Estocada, también al fijar objetivo. |
 | Y | Escudo; corriendo, voltereta. En el agua, impulso. |
 | L1 | C: vista en primera persona y rastreo. |
@@ -15,7 +15,7 @@ Desde la 0.2.17 el port arranca con la distribución **dolphin**, sin crear ni e
 | R1 | Giro horizontal. Con el derecho arriba o abajo, vertical. |
 | L2 + R1 + derecho abajo | Remate. |
 | R2 | Con el derecho quieto, alza la espada para el rayo. Con el derecho, mueve la espada libre, para círculos y acertijos. |
-| L3 sostenido | Alforja; elige con el derecho y suelta. |
+| Cruceta ← o L3, sostenido | Alforja (−); elige con el derecho y suelta. Hasta la 0.2.19, ← era otra B. En menús, ← sigue siendo izquierda. |
 | R3 | Centrar en menús y miras. |
 | Cruceta ↑ / ↓ | Lira / Fay. |
 | Toque de → | Ayuda del juego (2). |
@@ -29,7 +29,7 @@ Desde la 0.2.17 el port arranca con la distribución **dolphin**, sin crear ni e
 - **Sin cambios:** caída, escarabajo, vagón, barca, cuerdas, lira, bombas y pedestales se manejan como en la tabla de la clásica, con las letras de arriba. En cerraduras (→ + Y) siguen Y = Z, X = C y L1/R1 para girar; L2 también es Z.
 - **Entre modos.** Al salir de un menú, una rueda, una mira, el agua o el vuelo, el derecho no hace nada hasta volver al centro, y un R2 que ya venía apretado tampoco.
 - **Tiempos.** L3 y R3 esperan 120 ms por si llega el otro. R1 espera 40 ms al stick, y un corte arriba o abajo espera una lectura a R1; los otros seis cortes no esperan.
-- **Con `TUNA_DEBUG=1`** L3 y R3 son del depurador: la alforja es → + ↓ y centrar es → + ↑.
+- **Con `TUNA_DEBUG=1`** L3 y R3 son del depurador: la alforja es ← (o → + ↓) y centrar es → + ↑.
 
 ## Volver a los controles de antes
 
