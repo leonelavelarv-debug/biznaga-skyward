@@ -240,6 +240,28 @@ std::string usoCpu(double dt) {
     return o + b;
 }
 
+// Memoria del sistema y del juego, con el peor momento de la partida.
+std::string usoMemoria() {
+    auto campo = [](const char* ruta, const char* nombre) {
+        long kb = -1;
+        if (FILE* f = fopen(ruta, "r")) {
+            char l[160];
+            const size_t n = strlen(nombre);
+            while (kb < 0 && fgets(l, sizeof l, f))
+                if (!strncmp(l, nombre, n)) kb = atol(l + n);
+            fclose(f);
+        }
+        return kb < 0 ? -1 : kb / 1024;
+    };
+    static long minimo = 1 << 30;
+    const long libre = campo("/proc/meminfo", "MemAvailable:");
+    if (libre >= 0) minimo = std::min(minimo, libre);
+    char b[160];
+    snprintf(b, sizeof b, "memoria: %ld MB libres (mínimo %ld), el juego usa %ld (máximo %ld)", libre, libre < 0 ? -1 : minimo,
+             campo("/proc/self/status", "VmRSS:"), campo("/proc/self/status", "VmHWM:"));
+    return b;
+}
+
 // Brillo medio (0-255) de lo que se va a mostrar: una pantalla negra se nota
 // en el registro sin tener que verla. Unos pocos píxeles, cada diez segundos.
 int brillo() {
@@ -513,6 +535,10 @@ int tuna_host_init(const TunaHostConfig* c) {
     presentar(nullptr);
     SDL_GL_SwapWindow(ventana);
     registro("versión " BIZNAGA_VERSION);
+#ifdef BIZNAGA_VARIANTE
+    registro("variante de prueba: " BIZNAGA_VARIANTE);
+#endif
+    registro("páginas de memoria de %ld bytes", sysconf(_SC_PAGESIZE));
     registro("pantalla %dx%d, escala %s, vsync %s", anchoP, altoP, opcionTexto("BIZNAGA_ESCALA", "auto"), vsync ? "sí" : "no");
     iniciada = true;
     return 1;
@@ -718,6 +744,7 @@ int tuna_host_run(volatile int* done) {
             }
             if (const u32 v = thpCuadros.exchange(0)) registro("video: %.1f cuadros/s, %.1f ms cada uno", v / dt, double(thpNs.exchange(0)) * 1e-6 / v);
             registro("%s", usoCpu(dt).c_str());
+            registro("%s", usoMemoria().c_str());
             if (fallos.g) fallos.informe();
             perfilInforme(dt);
             luz = -1;
