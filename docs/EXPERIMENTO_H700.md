@@ -87,3 +87,74 @@ Revisión `189db8a` (0.2.0).
 
 Su comentario en `guest_gpu.h` coincide con lo medido aquí: estas consolas esperan a la memoria
 más de lo que calculan.
+
+## Resultados
+
+**Velocidad en la consola: sin medir.** Lo que sigue es el banco de `plataforma/pruebas/banco`:
+funciones inventadas con forma de juego, pasadas al estilo del traductor, con las ayudas y las
+opciones reales y ejecutadas en ARM64 emulado con una caché de código de 32 KB. Dice si el código
+es equivalente y más pequeño. No dice cuánto correrá el juego.
+
+| Banco | Funciones | Instrucciones | Fallos de L1 de código por mil | Código | Memoria final |
+|---|---|---|---|---|---|
+| Páginas fijas, 12 clases | 99 | −18 % | 62 → 36 | 409 → 171 KiB | igual (3 de 3) |
+| Páginas fijas, 60 clases | 483 | −18 % | 65 → 42 | 2031 → 846 KiB | igual (3 de 3) |
+| Páginas fijas, 90 clases | 723 | −18 % | 66 → 43 | 3045 → 1268 KiB | igual (3 de 3) |
+| Solo PGO, 90 clases | 723 | −8,5 % | 66 → 39 | 3045 → 2776 KiB | igual |
+| Páginas fijas y PGO, 90 clases | 723 | −20 % | 66 → 40 | 3045 → 1334 KiB | igual |
+
+El PGO se entrenó con otros datos y se guardó, combinó y usó con las herramientas de Clang 18,
+también en ARM64 emulado. **Al retomarlo hay que saber esto:** el juego termina con `_Exit`, que no
+guarda los contadores (hay que llamar a `__llvm_profile_write_file` al cerrar); la imagen de Docker
+no pide `libclang-rt-18-dev`, que trae el runtime de perfiles; y el código traducido se compila con
+`-w`, así que un perfil viejo no da ningún aviso.
+
+## Compilar y probar
+
+Opciones de **compilación** (cambian el ejecutable): `PAGINA4K`, `AISLADO`, `VARIANTE`, `CALIENTES`,
+`CALIENTES_OPT`. Opciones al **arrancar** (`env.experimento.txt` en la consola): `BIZNAGA_ESCALA`,
+`BIZNAGA_SALTO`, `BIZNAGA_SONDA`…
+
+```powershell
+cd C:\biznaga-skyward-h700-pgo
+wsl bash scripts/experimento.sh SOUE01
+powershell -ExecutionPolicy Bypass -File scripts\desplegar_exp.ps1
+```
+
+`experimento.sh` compila A (como la normal) y B, y compara lo que ocupan las 1000 funciones más
+usadas del juego de verdad. Es la primera prueba para refutar la idea: si B no baja al menos un
+10 %, avisa y no hace falta seguir. SOUP01 no entra: no tiene lista de funciones ni medidas.
+
+En la consola aparecen «Biznaga EXP A actual» y «Biznaga EXP B paginas 4K». Leen el disco de la
+instalación normal y usan una **copia** de la partida, que se restaura en cada arranque.
+
+### Sesión A/B
+
+1. En el juego normal, guarda en el sitio donde peor va.
+2. Arranca en este orden: A, B, B, A, A, B. En cada una carga la partida, quédate con la cámara
+   quieta **dos minutos** en el mismo sitio y sal con Select + Start.
+3. Arranca B una vez más y juega normal 15 minutos, con zonas distintas, combate, mapa y manto.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\desplegar_exp.ps1 -Traer C:\registros
+wsl bash -c "python3 plataforma/medir.py comparar /mnt/c/registros/0[1-6]-*.log"
+```
+
+El veredicto usa las reglas fijadas en `plataforma/medir.py` antes de medir B.
+
+### Volver atrás
+
+La instalación normal no cambia. `desplegar_exp.ps1 -Quitar` borra lo del experimento en la
+consola, y `wsl bash scripts/experimento.sh SOUE01 borrar`, sus volúmenes y salidas en la PC.
+
+## Pruebas
+
+`probar.sh`, `probar_mando.sh` y `probar_glitch.sh` pasan igual en `main` y en la rama. Nuevas:
+`probar_pagina4k.sh` (código ARM64 con y sin la opción), `probar_experimento.sh` (aislamiento, con
+Docker y consola simulados) y `plataforma/pruebas/prueba_medir.py` (el veredicto).
+
+En una máquina virtual que anuncia un procesador con AVX512-FP16 y no lo tiene, Mesa se cierra con
+«Illegal instruction», también en `main`: `GALLIUM_OVERRIDE_CPU_CAPS=avx`.
+
+**Sin hacer aquí:** la compilación ARM64 completa del juego y todo lo que pide la consola (velocidad,
+temperatura, memoria, imagen, sonido, controles, partidas y la prueba de 15 minutos).
