@@ -1,7 +1,11 @@
 # Experimento de velocidad en la RG35XX H
 
-Rama `experimental/h700-pgo`, desde `14373fb` (0.2.20). Nada de esto está activado en el
-ejecutable normal: `scripts/construir.sh` sin opciones nuevas compila lo mismo que antes.
+Rama `experimental/h700-pgo`, desde `14373fb` (0.2.20) y puesta al día con la 0.2.22.
+
+| Ronda | Cambio | Estado |
+|---|---|---|
+| 1 | Páginas de 4 KiB fijas | **PASA** en la consola: 13,3 → 17,4 pasos/s. Es lo normal desde la 0.2.22 |
+| 2 | Decimales compactos (`DECIMALES=1`) | En el banco, bien. **Sin medir en la consola**: apagado en el ejecutable normal |
 
 Cada dato lleva su origen: **[consola]** sale de un registro real, **[banco]** de código ARM64
 ejecutado en un emulador en la PC, **[estimación]** de un modelo. Solo la consola decide.
@@ -69,7 +73,67 @@ Límite de una rutina que ocupa la parte `p` del hilo que manda: `1/(1-p)`.
 | Paginación propia (`pager.c`) | 731 MB libres al arrancar [consola] | 0 | **Alto** | Alto | — | — | Descartado: sobra memoria |
 | Generador propio de ARM64 (`native.rs`, `tune.rs`) | — | Desconocido | **Alto**: cambio global del recompilador | Muy alto | — | — | No en esta ronda |
 | Páginas grandes para el código | TLB de código: 1,6 % [consola]; el núcleo no las ofrece | Máximo 1,6 % | Medio | — | — | — | Descartado |
-| Quitar el redondeo de subnormales de `PpcForceSingleValueInline` | Cinco instrucciones por operación | Desconocido | **Alto**: precisión de coma flotante | 0 | — | — | No se toca |
+| Quitar el redondeo de subnormales de `PpcForceSingleValueInline` | Cinco instrucciones por operación | Desconocido | **Alto** si cambiara un solo bit | 0 | — | — | Se dejó fuera de la ronda 1. En la 2 se vio que en ARM64 no cambia ningún bit |
+
+## Ronda 1: resultado en la consola [consola]
+
+Seis partidas automáticas (A B B A A B) en el mismo punto, 0.2.20, SOUE01, 900-1000 dibujos:
+
+| | A | B, páginas fijas | |
+|---|---|---|---|
+| Pasos/s | 13,3 | 17,4 | +30,8 % |
+| Imágenes/s | 6,7 | 8,7 | +29,9 % |
+| p95 entre pasos | 104 ms | 80 ms | −23 % |
+| Tiempo esperando código | 41 % | 34 % | |
+| Las 1000 funciones más usadas | 8082 KiB | 4664 KiB | −42 % |
+
+Par a par: +31,4, +29,6 y +29,5 %. A consigo misma varía 1,5 %. Jugando 14 minutos con B: mediana
+de 20,4 pasos/s (25,9 con 500-700 dibujos, 16,1 con más de 1200), 59 °C y 343 MB libres como mínimo.
+**Todavía no son 30.** Desde 17,4, cada paso debe costar un 42 % menos; desde 25,9, un 14 %.
+
+## Ronda 2: qué se eligió y qué no
+
+Con las páginas fijas, el hilo del juego sigue al 95 % y el código ocupa 5,5 veces lo que ocupaba en
+la Wii. De ahí salen los candidatos:
+
+| Candidato | Evidencia | Ahorro plausible | Riesgo | Decisión |
+|---|---|---|---|---|
+| Páginas fijas en **todas** las funciones | Las que no están en la lista gastan del 2,6 al 5 % [consola] | Como mucho un 2 % | Bajo, pero recompila las 77 000 funciones: horas | **Descartado**: no llega al 5 % |
+| **Decimales compactos** en las más usadas | Un `fmadds` ocupaba 260 bytes y usa 50 | [banco] −7 a −9 % de instrucciones, −20 % de código | **Medio-bajo**: mismos bits, comprobado; apagado por defecto | **Implementar y medir** |
+| Llamadas por puntero, eco, interrupciones | 2,3 %, 1,3 % y 1,7 % [consola] | 1-2 % cada una | Medio | Después, si hacen falta |
+| PGO | Ver ronda 1 | ~6 % [estimación] | Medio | Después: el perfil debe salir del código que gane |
+
+**Qué hace.** Para dar el mismo resultado que la Wii, WiiCompiled mete en cada operación decimal, en
+línea, lo que hace falta en casos que casi nunca se dan. `biznaga/include/biznaga_decimales.h` lo
+cambia solo en las funciones más usadas, sin tocar el runtime:
+
+- Multiplicador con más de 24 bits o empate de redondeo: se detecta y se llama a la función de siempre.
+- NaN en parejas: igual.
+- Subnormales al pasar a simple: la comprobación sobra. Existe porque x86 redondea antes de decidir si
+  un número es subnormal. La Wii decide antes, y ARM64 también, con el modo `FZ` que el runtime ya
+  pone y quita a la vez que el de la Wii (`MkwApplyHostNiMode`).
+- Guardar media pareja: ya es un simple y no hay nada que comprobar (`orden.py --decimales`).
+- `psq_l` y `psq_st` sin conversión: ocho bytes al revés. Los demás formatos, a WiiCompiled.
+- Lo que va a los registros de la GPU usa la misma llamada que antes.
+
+**Comprobado [banco].** Cada operación contra la original, en ARM64 emulado, con y sin el modo de
+subnormales, con valores al azar, empates, subnormales, infinitos y NaN: 164 millones de
+comparaciones con `-Os` y otras tantas con `-O2`, todas iguales. Siete errores puestos a propósito,
+los siete encontrados. Excepción anotada: con **dos** operandos NaN, el signo y los bits del NaN que
+gana dependen de cómo ordene el compilador, también en WiiCompiled; ahí se exige que los dos den NaN.
+
+| Banco, 90 clases, datos 7 / 11 / 16 | Páginas fijas | Más decimales | |
+|---|---|---|---|
+| Código | 1268 KiB | 1008 KiB | −20 % |
+| Instrucciones (millones) | 2,11 / 3,34 / 4,84 | 1,96 / 3,06 / 4,39 | −7 / −9 / −9 % |
+| Fallos de L1 de código (miles) | 88,7 / 141,5 / 208,5 | 80,2 / 127,0 / 187,5 | −10 % |
+| Memoria final | | | igual (3 de 3) |
+
+El banco usa funciones inventadas, con otra proporción de decimales que el juego y sin `psq`. No
+predice cuánto subirán los pasos por segundo.
+
+**Se descarta si** las 1000 funciones no bajan al menos un 5 % en el juego de verdad (lo dice
+`experimento.sh`), o si B no pasa las reglas de `medir.py`, las mismas de la ronda 1.
 
 ## Qué aporta MK8 Redux
 
@@ -88,9 +152,9 @@ Revisión `189db8a` (0.2.0).
 Su comentario en `guest_gpu.h` coincide con lo medido aquí: estas consolas esperan a la memoria
 más de lo que calculan.
 
-## Resultados
+## Banco de la ronda 1
 
-**Velocidad en la consola: sin medir.** Lo que sigue es el banco de `plataforma/pruebas/banco`:
+Lo que sigue es el banco de `plataforma/pruebas/banco`:
 funciones inventadas con forma de juego, pasadas al estilo del traductor, con las ayudas y las
 opciones reales y ejecutadas en ARM64 emulado con una caché de código de 32 KB. Dice si el código
 es equivalente y más pequeño. No dice cuánto correrá el juego.
@@ -111,7 +175,7 @@ no pide `libclang-rt-18-dev`, que trae el runtime de perfiles; y el código trad
 
 ## Compilar y probar
 
-Opciones de **compilación** (cambian el ejecutable): `PAGINA4K`, `AISLADO`, `VARIANTE`, `CALIENTES`,
+Opciones de **compilación** (cambian el ejecutable): `PAGINA4K`, `DECIMALES`, `AISLADO`, `VARIANTE`, `CALIENTES`,
 `CALIENTES_OPT`. Opciones al **arrancar** (`env.experimento.txt` en la consola): `BIZNAGA_ESCALA`,
 `BIZNAGA_SALTO`, `BIZNAGA_SONDA`…
 
@@ -123,9 +187,9 @@ powershell -ExecutionPolicy Bypass -File scripts\desplegar_exp.ps1
 
 `experimento.sh` compila A (como la normal) y B, y compara lo que ocupan las 1000 funciones más
 usadas del juego de verdad. Es la primera prueba para refutar la idea: si B no baja al menos un
-10 %, avisa y no hace falta seguir. SOUP01 no entra: no tiene lista de funciones ni medidas.
+5 %, avisa y no hace falta seguir. SOUP01 no entra: no tiene lista de funciones ni medidas.
 
-En la consola aparecen «Biznaga EXP A actual» y «Biznaga EXP B paginas 4K». Leen el disco de la
+En la consola aparecen «Biznaga EXP A actual» y «Biznaga EXP B decimales». Leen el disco de la
 instalación normal y usan una **copia** de la partida, que se restaura en cada arranque.
 
 ### Sesión A/B automática
@@ -168,11 +232,11 @@ consola, y `wsl bash scripts/experimento.sh SOUE01 borrar`, sus volúmenes y sal
 ## Pruebas
 
 `probar.sh`, `probar_mando.sh` y `probar_glitch.sh` pasan igual en `main` y en la rama. Nuevas:
-`probar_pagina4k.sh` (código ARM64 con y sin la opción), `probar_experimento.sh` (aislamiento, con
-Docker y consola simulados) y `plataforma/pruebas/prueba_medir.py` (el veredicto).
+`probar_pagina4k.sh` y `probar_decimales.sh` (código ARM64 con y sin cada opción),
+`probar_experimento.sh` (aislamiento, con Docker y consola simulados) y `plataforma/pruebas/prueba_medir.py` (el veredicto).
 
 En una máquina virtual que anuncia un procesador con AVX512-FP16 y no lo tiene, Mesa se cierra con
 «Illegal instruction», también en `main`: `GALLIUM_OVERRIDE_CPU_CAPS=avx`.
 
-**Sin hacer aquí:** ejecutar los `.ps1`, la entrada grabada con el juego de verdad, la compilación ARM64 completa del juego y todo lo que pide la consola (velocidad,
-temperatura, memoria, imagen, sonido, controles, partidas y la prueba de 15 minutos).
+**Sin hacer aquí, en la ronda 2:** la compilación ARM64 completa del juego y todo lo que pide la
+consola (velocidad, temperatura, memoria, imagen, sonido, controles, partidas y 15 minutos de juego).
