@@ -21,7 +21,8 @@ if (!$UsarSesion -and -not (Test-Path $Ports -ErrorAction SilentlyContinue) -and
 }
 if (-not (Test-Path $Ports)) { throw "No existe $Ports" }
 $dst = Join-Path $Ports "biznagaskyward-exp"
-$entradas = "Biznaga EXP A actual.sh", "Biznaga EXP B paginas 4K.sh", "Biznaga EXP 1 grabar entrada.sh", "Biznaga EXP 2 prueba automatica.sh"
+$entradas = "Biznaga EXP A actual.sh", "Biznaga EXP B decimales.sh", "Biznaga EXP 1 grabar entrada.sh", "Biznaga EXP 2 prueba automatica.sh"
+$viejas = , "Biznaga EXP B paginas 4K.sh"   # de la prueba anterior
 if ($Traer) {
   if (-not (Test-Path "$dst\registros")) { throw "Todavia no hay registros en $dst" }
   New-Item -ItemType Directory -Force $Traer | Out-Null
@@ -31,7 +32,7 @@ if ($Traer) {
   return
 }
 if ($Quitar) {
-  foreach ($e in $entradas) { if (Test-Path "$Ports\$e") { Remove-Item -LiteralPath "$Ports\$e" -Force } }
+  foreach ($e in $entradas + $viejas) { if (Test-Path "$Ports\$e") { Remove-Item -LiteralPath "$Ports\$e" -Force } }
   if (Test-Path $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
   Write-Host "Quitado el experimento. Biznaga Skyward sigue como estaba."
   return
@@ -57,6 +58,7 @@ Copy-Item "$raiz\port\experimento\correr.sh" $dst -Force
 Copy-Item "$raiz\port\experimento\serie.sh" $dst -Force
 Copy-Item "$raiz\port\experimento\env.experimento.txt" $dst -Force
 Copy-Item "$raiz\port\Biznaga Skyward.sh" "$dst\lanzador.sh" -Force
+foreach ($e in $viejas) { if (Test-Path "$Ports\$e") { Remove-Item -LiteralPath "$Ports\$e" -Force } }
 foreach ($e in $entradas) { Copy-Item "$raiz\port\experimento\$e" $Ports -Force }
-Write-Host "`nListo. En la consola actualiza la lista de juegos. Salen cuatro entradas nuevas:"
+Write-Host "`nListo. En la consola actualiza la lista de juegos. Las cuatro entradas del experimento:"
 $entradas | ForEach-Object { Write-Host "  $_" }
