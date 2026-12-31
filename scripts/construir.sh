@@ -90,6 +90,16 @@ if [ "$CAMINO" = rapido ]; then
 else
   python3 "$REPO/plataforma/runtime/mando.py" "$MANDO" || falla "no pude poner los controles nuevos en el runtime"
 fi
+# La pantalla de elegir partida (plataforma/runtime/selector.py). Igual que arriba.
+REL="$WS/$RT/src/hle/os/tuna_rel_$ID.inc"
+if [ "$CAMINO" = rapido ]; then
+  if python3 "$REPO/plataforma/runtime/selector.py" "$REL" -o "$SALIDA/tuna_rel.inc"; then
+    touch "$SALIDA/tuna_rel.inc"
+    MONTA+=(-v "$SALIDA/tuna_rel.inc:$REL:ro")
+  fi
+else
+  python3 "$REPO/plataforma/runtime/selector.py" "$REL" || echo "sigo sin ese cambio"
+fi
 VERSION="$(sed -n 's/^#define BIZNAGA_VERSION "\([0-9.]*\)".*/\1/p' "$REPO/biznaga/src/anfitrion.cpp" | head -1)"
 # Dirección del decodificador de video en este disco, solo si está confirmada.
 THP=$([ -f "$SIMB" ] && grep -v "puerto:" "$SIMB" | sed -n 's/^THPVideoDecode = \.text:0x\([0-9A-Fa-f]\{8\}\);.*/\1/p' | tr a-f A-F | head -1 || true)

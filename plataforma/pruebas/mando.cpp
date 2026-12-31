@@ -232,6 +232,18 @@ void dolphin() {
             der(0, 0); if (r2) tecla(R2, false); estado(0); ms(700);
         }
     }
+    PARTE("título y elegir partida, con Link de fondo") {
+        selector = true; ms(200);                                   // Link sigue ahí, a pie
+        const float x0 = F(S + kPos), y0 = F(S + kPos + 4);
+        der(1, 0); ms(300); der(0, 0); ms(300); const float x1 = F(S + kPos); OK(x1 > x0 + .15f);
+        ms(500); OK(F(S + kPos) == x1);                             // al soltar se queda
+        der(0, -1); ms(300); der(0, 0); ms(300); OK(std::fabs(F(S + kPos + 4) - y0) > .15f);
+        OK(!v.total() && !v.escudo); v = {};
+        toque(tA); ms(100); OK(v.pulsos[kWA] == 1 && F(S + kPos) == x1); toque(tB); ms(100); OK(v.pulsos[kWB] == 1);
+        toque(IZQ); toque(ARR); ms(100); OK(v.pulsos[kWLeft] == 1 && v.pulsos[kWUp] == 1 && !v.pulsos[kWMinus]);
+        selector = false; ms(400); v = {}; OK(n.mode == Mode::Foot);  // empieza la partida
+        toque(tX, 200); ms(400); OK(v.estocadas == 1); flick(0); ms(700); OK(v.cortes[0] == 1);
+    }
     PARTE("vuelo y agua") {
         montura(2); ms(200); OK(n.mode == Mode::Bird); for (int i = 0; i < 10; i++) toque(tA, 150), ms(350); OK(v.aleteos == 10 && !v.pulsos[kWA]);
         tecla(tB, true); ms(80); OK(hold() == kWB); tecla(tB, false); der(1, 0); ms(400); OK(g.roll > .9f); der(0, 1); ms(400); OK(g.pitch > .9f && std::fabs(g.roll) < .1f); der(0, 0); izq(1, 0); ms(400); OK(std::fabs(g.roll) < .05f && F(S + kFsStick) > .9f); izq(0, 0);

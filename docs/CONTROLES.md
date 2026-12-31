@@ -85,7 +85,7 @@ El selector de partida y el teclado usan el puntero relativo de Tuna Galaxy 2. F
 - Confirma con **A o R2**. Si confirmas con el stick inclinado, suéltalo antes de moverlo otra vez.
 - El stick izquierdo queda neutro en estos menús. La cruceta conserva la navegación de Wii.
 
-En `ports/biznagaskyward/launcher.log`, busca `menu relativo Galaxy 2 selector=1` al cargar el selector y `selector=0` al descargarlo. El port obtiene el ID de `d_lyt_file_select` de tu disco. Mientras ese módulo está activo, el jugador del fondo no activa el control de la espada. El perfil natural también dispone del atajo → + R3 en otros menús. Para volver al modo automático, pulsa → + A.
+En `ports/biznagaskyward/launcher.log`, busca `menu relativo Galaxy 2 selector=1` al cargar el selector y `selector=0` al descargarlo. El port obtiene el ID de `d_lyt_file_selectNP` de tu disco. Hasta la 0.2.20 lo buscaba sin `NP`, no lo encontraba y había que abrir un menú para mover el puntero; la compilación corrige lo ya preparado (`selector.py`). Mientras ese módulo está activo, el jugador del fondo no activa el control de la espada. El perfil natural también dispone del atajo → + R3 en otros menús. Para volver al modo automático, pulsa → + A.
 
 El puntero suma hasta 0,035 por eje por actualización al 100 % y usa el reloj de SDL para evitar pasos duplicados. Envía la misma posición a KPAD y a la [proyección MotionPlus](https://github.com/zeldaret/ss/blob/e272dd717cbdc1b43b2a2302bad57a6dda8e05d9/src/d/d_pad.cpp). Falta validar la calibración de SOUP01 en la consola.
 
