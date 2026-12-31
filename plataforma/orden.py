@@ -23,6 +23,18 @@ FILA = re.compile(r'(\d+) (\S+)((?: \d+){6})\s*')
 TRADUCIDA = re.compile(r'func_[0-9A-F]{8}\w*|_Z(?:38DispatchKnownTranslatedCpuTargetStatic|15InvokeDirectCpu)\w+')
 DEFINE = re.compile(r'^extern "C"\s+[^;{}()]*?\b(\w+)\s*\([^;{}]*\)\s*\{', re.M)
 MITAD = re.compile(r'(\b(?:FlatWrite(?:Ram)?|WriteResolved)Float32\((?:[^;"\n]*?), )PPC_PsToScalarInline\((?=[^()]*\)\);)')
+# `registro + desplazamiento` como primer argumento de memoria: biznaga_direcciones.h.
+DIRECCION = re.compile(r'(\b(?:MemoryInline::Flat(?:Read|WriteRam|Write)(?:Float)?(?:8|16|32|64)\(|PPC_Psq(?:L|St)(?:Known)?(?:Stack|Gqr)?Inline<[^<>;]*>\((?:[\w.\[\]>-]+, ){0,2}))'
+                       r'\(((?:cached_)?r(\d+)\w*|ctx->gpr\[(\d+)\]) \+ (-?\d+)u?\)(?=[,)])')
+
+
+def compartir(m):
+    n = int(m[5])
+    if not -32768 <= n <= 32767:
+        return m[0]
+    return '%sbz_mem::D<%d%s>{%s}' % (m[1], n, ', true' if (m[3] or m[4]) == '1' else '', m[2])
+
+
 PALABRA = re.compile(r'\b[A-Za-z_]\w*\b')
 
 
@@ -85,7 +97,7 @@ def hacer_fragmentos(a):
     if not shards:
         sys.exit('%s no trae fragmentos' % a.shards)
     os.makedirs(a.o, exist_ok=True)
-    fuentes, puestas, vecinas, vistas, mitades = [], 0, 0, set(), 0
+    fuentes, puestas, vecinas, vistas, mitades, direcciones = [], 0, 0, set(), 0, 0
     for ruta in shards:
         with open(ruta, encoding='utf-8', newline='') as f:
             texto = f.read()
@@ -119,6 +131,9 @@ def hacer_fragmentos(a):
         if a.decimales:   # biznaga_decimales.h: un stfs de media pareja no necesita comprobaciones
             cuerpo, n = MITAD.subn(r'\1bz_dec::mitad(', cuerpo)
             mitades += n
+        if a.direcciones:
+            cuerpo, n = DIRECCION.subn(compartir, cuerpo)
+            direcciones += n
         escribir(nombre, cabeza + cuerpo + '#undef MKW_STATIC_TRANSLATED_CALL\n')
         fuentes.append(nombre)
     if puestas < len(pedidas) * a.minimo:
@@ -134,6 +149,8 @@ def hacer_fragmentos(a):
     print('funciones más usadas: %d de %d, con %d pequeñas de al lado, en %d archivos' % (puestas, len(pedidas), vecinas, len(fuentes)))
     if a.decimales:
         print('guardados de decimales sin comprobaciones: %d' % mitades)
+    if a.direcciones:
+        print('accesos con la dirección compartida: %d' % direcciones)
 
 
 def main():
@@ -151,6 +168,7 @@ def main():
     q.add_argument('--chica', type=int, default=6000, help='caracteres de una función pequeña')
     q.add_argument('--minimo', type=float, default=.8)
     q.add_argument('--decimales', action='store_true', help='para compilar con biznaga_decimales.h')
+    q.add_argument('--direcciones', action='store_true', help='para compilar con biznaga_direcciones.h')
     a = p.parse_args()
     hacer_perfil(a) if a.que == 'perfil' else hacer_fragmentos(a)
 

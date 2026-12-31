@@ -6,6 +6,7 @@
 #   WS=/ruta/wiicompiled-tuna bash scripts/probar_pagina4k.sh [clases]
 # Necesita clang-18, lld-18, llvm-18, cmake, ninja, SDL2 y encabezados de GLES (BIZNAGA_CMAKE).
 set -euo pipefail
+# Con COMPARA=direcciones compara la normal con ella más BIZNAGA_DIRECCIONES.
 # Con COMPARA=decimales compara páginas de 4 KiB sin y con BIZNAGA_DECIMALES (probar_decimales.sh).
 N="${1:-12}"; [[ $N =~ ^[0-9]+$ ]] || { echo "uso: probar_pagina4k.sh [clases]" >&2; exit 2; }
 set --
@@ -15,9 +16,10 @@ BANCO="$REPO/plataforma/pruebas/banco"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mal=0; bien() { echo "  bien  $*"; }; fallo() { echo "  FALLA $*"; mal=1; }
 python3 "$BANCO/generar.py" "$N" "$T/gen"
-python3 "$REPO/plataforma/orden.py" fragmentos "$T/gen/orden.txt" --shards "$T/gen/shards.cmake" -o "$T/calA" >/dev/null
-VA=""; VB="-DBIZNAGA_PAGINA4K=ON"; MAS=""
+python3 "$REPO/plataforma/orden.py" fragmentos "$T/gen/orden.txt" --shards "$T/gen/shards.cmake" -o "$T/calA" $([ "${COMPARA:-}" != direcciones ] || echo --decimales) >/dev/null
+VA=""; VB="-DBIZNAGA_PAGINA4K=ON"; MAS=""; MARCA=bz_dec
 [ "${COMPARA:-}" != decimales ] || { VA="$VB"; VB="$VB -DBIZNAGA_DECIMALES=ON"; MAS=--decimales; }
+[ "${COMPARA:-}" != direcciones ] || { VA="$VB -DBIZNAGA_DECIMALES=ON"; VB="$VA -DBIZNAGA_DIRECCIONES=ON"; MAS="--decimales --direcciones"; MARCA=bz_mem; }
 python3 "$REPO/plataforma/orden.py" fragmentos "$T/gen/orden.txt" --shards "$T/gen/shards.cmake" -o "$T/calB" $MAS >/dev/null
 # CMAKE_SOURCE_DIR debe parecer el runtime: Biznaga mira ahí sus encabezados.
 mkdir "$T/rt"; ln -s "$WS/runtime/include" "$WS/runtime/src" "$T/rt/"; cp "$BANCO/CMakeLists.txt" "$T/rt/"
@@ -40,7 +42,7 @@ for v in "A $VA" "B $VB"; do compila "${v%% *}" "${v#* }" || { tail -25 "$T/${v%
 S=g_requiresCheckedAccess; a=$(refs A $S); b=$(refs B $S)
 if [ -n "$MAS" ]; then
   [ "$a$b" = 00 ] && bien "páginas de 4 KiB fijas en las dos" || fallo "quedan comprobaciones: $a y $b"
-  lleva() { find "$T/$1" -path '*biznaga_calientes.dir*' -name '*.o' -exec llvm-nm-18 {} + 2>/dev/null | grep -c _ZN6bz_dec || true; }
+  lleva() { find "$T/$1" -path '*biznaga_calientes.dir*' -name '*.o' -exec llvm-nm-18 {} + 2>/dev/null | grep -c "_ZN6$MARCA" || true; }
   d=$(lleva B); e=$(lleva A)
   [ "$d" -gt 0 ] && [ "$e" = 0 ] && bien "los casos raros van aparte solo en B" || fallo "casos raros: A $e, B $d"
   [ "$(kib B)" -lt "$(kib A)" ] && bien "el código encoge" || fallo "el código no encoge"

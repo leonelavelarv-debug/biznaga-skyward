@@ -135,14 +135,26 @@ BZ_PAR2(psmuls1, PPC_PsMuls1Inline, vmul_lane_f32(a, b, 0))
 #undef BZ_PAR3
 } // namespace bz_dec
 
+// Dónde está una dirección del juego y si puede ser un registro de la GPU (0xCC000000..0xCDFFFFFF).
+// biznaga_direcciones.h añade su versión para «registro + desplazamiento».
+namespace bz_dec {
+BZ_YA uint8_t* sitio(uint32_t p) { return MKW_FLAT_GUEST_BASE + p; }
+BZ_YA bool quizaGpu(uint32_t p) { return MemoryInline::FlatWriteNeedsPolicy(p); }
+BZ_YA bool cercaGpu(uint32_t p) { return (p + 8) >> 26 == 0x33; }   // ocho bytes, con margen
+BZ_YA void guardaLejos(uint32_t p, double v) { MemoryInline::WriteFloat32Slow(p, v); }
+}
 namespace MemoryInline {
 // Hacia la GPU no es raro (vértices y matrices): la llamada de siempre, sin guardar todo.
-template <typename V> BZ_YA void BzFlatWriteFloat32(uint32_t address, V value) {
+template <typename A, typename V> BZ_YA void BzFlatWriteFloat32(A address, V value) {
+    using bz_dec::sitio; using bz_dec::quizaGpu; using bz_dec::guardaLejos;
     if (GuestFlat::RequiresCheckedAccess()) { FlatWriteFloat32(address, bz_dec::valor(value)); return; }
-    if (BZ_CASI_NUNCA(FlatWriteNeedsPolicy(address))) { WriteFloat32Slow(address, bz_dec::valor(value)); return; }
-    bz_dec::pon32(MKW_FLAT_GUEST_BASE + address, bz_dec::bitsYa(value));
+    if (BZ_CASI_NUNCA(quizaGpu(address))) { guardaLejos(address, bz_dec::valor(value)); return; }
+    bz_dec::pon32(sitio(address), bz_dec::bitsYa(value));
 }
-template <typename V> BZ_YA void BzFlatWriteRamFloat32(uint32_t address, V value) { bz_dec::pon32(MKW_FLAT_GUEST_BASE + address, bz_dec::bitsYa(value)); }
+template <typename A, typename V> BZ_YA void BzFlatWriteRamFloat32(A address, V value) {
+    using bz_dec::sitio;
+    bz_dec::pon32(sitio(address), bz_dec::bitsYa(value));
+}
 template <typename V> BZ_YA void BzWriteResolvedFloat32(uint8_t* r, uint32_t o, uint32_t a, V value) {
     if (BZ_CASI_NUNCA(!r)) { WriteResolvedFallbackFloat32(a, bz_dec::valor(value)); return; }
     bz_dec::pon32(r + o, bz_dec::bitsYa(value));
@@ -182,8 +194,6 @@ BZ_YA bool parRaro(PpcPairVec v) {
     const uint32x2_t cero = vceqz_u32(vshl_n_u32(vreinterpret_u32_f32(v), 1));
     return vget_lane_u64(vreinterpret_u64_u32(vorr_u32(normal, cero)), 0) != ~0ull;
 }
-// El acceso toca los registros de la GPU (0xCC000000..0xCDFFFFFF), con margen de sobra.
-BZ_YA bool cercaGpu(uint32_t p) { return (p + 8) >> 26 == 0x33; }
 BZ_YA void ponDos(uint8_t* h, PpcPairVec v) {
     const uint8x8_t b = vrev64_u8(vreinterpret_u8_f32(v));
     std::memcpy(h, &b, sizeof b);
@@ -192,8 +202,8 @@ BZ_YA void ponUno(uint8_t* h, PpcPairVec v) {
     const uint32_t w = __builtin_bswap32(vget_lane_u32(vreinterpret_u32_f32(v), 1));
     std::memcpy(h, &w, sizeof w);
 }
-template <uint32_t W, bool Pila> BZ_YA double lee(uint32_t p) { return W == 0u ? leeDos(MKW_FLAT_GUEST_BASE + p) : leeUno(MKW_FLAT_GUEST_BASE + p); }
-template <uint32_t W, bool Pila> BZ_YA void pon(uint32_t p, double d) {
+template <uint32_t W, bool Pila, typename P> BZ_YA double lee(P p) { return W == 0u ? leeDos(sitio(p)) : leeUno(sitio(p)); }
+template <uint32_t W, bool Pila, typename P> BZ_YA void pon(P p, double d) {
     const PpcPairVec v = PpcPsToM128Inline(d);
     if constexpr (!Pila) if (BZ_CASI_NUNCA(cercaGpu(p))) { guardaGpu<W>(p, d); return; }
     if (BZ_CASI_NUNCA(parRaro(v))) {
@@ -201,47 +211,47 @@ template <uint32_t W, bool Pila> BZ_YA void pon(uint32_t p, double d) {
         else { if constexpr (Pila) guardaUnoPilaRaro(p, d); else guardaUnoRaro(p, d); }
         return;
     }
-    if constexpr (W == 0u) ponDos(MKW_FLAT_GUEST_BASE + p, v); else ponUno(MKW_FLAT_GUEST_BASE + p, v);
+    if constexpr (W == 0u) ponDos(sitio(p), v); else ponUno(sitio(p), v);
 }
 // Con una pareja la escala también tiene que ser cero; con uno solo no se mira. Como en WiiCompiled.
 template <uint32_t W> BZ_YA bool leeSimple(uint32_t gqr) { return W == 0u ? gqr >> 16 == 0 : (gqr >> 16 & 7u) == 0; }
 template <uint32_t W> BZ_YA bool ponSimple(uint32_t gqr) { return W == 0u ? (gqr & 0xFFFFu) == 0 : (gqr & 7u) == 0; }
 
-template <uint32_t W, uint32_t I = 0u> BZ_YA double psqLGqr(uint32_t gqr, uint32_t p) {
+template <uint32_t W, uint32_t I = 0u, typename P> BZ_YA double psqLGqr(uint32_t gqr, P p) {
     if (__builtin_expect(leeSimple<W>(gqr), 1)) return lee<W, false>(p);
     return PPC_PsqLGeneric<W, I>(gqr, p);
 }
-template <uint32_t W, uint32_t I = 0u> BZ_YA double psqLGqr(CpuContext*, uint32_t gqr, uint32_t p) { return psqLGqr<W, I>(gqr, p); }
-template <uint32_t W, uint32_t I> BZ_YA double psqL(CpuContext* c, uint32_t p) { return psqLGqr<W, I>(c->gqr[I], p); }
-template <uint32_t W, uint32_t I> BZ_YA double psqL(uint32_t p) { return psqL<W, I>(TryGetCpuContext(), p); }
-template <uint32_t W, uint32_t I> BZ_YA double psqLPila(CpuContext* c, uint32_t p) {
+template <uint32_t W, uint32_t I = 0u, typename P> BZ_YA double psqLGqr(CpuContext*, uint32_t gqr, P p) { return psqLGqr<W, I>(gqr, p); }
+template <uint32_t W, uint32_t I, typename P> BZ_YA double psqL(CpuContext* c, P p) { return psqLGqr<W, I>(c->gqr[I], p); }
+template <uint32_t W, uint32_t I, typename P> BZ_YA double psqL(P p) { return psqL<W, I>(TryGetCpuContext(), p); }
+template <uint32_t W, uint32_t I, typename P> BZ_YA double psqLPila(CpuContext* c, P p) {
     const uint32_t gqr = c->gqr[I];
     if (__builtin_expect(leeSimple<W>(gqr), 1)) return lee<W, true>(p);
     return PPC_PsqLStackGeneric<W, I>(gqr, p);
 }
-template <uint32_t W, uint32_t I> BZ_YA double psqLPila(uint32_t p) { return psqLPila<W, I>(TryGetCpuContext(), p); }
-template <uint32_t W, uint32_t I, uint32_t G> BZ_YA double psqLSabido(CpuContext* c, uint32_t p) {
+template <uint32_t W, uint32_t I, typename P> BZ_YA double psqLPila(P p) { return psqLPila<W, I>(TryGetCpuContext(), p); }
+template <uint32_t W, uint32_t I, uint32_t G, typename P> BZ_YA double psqLSabido(CpuContext* c, P p) {
     if constexpr ((G >> 16 & 7u) == 0u) return lee<W, false>(p); else return PPC_PsqLKnownInline<W, I, G>(c, p);
 }
-template <uint32_t W, uint32_t I, uint32_t G> BZ_YA double psqLPilaSabido(CpuContext* c, uint32_t p) {
+template <uint32_t W, uint32_t I, uint32_t G, typename P> BZ_YA double psqLPilaSabido(CpuContext* c, P p) {
     if constexpr ((G >> 16 & 7u) == 0u) return lee<W, true>(p); else return PPC_PsqLKnownStackInline<W, I, G>(c, p);
 }
 
-template <uint32_t W, uint32_t I = 0u> BZ_YA void psqStGqr(uint32_t gqr, uint32_t p, double v) {
+template <uint32_t W, uint32_t I = 0u, typename P> BZ_YA void psqStGqr(uint32_t gqr, P p, double v) {
     if (__builtin_expect(ponSimple<W>(gqr), 1)) pon<W, false>(p, v); else PPC_PsqStGeneric<W, I>(gqr, p, v);
 }
-template <uint32_t W, uint32_t I = 0u> BZ_YA void psqStGqr(CpuContext*, uint32_t gqr, uint32_t p, double v) { psqStGqr<W, I>(gqr, p, v); }
-template <uint32_t W, uint32_t I> BZ_YA void psqSt(CpuContext* c, uint32_t p, double v) { psqStGqr<W, I>(c->gqr[I], p, v); }
-template <uint32_t W, uint32_t I> BZ_YA void psqSt(uint32_t p, double v) { psqSt<W, I>(TryGetCpuContext(), p, v); }
-template <uint32_t W, uint32_t I> BZ_YA void psqStPila(CpuContext* c, uint32_t p, double v) {
+template <uint32_t W, uint32_t I = 0u, typename P> BZ_YA void psqStGqr(CpuContext*, uint32_t gqr, P p, double v) { psqStGqr<W, I>(gqr, p, v); }
+template <uint32_t W, uint32_t I, typename P> BZ_YA void psqSt(CpuContext* c, P p, double v) { psqStGqr<W, I>(c->gqr[I], p, v); }
+template <uint32_t W, uint32_t I, typename P> BZ_YA void psqSt(P p, double v) { psqSt<W, I>(TryGetCpuContext(), p, v); }
+template <uint32_t W, uint32_t I, typename P> BZ_YA void psqStPila(CpuContext* c, P p, double v) {
     const uint32_t gqr = c->gqr[I];
     if (__builtin_expect(ponSimple<W>(gqr), 1)) pon<W, true>(p, v); else PPC_PsqStStackGeneric<W, I>(gqr, p, v);
 }
-template <uint32_t W, uint32_t I> BZ_YA void psqStPila(uint32_t p, double v) { psqStPila<W, I>(TryGetCpuContext(), p, v); }
-template <uint32_t W, uint32_t I, uint32_t G> BZ_YA void psqStSabido(CpuContext* c, uint32_t p, double v) {
+template <uint32_t W, uint32_t I, typename P> BZ_YA void psqStPila(P p, double v) { psqStPila<W, I>(TryGetCpuContext(), p, v); }
+template <uint32_t W, uint32_t I, uint32_t G, typename P> BZ_YA void psqStSabido(CpuContext* c, P p, double v) {
     if constexpr ((G & 7u) == 0u) pon<W, false>(p, v); else PPC_PsqStKnownInline<W, I, G>(c, p, v);
 }
-template <uint32_t W, uint32_t I, uint32_t G> BZ_YA void psqStPilaSabido(CpuContext* c, uint32_t p, double v) {
+template <uint32_t W, uint32_t I, uint32_t G, typename P> BZ_YA void psqStPilaSabido(CpuContext* c, P p, double v) {
     if constexpr ((G & 7u) == 0u) pon<W, true>(p, v); else PPC_PsqStKnownStackInline<W, I, G>(c, p, v);
 }
 
