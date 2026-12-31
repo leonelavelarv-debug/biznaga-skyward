@@ -44,10 +44,12 @@ def leer(ruta):
             elif (m := re.search(r'\[biznaga\] versión (\S+)', l)): s['version'] = m[1]
             elif (m := re.match(r'disco: (\w{6})', l)): s['disco'] = m[1]
             elif (m := re.search(r'páginas de memoria de (\d+)', l)): s['pagina'] = int(m[1])
-            elif (m := re.match(r'código de salida: (\d+)', l)): s['salida'] = int(m[1])
+            elif (m := re.search(r'código de salida: (\d+)', l)): s['salida'] = int(m[1])
             elif (m := re.search(r'\[ss-pad\] modo=(\S+)', l)):
                 nuevo = nuevo or m[1] != modo
                 modo = m[1]
+            elif '[guion] en el sitio' in l: s['desde'] = len(s['tramos']) + 1   # el siguiente es entero de la medida
+            elif '[guion] fin' in l: s['hasta'] = len(s['tramos'])
             for k, r in MALO.items(): s['malo'][k] += bool(r.search(l))
             if (m := re.search(r', (\d+) esperas fallidas', l)): s['fallidas'] += int(m[1])
             if (m := RX['fps'].search(l)):
@@ -64,7 +66,8 @@ def leer(ruta):
             elif (m := RX['cpu'].search(l)): f.update(cpu=int(m[1]), mhz=int(m[2]), temp=int(m[3]))
             elif (m := RX['mem'].search(l)): f.update(libre=int(m[2]), usa=int(m[4]))
             elif (m := RX['ipc'].search(l)): f.update(ipc=float(m[1]), codigo=float(m[2]), l1=float(m[3]))
-    s['tramos'] = [t for t in s['tramos'] if 'pasos' in t and 'n' in t]
+    # En la prueba automática solo cuenta lo de después de llegar al sitio.
+    s['tramos'] = [t for t in s['tramos'][s.get('desde', 0):s.get('hasta')] if 'pasos' in t and 'n' in t]
     return s
 
 

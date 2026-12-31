@@ -21,7 +21,7 @@ if (!$UsarSesion -and -not (Test-Path $Ports -ErrorAction SilentlyContinue) -and
 }
 if (-not (Test-Path $Ports)) { throw "No existe $Ports" }
 $dst = Join-Path $Ports "biznagaskyward-exp"
-$entradas = "Biznaga EXP A actual.sh", "Biznaga EXP B paginas 4K.sh"
+$entradas = "Biznaga EXP A actual.sh", "Biznaga EXP B paginas 4K.sh", "Biznaga EXP 1 grabar entrada.sh", "Biznaga EXP 2 prueba automatica.sh"
 if ($Traer) {
   if (-not (Test-Path "$dst\registros")) { throw "Todavia no hay registros en $dst" }
   New-Item -ItemType Directory -Force $Traer | Out-Null
@@ -54,8 +54,9 @@ foreach ($x in "dsp_coef.bin", "cacert.pem", "juego.txt", "efectos.txt", "wii_bo
 }
 foreach ($x in "configurar.sh", "gpu.sh", "Config.plantilla.toml", "perfiles") { Copy-Item "$raiz\port\biznagaskyward\$x" $dst -Recurse -Force }
 Copy-Item "$raiz\port\experimento\correr.sh" $dst -Force
+Copy-Item "$raiz\port\experimento\serie.sh" $dst -Force
 Copy-Item "$raiz\port\experimento\env.experimento.txt" $dst -Force
 Copy-Item "$raiz\port\Biznaga Skyward.sh" "$dst\lanzador.sh" -Force
 foreach ($e in $entradas) { Copy-Item "$raiz\port\experimento\$e" $Ports -Force }
-Write-Host "`nListo. En la consola actualiza la lista de juegos. Salen dos entradas nuevas:"
+Write-Host "`nListo. En la consola actualiza la lista de juegos. Salen cuatro entradas nuevas:"
 $entradas | ForEach-Object { Write-Host "  $_" }

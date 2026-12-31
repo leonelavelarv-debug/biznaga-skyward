@@ -24,6 +24,17 @@ echo "== depurador"; limpio TUNA_DEBUG=1 "$T/mando" depurador 2>/dev/null || mal
 echo "== esquema clasico, Nintendo y Xbox"; limpio BIZNAGA_CONTROLES=clasico "$T/mando" todo 2>/dev/null || mal=1
 limpio BIZNAGA_CONTROLES=clasico TUNA_PAD_LAYOUT=xbox "$T/mando" todo 2>/dev/null | tail -1 | grep "TODO BIEN" || mal=1
 
+echo "== grabar la entrada a la partida y repetirla sola"
+G="$T/guion.bin"
+guion() { local n="$1" quiero="$2" marca="$3"; shift 3; local rc=0; limpio BIZNAGA_GUION="$G" BIZNAGA_GUION_SEGUNDOS=20 "$T/mando" guion-repite "$@" >"$T/sal" 2>"$T/log" || rc=$?
+  if [ "$rc" = "$quiero" ] && grep -q "$marca" "$T/log"; then printf '  bien  %-34s %s\n' "$n" "$(tail -1 "$T/sal")"; else mal=1; printf '  MAL   %-34s %s\n' "$n" "$(tail -1 "$T/sal")"; grep "\[guion\]" "$T/log" || true; fi; }
+limpio BIZNAGA_GUION_GRABAR="$G" "$T/mando" guion-graba 2>"$T/log" >"$T/sal" && [ -s "$G" ] && echo "  bien  graba: $(grep guardado: "$T/log")" || { mal=1; echo "  MAL   grabar"; cat "$T/sal"; grep "\[guion\]" "$T/log"; }
+for c in "33 0" "16 0" "50 0" "70 0" "120 0" "33 3000" "60 8000"; do guion "lee y carga: $c" 0 "\[guion\] fin" $c 500; done
+guion "nadie más manda" 0 "\[guion\] fin" 33 0 500 estorbo
+guion "otro sitio" 0 "FALLA: Link no está donde" 33 0 2500
+guion "no llega" 1 "FALLA: no llegó" 33 300000 500
+head -c 5000 "$G" > "$T/corto"; G="$T/corto" guion "archivo cortado" 1 "FALLA: no pude leer" 33 0 500
+
 echo "== qué controles salen en cada caso"
 NUEVO="L2=fija L1=C X=estocada Y=escudo R3=recentra"
 espera() {  # nombre, marca de launcher.log, comportamiento (o vacío), registro, salida

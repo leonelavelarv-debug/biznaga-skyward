@@ -65,12 +65,18 @@ P="$T/ports"; N="$P/biznagaskyward"; E="$P/biznagaskyward-exp"
 mkdir -p "$N/UserData/nand" "$N/cache" "$N/data/"{sys,files} "$E/ayuda-mpls"
 printf 'SOUE01' > "$N/data/sys/boot.bin"; for f in sys/fst.bin sys/main.dol files/rels.arc; do echo x > "$N/data/$f"; done
 echo SOUE01 | tee "$N/juego.txt" "$N/UserData/disco.txt" > "$E/juego.txt"; echo original > "$N/UserData/nand/partida"; echo s > "$N/cache/shaders"; echo registro > "$N/launcher.log"
-cp "$REPO/port/biznagaskyward/"{configurar.sh,gpu.sh,Config.plantilla.toml} "$E/"; cp "$REPO/port/experimento/"{correr.sh,env.experimento.txt} "$E/"; cp "$REPO/port/Biznaga Skyward.sh" "$E/lanzador.sh"; cp "$REPO/port/experimento/Biznaga EXP"*.sh "$P/"
+cp "$REPO/port/biznagaskyward/"{configurar.sh,gpu.sh,Config.plantilla.toml} "$E/"; cp "$REPO/port/experimento/"{correr.sh,serie.sh,env.experimento.txt} "$E/"; cp "$REPO/port/Biznaga Skyward.sh" "$E/lanzador.sh"; cp "$REPO/port/experimento/Biznaga EXP"*.sh "$P/"
 for v in A B; do cat > "$E/biznagaskyward.$v" <<J
 #!/bin/bash
 echo "variante de prueba: $v escala=\$BIZNAGA_ESCALA partida=\$(cat "\$TUNA_GAMEDIR/UserData/nand/partida")"
 grep dvd_root "\$TUNA_GAMEDIR/UserData/Config.toml"
 echo "cambiada por $v" > "\$TUNA_GAMEDIR/UserData/nand/partida"; echo nuevo > "\$TUNA_CACHE/shaders"
+[ -z "\$BIZNAGA_GUION_GRABAR" ] || { [ -e "$T/nograba" ] || echo guion > "\$BIZNAGA_GUION_GRABAR"; }
+[ -z "\$BIZNAGA_GUION" ] || { echo $v >> "$T/orden"
+  if [ -e "$T/cuelga" ]; then rm "$T/cuelga"; sleep 60 & wait \$!; exit 0; fi
+  if [ -e "$T/corta" ]; then echo "INFO: [tuna-ss] Select + Start: saliendo"; exit 0; fi
+  if [ -s "$T/falla" ]; then sed -i 1d "$T/falla"; echo "[guion] FALLA: de prueba"; exit 0; fi
+  echo "[guion] en el sitio: mide \$BIZNAGA_GUION_SEGUNDOS s"; echo "[guion] fin"; }
 J
 done
 n1=$(suma "$N")
@@ -79,6 +85,19 @@ for e in "A actual" "B paginas 4K" "A actual"; do HOME="$T" bash "$P/Biznaga EXP
 [ "$(ls "$E/registros" | cut -c1-4 | tr '\n' ' ')" = "01-A 02-B 03-A " ] && bien "un registro por partida, en orden" || fallo "registros: $(ls "$E/registros")"
 [ "$(cat "$E/registros/"*.log | grep -c 'escala=100 partida=original')" = 3 ] && bien "cada arranque empieza con la misma partida y opciones" || { fallo "partida u opciones"; tail -n 5 "$E/registros/"*.log; }
 grep -q "dvd_root = \"$N/data\"" "$E/registros/"01-*.log && bien "lee el disco de la instalación normal" || fallo "disco"
+# La serie automática.
+export SERIE_DESCANSO=0 SERIE_SEGUNDOS=5 SERIE_MAXIMO=30
+serie() { : > "$T/orden"; HOME="$T" bash "$P/Biznaga EXP $1.sh" >/dev/null 2>&1 || true; cat "$E/ESTADO.txt"; }
+[[ "$(serie "2 prueba automatica")" == "PARADO: falta grabar"* ]] && bien "sin grabar la entrada, no empieza" || fallo "serie sin guion"
+touch "$T/nograba"; [[ "$(serie "1 grabar entrada")" == "PARADO: no se grabó"* ]] && bien "avisa si no se grabó" || fallo "grabar mal"; rm "$T/nograba"
+[ "$(serie "1 grabar entrada")" = GRABADO ] && [ -s "$E/guion.bin" ] && bien "graba la entrada" || fallo "grabar"
+[ "$(serie "2 prueba automatica")" = LISTO ] && [ "$(tr -d '\n' < "$T/orden")" = ABBAAB ] && [ "$(ls "$E"/registros/*.log | wc -l)" = 6 ] && bien "juega A B B A A B y deja seis registros" || fallo "serie: $(cat "$E/ESTADO.txt") $(tr -d '\n' < "$T/orden")"
+[ "$(find "$E/registros" -path '*antes-*' -name '*.log' | wc -l)" -ge 5 ] && bien "los registros de antes se apartan, no se borran" || fallo "registros viejos"
+echo 1 > "$T/falla"; [ "$(serie "2 prueba automatica")" = LISTO ] && [ "$(tr -d '\n' < "$T/orden")" = AABBAAB ] && [ "$(ls "$E"/registros/*.log | wc -l)" = 6 ] && bien "repite la que falla y sigue" || fallo "repetir: $(cat "$E/ESTADO.txt") $(tr -d '\n' < "$T/orden")"
+printf '1\n2\n' > "$T/falla"; [ "$(serie "2 prueba automatica")" = "PARADO: A falló dos veces: [guion] FALLA: de prueba" ] && bien "a la segunda se para y dice por qué" || fallo "dos fallos: $(cat "$E/ESTADO.txt")"
+touch "$T/corta"; [[ "$(serie "2 prueba automatica")" == "PARADO: cortaste"* ]] && [ "$(wc -l < "$T/orden")" = 1 ] && bien "Select + Start corta la serie" || fallo "cortar"; rm "$T/corta"
+touch "$T/cuelga"; [ "$(SERIE_MAXIMO=2 serie "2 prueba automatica")" = LISTO ] && bien "un juego colgado se cierra y se repite" || fallo "colgado: $(cat "$E/ESTADO.txt")"
+[ "$n1" = "$(suma "$N")" ] && bien "tras la serie, la instalación normal sigue igual" || fallo "la serie cambió la instalación normal"
 cp "$REPO/port/Biznaga Skyward.sh" "$P/"; cp "$E/biznagaskyward.A" "$N/biznagaskyward"; cp "$REPO/port/biznagaskyward/"{configurar.sh,gpu.sh,Config.plantilla.toml} "$N/"
 HOME="$T" bash "$P/Biznaga Skyward.sh" >/dev/null 2>&1; grep -q "cambiada por A" "$N/UserData/nand/partida" && bien "el lanzador normal sigue usando su carpeta" || fallo "lanzador normal"
 [ $mal = 0 ] && echo "EXPERIMENTO: TODO BIEN" || { echo "EXPERIMENTO: HAY FALLOS"; exit 1; }

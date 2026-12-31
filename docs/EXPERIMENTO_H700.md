@@ -128,17 +128,35 @@ usadas del juego de verdad. Es la primera prueba para refutar la idea: si B no b
 En la consola aparecen «Biznaga EXP A actual» y «Biznaga EXP B paginas 4K». Leen el disco de la
 instalación normal y usan una **copia** de la partida, que se restaura en cada arranque.
 
-### Sesión A/B
+### Sesión A/B automática
 
-1. En el juego normal, guarda en el sitio donde peor va.
-2. Arranca en este orden: A, B, B, A, A, B. En cada una carga la partida, quédate con la cámara
-   quieta **dos minutos** en el mismo sitio y sal con Select + Start.
-3. Arranca B una vez más y juega normal 15 minutos, con zonas distintas, combate, mapa y manto.
+1. En el juego normal, guarda en el sitio donde peor va y sal.
+2. En la consola abre **Biznaga EXP 1 grabar entrada**: carga la partida como siempre, deja a Link
+   quieto cinco segundos y sal con Select + Start. Se hace una sola vez por partida guardada.
+3. Deja la consola enchufada y, en la PC:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\desplegar_exp.ps1 -Traer C:\registros
-wsl bash -c "python3 plataforma/medir.py comparar /mnt/c/registros/0[1-6]-*.log"
+powershell -ExecutionPolicy Bypass -File scripts\probar_consola.ps1
 ```
+
+Abre en la consola **Biznaga EXP 2 prueba automatica**, espera unos 25 minutos, recoge los registros
+por Samba, los compara y deja `C:\registros\biznaga-resultados.zip`. Samba solo copia archivos; para
+abrir el juego usa el servicio de red del menú de KNULLI (puerto 1234), que hay que permitir en
+Ajustes del sistema, opciones de desarrollador, acceso web público, y reiniciar. Cualquiera en tu
+wifi podrá entonces manejar ese menú: apágalo al terminar. Sin ese permiso, abre la entrada 2 a mano
+y el comando sigue solo.
+
+- Se repite lo que recibió el juego, un 25 % más despacio, y se cuenta desde que Link aparece o
+  desaparece (`plataforma/runtime/ss_guion.inc`). El mando no influye, salvo Select + Start, que corta.
+- Cada partida dice en el registro si llegó al sitio grabado. Si no llega, no cuenta: va a
+  `registros/fallidos` y se repite una vez.
+- Mide 160 s por partida, y `medir.py` solo usa lo que va entre «en el sitio» y «fin».
+- El código va en A y en B, apagado si no están `BIZNAGA_GUION` o `BIZNAGA_GUION_GRABAR`.
+
+4. Falta lo que no mide un número: arranca B y juega normal 15 minutos, con zonas distintas,
+   combate, mapa y manto.
+
+A mano: A, B, B, A, A, B, dos minutos quieto en cada una; luego `desplegar_exp.ps1 -Traer C:\registros`.
 
 El veredicto usa las reglas fijadas en `plataforma/medir.py` antes de medir B.
 
@@ -156,5 +174,5 @@ Docker y consola simulados) y `plataforma/pruebas/prueba_medir.py` (el veredicto
 En una máquina virtual que anuncia un procesador con AVX512-FP16 y no lo tiene, Mesa se cierra con
 «Illegal instruction», también en `main`: `GALLIUM_OVERRIDE_CPU_CAPS=avx`.
 
-**Sin hacer aquí:** la compilación ARM64 completa del juego y todo lo que pide la consola (velocidad,
+**Sin hacer aquí:** ejecutar los `.ps1`, la entrada grabada con el juego de verdad, la compilación ARM64 completa del juego y todo lo que pide la consola (velocidad,
 temperatura, memoria, imagen, sonido, controles, partidas y la prueba de 15 minutos).

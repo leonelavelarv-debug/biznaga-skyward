@@ -155,6 +155,20 @@ class Medir(unittest.TestCase):
             c, s = self.corre(*o)
             self.assertEqual(c, codigo, s)
 
+    def test_prueba_automatica_solo_mide_en_el_sitio(self):
+        cuerpo = ''.join(tramo(5, 60) for _ in range(6)) + '[guion] en el sitio: mide 160 s\n' + tramo(12, 300) + ''.join(tramo(20, 620) for _ in range(9)) + '[guion] fin\n' + tramo(3, 10)
+        with tempfile.NamedTemporaryFile('w', suffix='.log', encoding='utf-8') as f:
+            f.write('[ss-pad] modo=pie actor=80a1 accion=0\n' + cuerpo)
+            f.flush()
+            s = medir.leer(f.name)
+        self.assertEqual([t['pasos'] for t in s['tramos']], [20.] * 9)
+
+    def test_cierre_pegado_a_otra_linea(self):
+        # Así sale en 12 de los 17 registros reales.
+        o = []
+        for i in range(3): o += [partida('A', 20, semilla=i), partida('B', 24, semilla=9 + i, fin='[runtime] saliendocódigo de salida: 0\n')]
+        self.assertEqual(self.corre(*o)[0], 0)
+
     def test_resumen(self):
         c, o = self.corre(partida('A', 20), que='resumen')
         self.assertEqual(c, 0)
