@@ -165,6 +165,7 @@ struct NaturalState {
     uint32_t panelMs = 0;    // cuándo se pidió la pantalla
     bool panelSeen = false;  // el juego llegó a abrirla
     int aReads = 0;          // lecturas de A sin nada con que interactuar
+    uint32_t wheelMs = 0, dowseMs = 0;   // última vez con la tecla de la rueda y del rastreo puesta
     bool sawDive = false;    // el juego ya enseñó «bucear» alguna vez
     bool gate = false;       // el stick derecho no cuenta hasta volver al centro
     bool high = false, cannon = false, harp = false;
@@ -325,7 +326,7 @@ void SSWatch(const PlayerView& p) {
     const bool hit = p.attack && p.attack != n.attack;
     if (!hit) { n.attack = p.attack; if (--n.watch) return; }
     n.watch = 0;
-    if (++n.lines <= 400)
+    if (++n.lines <= 2000)
         std::fprintf(stderr,"[ss-pad] el juego: golpe %s dir=%04x accion=%x estado=%08x flags=%08x cam=%08x\n",
                      hit ? p.attack < 12 ? names[p.attack] : "?" : "ninguno",p.cut,p.action,p.state,p.flags,p.camera);
 }
@@ -563,7 +564,14 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
     n.prev = keys;
     const bool quit = (keys & (kTunaSSStart|kTunaSSBack)) == (kTunaSSStart|kTunaSSBack);
     const Rotulos t = files || !p.ptr ? Rotulos{} : SSRotulos();
-    Mode mode = DetectMode(p,t);
+    // Rueda, alforja y rastreo se eligen con su tecla puesta. El bit del rastreo (23) sigue
+    // encendido después de soltarla, con Link ya a pie: tomarlo por una rueda lo dejaba sin andar.
+    PlayerView q = p;
+    if (n.latch[10] == kWMinus || n.latch[16] == kWB) n.wheelMs = now;   // R1, R2
+    if (n.latch[11] == kWC) n.dowseMs = now;                             // cruceta arriba
+    if (!n.wheelMs || now-n.wheelMs > 700) q.state &= ~0x180u;
+    if (!n.dowseMs || now-n.dowseMs > 150) q.state &= ~0x800000u;
+    Mode mode = DetectMode(q,t);
     const bool sureHarp = mode == Mode::Harp;
     if (t.donde({85}) >= 0) n.sawDive = true;
     // El actor puede seguir a pie durante una pausa. Recordar el botón que la abrió.
@@ -575,10 +583,10 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
     // Si se puede, no se supone: el juego dice si el inventario o el mapa están abiertos.
     if (t.pantalla > 1) n.panel = t.pantalla == 2 ? kW1 : kWPlus, n.panelSeen = true;
     else if (t.pantalla == 1 && (n.panel == kW1 || n.panel == kWPlus) && (n.panelSeen || now-n.panelMs > 1500)) {
-        if (!n.panelSeen && ++n.lines <= 400) std::fprintf(stderr,"[ss-pad] el juego no abrió %s; botones que permite=%x\n",n.panel == kW1 ? "el inventario (1)":"el mapa (+)",t.banderas);
+        if (!n.panelSeen && ++n.lines <= 2000) std::fprintf(stderr,"[ss-pad] el juego no abrió %s; botones que permite=%x\n",n.panel == kW1 ? "el inventario (1)":"el mapa (+)",t.banderas);
         n.panel = 0;
     }
-    if (fresh && ++n.lines <= 400) std::fprintf(stderr,"[ss-pad] %s al juego: pantalla=%u botones que permite=%x accion=%x flags=%08x estado=%08x\n",fresh & kW1 ? "Start -> 1":"Select -> +",t.pantalla,t.banderas,p.action,p.flags,p.state);
+    if (fresh && ++n.lines <= 2000) std::fprintf(stderr,"[ss-pad] %s al juego: pantalla=%u botones que permite=%x accion=%x flags=%08x estado=%08x\n",fresh & kW1 ? "Start -> 1":"Select -> +",t.pantalla,t.banderas,p.action,p.flags,p.state);
     const bool wasPanel = n.mode == Mode::Menu && !n.panel;
     if (n.panel) mode = Mode::Menu;
     // Sin rótulo de «rasguear», la lira se deduce de la tecla que la saca.
@@ -793,7 +801,7 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         if (k == 1) n.grab = false;
         static uint32_t seen = 0;
         if (k == 1 || seen != p.flags) {
-            if (++n.lines <= 400) std::fprintf(stderr,"[ss-pad] tirón de la espada, paso %d: flags=%08x estado=%08x\n",k,p.flags,p.state);
+            if (++n.lines <= 2000) std::fprintf(stderr,"[ss-pad] tirón de la espada, paso %d: flags=%08x estado=%08x\n",k,p.flags,p.state);
             seen = p.flags;
         }
         // A la agarra y el bit 100 se apaga; vuelve cuando sale. Si A no lo apaga, ya
@@ -887,7 +895,7 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
                 n.high = n.own = true;
                 n.lit = false;
                 n.raiseMs = now;
-                if (++n.lines <= 400) std::fprintf(stderr,"[ss-pad] espada al cielo: accion=%x estado=%08x flags=%08x\n",p.action,p.state,p.flags);
+                if (++n.lines <= 2000) std::fprintf(stderr,"[ss-pad] espada al cielo: accion=%x estado=%08x flags=%08x\n",p.action,p.state,p.flags);
                 if (foot && (p.state & 4)) {             // envainada: un golpe la saca
                     SSCut(0,1);
                     n.strike = true;
@@ -900,7 +908,7 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
             break;
         }
         if (n.high && !lit && (n.own || n.lit)) {
-            if (n.own && !n.lit && ++n.lines <= 400)
+            if (n.own && !n.lit && ++n.lines <= 2000)
                 std::fprintf(stderr,"[ss-pad] espada abajo sin cargar, %u ms: accion=%x estado=%08x flags=%08x\n",now-n.raiseMs,p.action,p.state,p.flags);
             n.high = n.own = n.lit = false;
         }

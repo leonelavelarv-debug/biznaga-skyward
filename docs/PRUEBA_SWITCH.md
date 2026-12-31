@@ -66,10 +66,11 @@ Qué prueba y qué no:
 | | Comprobado en PC, simulado | Comprobado en la consola |
 |---|---|---|
 | Teclas, cortes, giros, remate, espada lenta | Sí | No |
-| Contexto por los rótulos del juego | Sí, con un marcador que los borra como el de verdad | Falló el 31 dic (A corría, no buceaba); corregido, sin confirmar |
-| Start y Select | Sí | No abrían nada el 31 dic; corregido, causa sin confirmar |
+| Contexto por los rótulos del juego | Sí, con un marcador que los borra como el de verdad | Los rótulos llegan (registro del 31 dic, 14:56) |
+| Start y Select | Sí | Abren y cierran inventario y mapa (mismo registro). En una escena el juego no los deja |
+| Rastreo (↑) | Sí | Dejaba a Link sin andar hasta salir; corregido, sin confirmar |
 | Cámara: cuentas, paredes, transiciones | Sí | No |
-| Cámara: el desvío enlaza y no altera registros ni pila | Sí, con el código real del puente | No |
+| Cámara: el desvío enlaza y no altera registros ni pila | Sí, con el código real del puente | Sí: gira y vuelve, 14 veces. En 3 de 11 el juego quedó a 25-29 grados al soltarla |
 | Cámara: el juego pasa por el desvío | `execute()`, la de seguimiento y las dos de paredes salen en los perfiles de tus pruebas de velocidad; `setView()` no, porque el juego solo la usa en escenas | No |
 | Velocidad frente a la 0.2.23 | No se puede medir en PC | No |
 | SOUP01 | Compila y decide por sus símbolos | No |

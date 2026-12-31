@@ -304,6 +304,21 @@ void controles() {
         }
         tecla(ARR, true); ms(100); estado(1u << 23); izq(1, 0); ms(150); OK(g.yaw < -.4f && F(S + kFsStick) == 0); izq(0, 0); der(-1, 0); ms(150); OK(g.yaw > .4f); der(0, 0); tecla(ARR, false); estado(0); ms(300);
     }
+    // Registro del 31 de diciembre, 14:56: tras usar el rastreo, el bit 23 se quedó encendido y
+    // Link no podía andar, guardar la espada ni abrir nada hasta salir del juego.
+    PARTE("el bit del rastreo no deja a Link quieto") {
+        tecla(ARR, true); ms(200); estado(1u << 23); ms(200); OK(n.mode == Mode::Wheel && hold() == kWC); tecla(ARR, false); ms(300);
+        OK(n.mode == Mode::Foot); izq(0, 1); ms(200); OK(F(S + kFsStick + 4) > .9f);
+        tecla(tB, true); ms(300); OK(hold() == kWA); tecla(tB, false); izq(0, 0); ms(200);
+        if (!sinRotulos) { rotulo(rA, 41); v = {}; toque(tA); ms(100); OK(v.pulsos[kWA] == 1); rotulo(rA); }
+        v = {}; flick(0); ms(500); OK(v.cortes[0] == 1 && v.total() == 1);
+        v = {}; toque(R2); ms(100); OK(v.pulsos[kWB] == 1 && n.mode == Mode::Foot); v = {}; toque(R1); ms(100); OK(v.pulsos[kWMinus] == 1);
+        v = {}; toque(ARR); ms(100); OK(v.pulsos[kWC] == 1 && !v.pulsos[kWUp]);   // y ↑ lo vuelve a quitar
+        v = {}; toque(START); ms(300); OK(v.pulsos[kW1] == 1); toque(tB); ms(300);
+        ms(300); tecla(L1, true); der(1, 0); ms(200); OK(cam(2)); der(0, 0); tecla(L1, false);
+        // Lo mismo si el juego se deja puesto el de una rueda.
+        estado(0x100); ms(200); izq(0, 1); ms(900); OK(n.mode == Mode::Foot && F(S + kFsStick + 4) > .9f); izq(0, 0); estado(0); ms(200);
+    }
     PARTE("nada residual al cambiar de modo") {
         const struct { std::function<void()> a, b; } pasos[] = {
             {[] { selector = true; }, [] { selector = false; }}, {[] { estado(0x80); }, [] { estado(0x40000); }},

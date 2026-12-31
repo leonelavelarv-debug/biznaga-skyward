@@ -49,6 +49,9 @@ A está a la derecha, B abajo, X arriba e Y a la izquierda.
 - **B y A no se pisan.** B no corre si el juego dice que A haría otra cosa (hablar, abrir). Y si
   A solo serviría para correr, A no hace nada. Si el juego no anuncia nada para A, sale como un
   toque aunque la mantengas: en Wii, A sostenida es correr.
+- **Las ruedas y el rastreo duran lo que su tecla.** El juego deja encendido el bit del rastreo al
+  soltar ↑; desde entonces manda el control a pie, con el derecho despacio para buscar. ↑ otra vez
+  se lo pide de nuevo al juego y A guarda la espada.
 - **El derecho espera al centro** después de una rueda, un menú, una mira o la cámara.
 - **Ya no hay atajos.** L3, R3 y → con otra tecla no cambian el salto de dibujo, la resolución
   ni guardan capturas, tampoco con `TUNA_DEBUG=1`. Esas acciones siguen en el código, sin botón
