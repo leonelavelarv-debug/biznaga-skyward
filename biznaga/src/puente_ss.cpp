@@ -13,6 +13,7 @@
 
 #include "camara.h"
 #include "cordura.h"
+#include "marcador.h"
 #include "gx.h"
 #include "mapa.h"
 #include "matrices.h"
@@ -117,12 +118,19 @@ extern "C" void DESVIO(BIZNAGA_TERRENO_DIR)(CpuContext* c) {
 }
 #endif
 
-// Dónde está el puntero a los rótulos de los botones, para el mando (ss_natural.inc). Con
-// 0 el mando no los usa.
-#ifndef BIZNAGA_ROTULOS
-#define BIZNAGA_ROTULOS 0
+// Los rótulos de los botones y la pantalla abierta, para el mando (marcador.h). Sin la
+// dirección, el mando recibe nulo y no los usa.
+#ifdef BIZNAGA_CONTROL_DIR
+static BiznagaJuego juegoVisto{};
+extern "C" const BiznagaJuego* BiznagaMirar() { return juegoVisto.serie ? &juegoVisto : nullptr; }
+extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_CONTROL_DIR);
+extern "C" void DESVIO(BIZNAGA_CONTROL_DIR)(CpuContext* c) {
+    mirarJuego([](u32 d, u32 n) { return memoria.ver(d, n); }, c->gpr[3], BIZNAGA_ROTULOS, BIZNAGA_ACCION, BIZNAGA_NORMAL, juegoVisto);
+    REAL(BIZNAGA_CONTROL_DIR)(c);
+}
+#else
+extern "C" const BiznagaJuego* BiznagaMirar() { return nullptr; }
 #endif
-extern "C" u32 BiznagaRotulos() { return BIZNAGA_ROTULOS; }
 
 #ifdef BIZNAGA_VOCES_DIR
 // VoiceManager::UpdateAllVoices(): pasa volumen, eco y posición de cada voz al

@@ -21,6 +21,8 @@ extern float radioVisto, giraJuego;
 u8* m(u32 d);
 float leeF(u32 d);
 void ponF(u32 d, float f);
+inline u32 leeU(u32 d) { return be32(m(d)); }
+inline void ponU(u32 d, u32 v) { for (int i = 0; i < 4; i++) m(d)[i] = u8(v >> (24 - 8 * i)); }
 
 #ifdef JUEGO   // ---------------------------------------- lo que haría el código traducido
 CpuContext ctx{};
@@ -31,7 +33,7 @@ static u8 ram[0x1800000];
 extern "C" const uint8_t kMkwGuestRegion = 0;
 u8* m(u32 d) { return ram + (d & 0x1FFFFFF); }
 float leeF(u32 d) { return comoFloat(be32(m(d))); }
-static void pon32(u32 d, u32 v) { for (int i = 0; i < 4; i++) m(d)[i] = u8(v >> (24 - 8 * i)); }
+static void pon32(u32 d, u32 v) { ponU(d, v); }
 void ponF(u32 d, float f) { pon32(d, comoU32(f)); }
 struct Arranque { Arranque() { memoria.mem1 = ram, memoria.tam1 = sizeof ram; pon32(kCam + 0x28, 0x8050E9D0); } } arranque;
 static void ensucia(CpuContext* c) {   // lo que una función puede dejar roto
@@ -73,9 +75,17 @@ extern "C" void func_80082020(CpuContext* c) {   // dCameraGame_c::setView(vista
     giraJuego = std::atan2(leeF(v) - leeF(v + 12), leeF(v + 8) - leeF(v + 20));
     ensucia(c);
 }
+// dLytControlGame_c::execute(): mueve el marcador, que lee los rótulos y los borra.
+extern "C" void func_802CF550(CpuContext* c) {
+    if (c->gpr[3] != 0x81000000u || leeU(leeU(0x80575478) + 4) != 16) printf("  FALLA: al marcador no le llega lo suyo\n");
+    for (u32 i = 0; i < 12; i++) ponU(leeU(0x80575478) + 4 + 4 * i, 152);
+    ensucia(c);
+}
 #else          // ---------------------------------------- la prueba
 extern "C" void func_8007EAD0(CpuContext*);
-extern "C" u32 BiznagaRotulos();
+extern "C" void func_802CF550(CpuContext*);
+#include "marcador.h"
+extern "C" const BiznagaJuego* BiznagaMirar();
 void InvokeIndirectCpu(u32 dir, CpuContext* c);
 static u32 bits = 1, epoca = 1;
 static float ejeX = 0, ejeY = 0;
@@ -96,7 +106,18 @@ static void paso(bool virtual_ = false) {
     OK(!memcmp(antes, m(kPila), sizeof antes));   // la pila de quien llamó, intacta
 }
 int main() {
-    OK(BiznagaRotulos() == 0x80575478);
+    // Los rótulos se copian antes de que el marcador los borre.
+    OK(!BiznagaMirar());
+    ponU(0x80575478, 0x80901000), ponU(0x80575468, 0), ponU(0x8100009C, 0x805B7E00), ponU(0x810000A8 + 0x13B50, 0xF7F);
+    for (u32 i = 0; i < 12; i++) ponU(0x80901004 + 4 * i, i ? 152 : 16);
+    auto marcador = [] { ctx.gpr[1] = kPila, ctx.gpr[3] = 0x81000000u; func_802CF550(&ctx); return BiznagaMirar(); };
+    const BiznagaJuego* j = marcador();
+    OK(j && j->serie == 1 && j->rotulo[0] == 16 && j->rotulo[1] == 152 && j->pantalla == 1 && j->banderas == 0xF7F && leeU(0x80901004) == 152);
+    ponU(0x80901004, 16), ponU(0x8100009C, 0x805B7EC0), ponU(0x80575468, 0x80902000), ponU(0x8090247C, 85), ponU(0x80902480, 3);
+    j = marcador(); OK(j->serie == 2 && j->pantalla == 2 && j->rotulo[5] == 85);
+    ponU(0x80901004, 16), ponU(0x8100009C, 0x805B7FC0), ponU(0x8090247C, 94);
+    j = marcador(); OK(j->pantalla == 3 && j->rotulo[5] == 152);
+    ponU(0x80901004, 16), ponU(0x8100009C, 0x80123456); OK(marcador()->pantalla == 0);
     paso(); OK(nExec == 1 && !nCruza && !nAparta && !nPon);
     espera(20), paso(true); OK(nExec == 2);
     const float g0 = gira();

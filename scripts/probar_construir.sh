@@ -71,9 +71,12 @@ linCrossAttentionTarget__FRC7mVec3_cRC7mVec3_cR7mVec3_c = .text:0x8007F6B0; // t
 fn_8007FE10__FR7mVec3_cR7mVec3_cR7mVec3_cf = .text:0x8007FE10; // type:function
 camHandler01 = .bss:0x805A0EC8; // type:object
 sInstance__18LytDoButtonRelated = .sbss:0x80575478; // type:object
+execute__17dLytControlGame_cFv = .text:0x802CF550; // type:function
+sInstance__14dLytDobutton_c = .sbss:0x80575468; // type:object
+StateID_Normal__17dLytControlGame_c = .bss:0x805B7E00; // type:object
 S
 camara() { grep -q -- "-e CON_CAMARA=$1 -e D_CAMARA=$2 " "$T/log"; }
-corre bash scripts/construir.sh SOUE01 && camara 1 8007EAD0 && grep -q -- "D_SIGUE=805A0EC8" "$T/log" && grep -q -- "D_ROTULOS=80575478" "$T/log" && bien "cámara libre y rótulos: direcciones del disco" || fallo "cámara: $(grep -o "CON_CAMARA.*D_SIGUE=[^ ]*" "$T/log")"
+corre bash scripts/construir.sh SOUE01 && camara 1 8007EAD0 && grep -q -- "D_SIGUE=805A0EC8" "$T/log" && grep -q -- "D_ROTULOS=80575478 -e D_CONTROL=802CF550 -e D_ACCION=80575468 -e D_NORMAL=805B7E00 " "$T/log" && bien "cámara libre y rótulos: direcciones del disco" || fallo "cámara: $(grep -o "CON_CAMARA.*D_SIGUE=[^ ]*" "$T/log")"
 sed -i 's|^camHandler01.*|& puerto:copiada de otra región|' "$C/symbols.txt"
 corre bash scripts/construir.sh SOUE01 && camara 0 00000000 && grep -q "cámara libre pendiente en este disco (SOUE01)" "$T/sal" && bien "con una dirección sin confirmar, la cámara queda pendiente y lo dice" || fallo "aceptó una dirección sin confirmar"
 touch "$T/nocompila"; corre bash scripts/construir.sh SOUE01 && fallo "no avisó" || { [ ! -e "$X/salida/biznagaskyward" ] && [ -s "$X/salida/biznagaskyward.anterior" ] && bien "si no compila, desplegar no encuentra el ejecutable viejo" || fallo "quedó el viejo"; }; rm "$T/nocompila"

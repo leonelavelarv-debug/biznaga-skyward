@@ -26,14 +26,14 @@ A está a la derecha, B abajo, X arriba e Y a la izquierda.
 | R1 sostenido | Alforja: elige con el derecho y suelta. |
 | R2 | Herramienta: un toque la saca, sostenido abre la rueda. |
 | Cruceta ↑ / ↓ / → | Primera persona y rastreo / Fay / ayuda del juego. |
-| Start / Select | Inventario / mapa. Se abren al soltar. |
-| Start + Select, 1,5 s | Salir a KNULLI. Nunca abre el mapa ni el inventario. |
+| Start / Select | Inventario / mapa. Se abren al soltar, o a los 0,6 s si lo mantienes. |
+| Start + Select, 1,5 s | Salir a KNULLI. Pulsados con menos de 0,6 s entre uno y otro, no abren nada. |
 
 | En | Se maneja así |
 |---|---|
 | Pelícaro | Izquierdo dirige, A aletea, B frena, X ataca o acelera, L2 mira abajo, R2 se baja. |
 | Caída | Izquierdo dirige, R2 abre la paravela, ↓ llama al pelícaro. |
-| Agua | Izquierdo dirige, A bucea, L3 impulso. |
+| Agua | Izquierdo dirige, A bucea y nada, L3 impulso. Bucear pide la Escama del Dragón del Agua. |
 | Miras (arco, tirachinas, muros) | Derecho apunta, R2 o A carga y suelta, Y centra, B guarda. |
 | Bombas | Derecho arriba y R2 lanza; abajo y R2 la hace rodar. A la deja. |
 | Escarabajo | Izquierdo dirige, R2 agarra o suelta, B vuelve. |
@@ -47,7 +47,8 @@ A está a la derecha, B abajo, X arriba e Y a la izquierda.
 - **Una pulsación, una cosa.** Qué hace una tecla se decide al apretarla y dura hasta soltarla,
   aunque cambie la pantalla. Un botón que ya venía apretado no confirma ni dispara nada.
 - **B y A no se pisan.** B no corre si el juego dice que A haría otra cosa (hablar, abrir). Y si
-  A solo serviría para correr, A no hace nada.
+  A solo serviría para correr, A no hace nada. Si el juego no anuncia nada para A, sale como un
+  toque aunque la mantengas: en Wii, A sostenida es correr.
 - **El derecho espera al centro** después de una rueda, un menú, una mira o la cámara.
 - **Ya no hay atajos.** L3, R3 y → con otra tecla no cambian el salto de dibujo, la resolución
   ni guardan capturas, tampoco con `TUNA_DEBUG=1`. Esas acciones siguen en el código, sin botón
@@ -67,6 +68,13 @@ Solo actúa cuando el juego usa su cámara de seguimiento normal. En escenas, co
 menús, vuelo, agua, miras, rastreo y en las salas con cámara propia, manda la del juego. Si L1 no
 hace nada en un sitio donde esperabas que girara, `launcher.log` lo dice (`[camara] L1 sin
 efecto`, con el número de tendencia): con eso se puede ampliar.
+
+## De dónde sale el contexto
+
+El juego guarda qué hace cada botón, pero su marcador borra esa tabla al dibujar, antes de que el
+mando la lea en el paso siguiente. `biznaga/src/marcador.h` la copia al entrar en
+`dLytControlGame_c::execute()`, junto con la pantalla abierta (jugando, inventario o mapa). Hasta el
+31 de diciembre el mando leía la tabla ya borrada: por eso A hacía correr a Link y no buceaba.
 
 | En `env.txt` | |
 |---|---|

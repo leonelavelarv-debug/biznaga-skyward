@@ -202,9 +202,11 @@ CPP = r"""
 
 """ + GESTOS + r"""
 extern "C" bool TunaSS_FileSelect();
-// Dónde guarda el juego los rótulos de los botones (biznaga/src/puente_ss.cpp). Sale de
-// symbols.txt de cada disco; 0 si no está confirmado, y no existe en las pruebas de PC.
-extern "C" __attribute__((weak)) uint32_t BiznagaRotulos();
+// Los rótulos de los botones y la pantalla abierta, como los vio el marcador en el último paso
+// (biznaga/src/marcador.h). Nulo si el disco no tiene las direcciones confirmadas.
+struct BiznagaJuego { uint32_t serie, pantalla, banderas; uint8_t rotulo[12]; };
+static_assert(sizeof(BiznagaJuego) == 24);
+extern "C" __attribute__((weak)) const BiznagaJuego* BiznagaMirar();
 
 namespace {
 constexpr float kPi = 3.14159265f;

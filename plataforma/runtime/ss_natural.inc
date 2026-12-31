@@ -58,6 +58,7 @@ enum : uint8_t { rA, rB, rC, rZ, rIzq, rMando, rNunchuk, rArriba, rAbajo, rIzqui
 constexpr uint8_t kNada = 152;
 struct Rotulos {
     bool hay = false;
+    uint32_t pantalla = 0, banderas = 0;   // BiznagaJuego
     uint8_t a[kRotulos]{};
     bool es(int boton, std::initializer_list<uint8_t> v) const {
         if (hay) for (auto x : v) if (a[boton] == x) return true;
@@ -76,17 +77,16 @@ struct Rotulos {
 };
 Rotulos SSRotulos() {
     Rotulos t;
-    static const uint32_t donde = BiznagaRotulos ? BiznagaRotulos() : 0;
-    if (!SSAddress(donde)) return t;
-    const auto* q = Memory::GetPointer(donde,4);
-    const uint32_t obj = q ? SSBe32(q) : 0;
-    const auto* o = SSAddress(obj) ? Memory::GetPointer(obj,0x40) : nullptr;
-    if (!o || !SSAddress(SSBe32(o))) return t;
-    for (int i=0; i<kRotulos; i++) {
-        const uint32_t v = SSBe32(o+4+4*i);
-        if (v > kNada) return t;
-        t.a[i] = uint8_t(v);
-    }
+    static uint32_t serie = 0, igual = 0;
+    const BiznagaJuego* j = BiznagaMirar ? BiznagaMirar() : nullptr;
+    if (!j) return t;
+    // Si el marcador lleva un rato sin moverse (una carga), lo copiado ya no vale.
+    igual = j->serie == serie ? igual + 1 : 0;
+    serie = j->serie;
+    if (igual > 12) return t;
+    for (int i=0; i<kRotulos; i++) t.a[i] = j->rotulo[i];
+    t.pantalla = j->pantalla;
+    t.banderas = j->banderas;
     t.hay = true;
     return t;
 }
@@ -159,8 +159,13 @@ struct NaturalState {
     bool runs = false;       // B está corriendo
     bool waitRun = false;    // B abajo sin nada que cancelar: correrá en cuanto Link se mueva
     // Start y Select salen al soltarse, y solo si no se pulsaron juntos.
-    bool spoil[2]{};
+    bool spoil[2]{}, sent[2]{};
+    uint32_t press[2]{}, until[2]{};
     int tap[2]{};
+    uint32_t panelMs = 0;    // cuándo se pidió la pantalla
+    bool panelSeen = false;  // el juego llegó a abrirla
+    int aReads = 0;          // lecturas de A sin nada con que interactuar
+    bool sawDive = false;    // el juego ya enseñó «bucear» alguna vez
     bool gate = false;       // el stick derecho no cuenta hasta volver al centro
     bool high = false, cannon = false, harp = false;
     int shake = 0, pulse = 0;
@@ -403,7 +408,7 @@ constexpr uint32_t kKeys[17] = {kTunaSSSouth,kTunaSSEast,kTunaSSWest,kTunaSSNort
     kTunaSSLStick,kTunaSSRStick,kTunaSSLShoulder,kTunaSSRShoulder,kTunaSSUp,kTunaSSDown,kTunaSSLeft,kTunaSSRight,ssLT,ssRT};
 constexpr int kKeyB = 1;
 // Lo que no es una tecla de Wii sino un movimiento. Sale una vez, al pulsar.
-enum : uint32_t { eShake = 1, eThrust = 2, eCenter = 4, eFlap = 8, eSwing = 16, eThrow = 32 };
+enum : uint32_t { eShake = 1, eThrust = 2, eCenter = 4, eFlap = 8, eSwing = 16, eThrow = 32, eDive = 64 };
 
 // Volver atrás en lo que haya: el botón que el juego rotula así.
 uint32_t SSCancel(const Rotulos& t) { return t.tecla({131,108,116,137,132,127,146,41,104,135,126,3,71,5,57}); }
@@ -421,6 +426,12 @@ uint32_t SSKey(uint32_t key, uint32_t keys, Mode mode, const PlayerView& p, cons
         if (mode == Mode::Bird) { ev |= eFlap; return 0; }
         // Con «correr» en el rótulo, A no hace nada: correr es de B. Fijado, A salta o esquiva.
         if (foot && t.es(rA,{95,25}) && !(keys & ssLT)) return 0;
+        // En el agua, A nada y bucea. El juego lo pide con un golpe del mando hacia abajo o con el
+        // botón que lleve ese rótulo. Hasta ver el rótulo una vez no se confía en su falta.
+        if (mode == Mode::Swim) {
+            if (t.tecla({85})) return kWA | t.tecla({85});
+            if (!n.sawDive || t.es(rMando,{85})) ev |= eDive;
+        }
         return kWA;
     case kTunaSSEast: {  // B: cancelar, guardar (correr va aparte)
         const uint32_t back = SSCancel(t);
@@ -459,7 +470,9 @@ uint32_t SSKey(uint32_t key, uint32_t keys, Mode mode, const PlayerView& p, cons
         return foot || hand || mode == Mode::Aim || mode == Mode::Bomb || mode == Mode::Wheel ? kWMinus : 0;
     case kTunaSSUp:      // ↑: primera persona y rastreo
         return foot || hand || mode == Mode::Aim || mode == Mode::Swim ? kWC : kWUp;
-    case kTunaSSDown: return kWDown;
+    case kTunaSSDown:
+        if (mode == Mode::Swim && t.es(rMando,{85})) { ev |= eDive; return 0; }
+        return kWDown;
     case kTunaSSLeft: return menu || mode == Mode::Wheel ? kWLeft : 0;
     case kTunaSSRight:   // →: ayuda. En los menús, dirección; la ayuda abierta se cierra igual.
         return (menu || mode == Mode::Wheel) && n.panel != kW2 ? kWRight : kW2;
@@ -495,18 +508,24 @@ uint32_t SSKey(uint32_t key, uint32_t keys, Mode mode, const PlayerView& p, cons
     default: return 0;   // L1 solo llega a la cámara
     }
 }
-// Start (1) y Select (+) abren pantallas; juntos, salen del juego. Se mandan al soltar, así la
-// salida nunca abre el mapa ni el inventario. La salida en sí la hace el hilo de la ventana.
-uint32_t SSPauseKeys(uint32_t keys, uint32_t before) {
+// Start (1) y Select (+) abren pantallas; juntos, salen del juego. Un toque sale al soltar y dura
+// lo que una pulsación de verdad (0,2 s); sostenido, sale a los 0,6 s. Así, buscar la salida no
+// abre el mapa ni el inventario. La salida en sí la hace el hilo de la ventana.
+uint32_t SSPauseKeys(uint32_t keys, uint32_t before, uint32_t now, uint32_t& fresh) {
     const uint32_t key[2] = {kTunaSSStart,kTunaSSBack}, wii[2] = {kW1,kWPlus};
     const bool both = (keys & key[0]) && (keys & key[1]);
     uint32_t out = 0;
     for (int i=0; i<2; i++) {
         const bool on = keys & key[i], was = before & key[i];
-        if (on && !was) n.spoil[i] = false;
-        if (both) n.spoil[i] = true;
-        if (!on && was && !n.spoil[i]) n.tap[i] = 3;
-        if (n.tap[i] > 0) out |= wii[i], --n.tap[i];
+        if (on && !was) n.spoil[i] = n.sent[i] = false, n.press[i] = now;
+        if (both) n.spoil[i] = true, n.tap[i] = 0, n.until[i] = 0;
+        if (!n.spoil[i]) {
+            if (on && !n.sent[i] && now-n.press[i] >= 600) n.sent[i] = true, fresh |= wii[i];
+            if (!on && was && !n.sent[i]) n.tap[i] = 4, n.until[i] = now+200, fresh |= wii[i];
+            if (on && n.sent[i]) out |= wii[i];
+        }
+        if (n.tap[i] > 0 || (n.until[i] && int32_t(n.until[i]-now) > 0)) out |= wii[i], n.tap[i] -= n.tap[i] > 0;
+        else n.until[i] = 0;
     }
     return out;
 }
@@ -521,6 +540,7 @@ void SSSoltar(uint32_t keys) {
     for (auto& l : n.latch) l = 0;
     n.spoil[0] = n.spoil[1] = true;
     n.tap[0] = n.tap[1] = 0;
+    n.until[0] = n.until[1] = 0;
     n.gate = true;
     n.menu.blocked = true;
     n.menu.clock = false;
@@ -538,17 +558,27 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
     if (p.ptr != n.player) { n.harp = false; n.panel = 0; }
     if (files) n.harp = false, n.panel = 0;
     const uint32_t down = keys & ~n.prev;
-    const uint32_t pause = SSPauseKeys(keys,n.prev);
+    uint32_t fresh = 0;   // 1 o + que empieza ahora
+    const uint32_t pause = SSPauseKeys(keys,n.prev,now,fresh);
     n.prev = keys;
     const bool quit = (keys & (kTunaSSStart|kTunaSSBack)) == (kTunaSSStart|kTunaSSBack);
     const Rotulos t = files || !p.ptr ? Rotulos{} : SSRotulos();
     Mode mode = DetectMode(p,t);
     const bool sureHarp = mode == Mode::Harp;
+    if (t.donde({85}) >= 0) n.sawDive = true;
     // El actor puede seguir a pie durante una pausa. Recordar el botón que la abrió.
-    const uint32_t panelKey = n.tap[1] == 2 ? kWPlus : n.tap[0] == 2 ? kW1 : (down & kTunaSSRight) ? kW2 : 0;
+    const uint32_t panelKey = (fresh & kWPlus) ? kWPlus : (fresh & kW1) ? kW1 : (down & kTunaSSRight) ? kW2 : 0;
     const bool cancel = down & kTunaSSEast;
     if (cancel || (mode != Mode::Foot && mode != Mode::Menu)) n.panel = 0;
     else if (panelKey && (n.panel ? panelKey == n.panel : mode == Mode::Foot)) n.panel = n.panel ? 0 : panelKey;
+    if (panelKey) n.panelMs = now, n.panelSeen = false;
+    // Si se puede, no se supone: el juego dice si el inventario o el mapa están abiertos.
+    if (t.pantalla > 1) n.panel = t.pantalla == 2 ? kW1 : kWPlus, n.panelSeen = true;
+    else if (t.pantalla == 1 && (n.panel == kW1 || n.panel == kWPlus) && (n.panelSeen || now-n.panelMs > 1500)) {
+        if (!n.panelSeen && ++n.lines <= 400) std::fprintf(stderr,"[ss-pad] el juego no abrió %s; botones que permite=%x\n",n.panel == kW1 ? "el inventario (1)":"el mapa (+)",t.banderas);
+        n.panel = 0;
+    }
+    if (fresh && ++n.lines <= 400) std::fprintf(stderr,"[ss-pad] %s al juego: pantalla=%u botones que permite=%x accion=%x flags=%08x estado=%08x\n",fresh & kW1 ? "Start -> 1":"Select -> +",t.pantalla,t.banderas,p.action,p.flags,p.state);
     const bool wasPanel = n.mode == Mode::Menu && !n.panel;
     if (n.panel) mode = Mode::Menu;
     // Sin rótulo de «rasguear», la lira se deduce de la tecla que la saca.
@@ -611,6 +641,7 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
 
     // Teclas. Se decide al pulsar y dura hasta soltar.
     uint32_t ev = 0, hold = pause;
+    const bool lockHeld = (keys & ssLT) || (p.state & (1u<<28));
     const bool moves = walkX*walkX+walkY*walkY > .35f*.35f;
     for (int i=0; i<17; i++) {
         const uint32_t k = kKeys[i];
@@ -631,6 +662,14 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
             if (k == kTunaSSEast && mode == Mode::Boat && !t.hay) n.cannon = false;
         }
         if (i == kKeyB && n.waitRun && mode == Mode::Foot && moves && SSCanRun(p,t,keys)) n.latch[i] = kWA, n.runs = true, n.waitRun = false;
+        if (i == 0 && mode == Mode::Foot && n.latch[0] == kWA) {
+            // En Wii, A sostenida es correr. Si el juego no anuncia nada que hacer con A, se
+            // queda en un toque: sirve para lo que sea y Link no echa a correr.
+            if (down & k) n.aReads = 0;
+            const bool useful = lockHeld || (t.hay && !t.es(rA,{kNada,95,25,100}));
+            if (useful) n.aReads = 0;
+            else if (++n.aReads > 2) n.latch[0] = 0;
+        }
         hold |= n.latch[i];
     }
     if (quit) {   // saliendo: no llega nada al juego
@@ -694,7 +733,8 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
     case Mode::Fall:
     case Mode::Beetle:
     case Mode::Swim:
-        steer();
+        if ((ev & eDive) && !g.sw.len) SSCut(0,-1);
+        if (!g.sw.len) steer();
         break;
     case Mode::Cart:
         g.roll = Approach(g.roll,-lx*1.18f,.5f);

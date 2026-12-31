@@ -24,9 +24,15 @@ struct TranslatedFunctionRegistry { static void* FindByAddressPtr(uint32_t) { re
 void InvokeIndirectCpu(uint32_t, CpuContext*) {}
 static bool selector = false;
 extern "C" bool TunaSS_FileSelect() { return selector; }
-// Los rótulos de los botones, como los guarda el juego. sinRotulos: disco sin dirección confirmada.
+// Los rótulos de los botones, por el mismo código que en la consola (biznaga/src/marcador.h).
+// sinRotulos: disco sin dirección confirmada.
 static const bool sinRotulos = std::getenv("PRUEBA_SIN_ROTULOS") != nullptr;
-extern "C" uint32_t BiznagaRotulos() { return sinRotulos ? 0 : 0x80520000; }
+#define BiznagaJuego JuegoPuente
+#include "../../biznaga/src/marcador.h"
+#undef BiznagaJuego
+struct BiznagaJuego;
+static JuegoPuente visto{};
+extern "C" const BiznagaJuego* BiznagaMirar() { return sinRotulos || !visto.serie ? nullptr : reinterpret_cast<const BiznagaJuego*>(&visto); }
 // Lo que pad.cpp ya tiene alrededor de la captura.
 static std::mutex g_padMutex;
 static SDL_GameController mandoReal;
@@ -49,8 +55,25 @@ void accion(uint32_t v) { Memory::Write32(A + 0x36c, v); }
 void estado(uint32_t v) { Memory::Write32(A + 0x348, v); }
 void banderas(uint32_t v) { Memory::Write32(A + 0x364, v); }
 void montura(int v) { Memory::Write8(A + 0x339, uint8_t(v)); }
-void rotulo(int boton, uint32_t v = kNada) { Memory::Write32(0x80521004 + 4 * boton, v); }
-void rotulos() { Memory::Write32(0x80520000, 0x80521000); Memory::Write32(0x80521000, 0x80522000); for (int i = 0; i < kRotulos; i++) rotulo(i); }
+// Un paso del juego después de leer el mando: los actores ponen sus rótulos, pasa el marcador
+// (aquí se copian) y los borra. La lectura siguiente nunca encuentra la tabla puesta.
+constexpr uint32_t TABLA = 0x80521000, AVISO = 0x80523000, CONTROL = 0x80700000, NORMAL = 0x805B7E00;
+uint32_t quiere[kRotulos], avisoQue = 94, avisoIcono = 41, pantalla = 0;   // pantalla: 0 Normal, 1-4 inventario, 5-8 mapa
+bool obedece = false, marcadorVivo = true;   // obedece: 1 y + abren y cierran de verdad
+void ms(int k);
+void rotulo(int boton, uint32_t v = kNada) { quiere[boton] = v; ms(70); }   // el juego lo pone en un paso y el mando lo ve en el siguiente
+void rotulos() { for (auto& q : quiere) q = kNada; avisoQue = 94, avisoIcono = 41, pantalla = 0, obedece = false, marcadorVivo = true; }
+void pasoDelJuego() {
+    if (!marcadorVivo) return;
+    const uint32_t trig = SSBe32(Memory::GetPointer(S + kTrig, 4));
+    if (obedece) { if (trig & kW1) pantalla = pantalla ? 0 : 3; else if (trig & kWPlus) pantalla = pantalla ? 0 : 7; else if (trig & kWB) pantalla = 0; }
+    Memory::Write32(0x80520000, TABLA); Memory::Write32(0x80520004, AVISO); Memory::Write32(TABLA, 0x80522000);
+    for (int i = 0; i < kRotulos; i++) Memory::Write32(TABLA + 4 + 4 * i, quiere[i]);
+    Memory::Write32(AVISO + 0x47C, avisoQue); Memory::Write32(AVISO + 0x480, avisoIcono);
+    Memory::Write32(CONTROL + 0x9C, NORMAL + 0x40 * pantalla); Memory::Write32(CONTROL + 0xA8 + 0x13B50, 0xFFFFFFFF);
+    bz::mirarJuego([](uint32_t d, uint32_t n) { return Memory::GetPointer(d, n); }, CONTROL, 0x80520000, 0x80520004, NORMAL, visto);
+    for (int i = 0; i < kRotulos; i++) Memory::Write32(TABLA + 4 + 4 * i, kNada);
+}
 
 // ---- lo que el juego vería en cada lectura
 struct Visto { int cortes[8]{}, estocadas = 0, giroH = 0, giroV = 0, remates = 0, escudo = 0, aleteos = 0; std::map<uint32_t, int> pulsos;
@@ -106,7 +129,7 @@ void ms(int k) {
         if (reloj >= sigPinta) entregar(), sigPinta = reloj + tPinta;
         if (reloj >= sigJuego) {
             sigJuego = reloj + tJuego;
-            for (int i = 0; i < lecturas; i++) { ctx.gpr[13] = SDA; ReadImpl(&ctx, 0, S, 1, 0); mirar(); if (juego) juego(); }
+            for (int i = 0; i < lecturas; i++) { ctx.gpr[13] = SDA; ReadImpl(&ctx, 0, S, 1, 0); mirar(); pasoDelJuego(); if (juego) juego(); }
         }
     }
 }
@@ -170,7 +193,7 @@ void controles() {
         tecla(R1, true); ms(250); OK(hold() == kWMinus); tecla(R1, false); ms(80);
         tecla(R2, true); ms(100); OK(hold() == kWB); tecla(R2, false); ms(80);
         tecla(ARR, true); ms(100); OK(hold() == kWC); tecla(ARR, false); ms(80);
-        tecla(tA, true); ms(100); OK(hold() == kWA); tecla(tA, false); ms(80);
+        toque(tA, 100); ms(200); OK(v.pulsos[kWA] == 1 && !hold());
         toque(ABA); ms(80); toque(DER, 80); ms(80); toque(DER, 80); ms(80); toque(IZQ, 200); toque(tY, 200); ms(100);
         OK(v.pulsos[kWDown] == 1 && v.pulsos[kW2] == 2 && !v.pulsos[kWLeft] && !v.pulsos[kWRight] && !v.pulsos[kW1] && !v.pulsos[kWUp]);
         OK(!v.total() && !v.escudo);
@@ -332,6 +355,46 @@ void controles() {
         rotulo(rZ, 129); ms(200); OK(n.mode == Mode::Lock); der(.8f, 0); ms(300); der(0, 0); OK(g.yaw < -.1f); izq(-1, 0); ms(300); izq(0, 0); ms(60); OK(g.roll > .1f && F(S + kFsStick) == 0); v = {}; toque(tY); ms(80); OK(g.yaw == 0 && g.roll == 0 && v.pulsos[kWC] == 1); toque(R2); ms(80); OK(v.pulsos[kWA] == 1);
         rotulos(); rotulo(rA, 43); ms(200); OK(n.mode == Mode::Foot);   // «meter» de pie junto a la puerta: Link sigue andando
     }
+    // Lo que falló en la consola el 31 de diciembre.
+    PARTE("A sostenida nunca hace correr; B sí") {
+        for (int espada = 0; espada < 2; espada++) for (uint32_t r : {uint32_t(kNada), 95u, 25u, 100u}) {
+            estado(espada ? 0 : 4); rotulo(rA, r); izq(0, 1); ms(200); v = {}; tecla(tA, true); ms(200); OK(!hold()); ms(800); OK(!hold() && v.pulsos[kWA] <= 1); tecla(tA, false); ms(100);
+            izq(0, 0); ms(100); tecla(tA, true); ms(300); izq(0, 1); ms(300); OK(!hold()); tecla(tA, false); ms(100);   // al revés: A primero y luego andar
+        }
+        estado(4); v = {}; tecla(tB, true); ms(900); OK(hold() == kWA); tecla(tB, false); ms(100); OK(!hold());
+        if (!sinRotulos) { avisoQue = 28, avisoIcono = 0; ms(100); tecla(tA, true); ms(600); OK(hold() == kWA); tecla(tA, false); ms(80); OK(!hold()); }   // «recoger», por el aviso junto a Link
+        izq(0, 0);
+    }
+    PARTE("Start y Select abren y cierran, y se sostienen") {
+        obedece = !sinRotulos;
+        for (Tecla t : {START, SELECT}) for (int dura : {20, 60, 150, 500, 900}) {
+            const uint32_t w = t == START ? kW1 : kWPlus; int abajo = 0; v = {};
+            for (int vez = 1; vez <= 2; vez++) {
+                tecla(t, true); for (int i = 0; i < dura; i += 10) ms(10), abajo += (hold() & w) != 0; tecla(t, false); for (int i = 0; i < 400; i += 10) ms(10), abajo += (hold() & w) != 0;
+                OK(v.pulsos[w] == vez && !hold() && (n.mode == Mode::Menu) == (vez == 1)); if (!sinRotulos) OK((pantalla != 0) == (vez == 1));
+            }
+            OK(abajo >= 30); ms(200);
+        }
+        if (!sinRotulos) {
+            // Si el juego no lo abre (una escena), el mando no se queda creyendo que hay un menú.
+            obedece = false; toque(START); ms(400); OK(n.mode == Mode::Menu); ms(1800); OK(n.mode == Mode::Foot && !n.panel);
+            pantalla = 7; ms(100); OK(n.mode == Mode::Menu); pantalla = 0; ms(100); OK(n.mode == Mode::Foot);   // lo abrió el juego solo
+            rotulo(rA, 16); ms(100); marcadorVivo = false; ms(600); OK(!SSRotulos().hay);                      // una carga: lo copiado caduca
+        }
+    }
+    PARTE("en el agua, A bucea") {
+        banderas(0x40104); accion(0x50);
+        auto golpe = [&](Tecla t) { float menos = 9; tecla(t, true); for (int i = 0; i < 40; i++) { ms(10); menos = std::min(menos, g.pitch); } return menos; };
+        ms(300); OK(n.mode == Mode::Swim); n.sawDive = false;
+        OK(golpe(tA) < -.9f && hold() == kWA); tecla(tA, false); ms(500); OK(!hold() && std::fabs(g.pitch) < .1f);
+        izq(0, 1); ms(300); OK(golpe(tA) < -.8f && hold() == kWA); ms(500); OK(g.pitch > .9f); tecla(tA, false); izq(0, 0); ms(500);   // después el stick vuelve a mandar
+        if (!sinRotulos) {
+            rotulo(rMando, 85); ms(100); OK(n.sawDive); OK(golpe(tA) < -.9f); tecla(tA, false); ms(500); v = {}; OK(golpe(ABA) < -.9f && !v.pulsos[kWDown]); tecla(ABA, false); ms(500);
+            rotulo(rMando); rotulo(rAbajo, 85); ms(100); v = {}; OK(golpe(tA) > -.2f && v.pulsos[kWDown] == 1 && v.pulsos[kWA] == 1); tecla(tA, false); ms(400);
+            rotulo(rAbajo); ms(100); OK(golpe(tA) > -.2f && hold() == kWA); tecla(tA, false); ms(300);   // ya buceando: A nada, sin golpe
+        }
+        n.sawDive = false;
+    }
     PARTE("salir: Select + Start") {
         for (int orden = 0; orden < 2; orden++) for (int hueco : {0, 40, 400}) {
             v = {}; const int s = salidas; tecla(orden ? START : SELECT, true); ms(hueco); tecla(orden ? SELECT : START, true); ms(200); OK(!hold()); ms(1500); OK(salidas == s + 1); tecla(START, false); ms(50); tecla(SELECT, false); ms(300);
@@ -415,13 +478,13 @@ struct Mundo {
         case 0: if (t > uint32_t(1500 + carga)) hay(true), fase = 1, t0 = reloj; break;                                  // aviso y carga
         case 1: if (trig & kWA) (t > 1500 ? (fase = 2, aciertos++) : errores++), t0 = reloj; break;                       // título
         case 2: if (trig & kWA) { if (t > 800 && std::fabs(px - .5f) < .12f && std::fabs(py - .3f) < .12f) fase = 3, aciertos++, t0 = reloj; else errores++; } break;
-        case 3: if (trig & kWA) { if (t > 500) hay(false), fase = 4, aciertos++, t0 = reloj; else errores++; } break;       // «empezar»
+        case 3: if (trig & kWA) { if (t > 500) hay(false), pantalla = 0, fase = 4, aciertos++, t0 = reloj; else errores++; } break;       // «empezar»
         case 4: if (t > uint32_t(2000 + 2 * carga)) hay(true), sitio(x, -400), fase = 5, t0 = reloj; break;
         }
     }
 };
 int guionGraba() {
-    Mundo m{0, 500}; m.hay(false); sitio(0, 0);
+    Mundo m{0, 500}; m.hay(false); sitio(0, 0); obedece = true;
     juego = [&] { m(); };
     ms(5000); toque(tA, 90); ms(1500);
     toque(SELECT, 90); ms(400);                       // el panel que da el puntero
@@ -435,7 +498,7 @@ int guionGraba() {
 }
 int guionRepite(int lee, int carga, float x, bool estorbo) {
     std::signal(SIGTERM, [](int) { cerrado = 1; });
-    Mundo m{carga, x}; m.hay(false); sitio(0, 0); tJuego = lee;
+    Mundo m{carga, x}; m.hay(false); sitio(0, 0); tJuego = lee; obedece = true;
     juego = [&] { m(); };
     const uint32_t t0 = reloj;
     while (!cerrado && reloj - t0 < 400000) { ms(10); if (estorbo && reloj % 700 < 10) toque(tA, 60), izq(1, 0); }
@@ -445,7 +508,7 @@ int guionRepite(int lee, int carga, float x, bool estorbo) {
 // Con BIZNAGA_GUION_GIRO=1, la espera gira la cámara y no mueve la espada.
 int guionGiro() {
     std::signal(SIGTERM, [](int) { cerrado = 1; });
-    Mundo m{0, 500}; m.hay(false); sitio(0, 0);
+    Mundo m{0, 500}; m.hay(false); sitio(0, 0); obedece = true;
     juego = [&] { m(); };
     int gira = 0, no = 0; const uint32_t t0 = reloj;
     while (!cerrado && reloj - t0 < 400000) { ms(10); if (guion().fase == Guion::Mide) { if (gira + no == 0) v = {}; (camara.bits & 2 && camara.x > .6f ? gira : no)++; } }
@@ -462,7 +525,7 @@ int main(int c, char** a) {
     if (que == "arranque") {
         // Lo que distingue este esquema de los anteriores.
         tecla(L2, true); ms(120); const uint32_t dosL = hold(); tecla(L2, false); ms(120); tecla(R1, true); ms(120); const uint32_t unR = hold(); tecla(R1, false); ms(120);
-        tecla(L1, true); ms(120); const bool gira = cam(2) && !hold(); tecla(L1, false); ms(120); tecla(tA, true); ms(120); const uint32_t conA = hold(); tecla(tA, false); ms(120);
+        tecla(L1, true); ms(120); const bool gira = cam(2) && !hold(); tecla(L1, false); ms(120); v = {}; toque(tA, 120); ms(120); const uint32_t conA = v.pulsos[kWA] == 1 ? kWA : 0;
         v = {}; toque(R3); ms(400); const int es = v.estocadas; v = {}; toque(L3); ms(400); const int esc = v.escudo;
         printf("L2=%s L1=%s R1=%s A=%s R3=%s L3=%s\n", dosL == kWZ ? "fija" : "?", gira ? "cámara" : "?", unR == kWMinus ? "alforja" : "?", conA == kWA ? "acción" : "?", es == 1 ? "estocada" : "?", esc == 1 ? "escudo" : "?");
         return 0;

@@ -32,8 +32,10 @@ Lo que guardes aquí se queda aquí. Lista corta, en este orden:
    cruzar una puerta. Suelta L1 con el stick inclinado: Link no debe dar un tajo.
 3. L1 y luego L2 frente a un enemigo.
 4. Hablar con alguien y abrir una puerta mientras corres con B.
-5. Start y Select sueltos; los dos juntos para salir.
-6. Pelícaro y caída: A, B, X, L2 y R2. Agua: A y L3.
+5. Start y Select, un toque cada uno; los dos juntos para salir. `launcher.log` dice `Start -> 1` o
+   `Select -> +` al mandarlo y, si el juego no hizo caso, `el juego no abrió…`.
+6. Pelícaro y caída: A, B, X, L2 y R2. Agua: A y L3. Sin la Escama del Dragón del Agua, Link solo nada
+   por arriba, también en Wii.
 7. Una bomba lanzada y otra rodada, y el arma de mira que tengas.
 
 ## 2. Velocidad: la prueba automática
@@ -64,7 +66,8 @@ Qué prueba y qué no:
 | | Comprobado en PC, simulado | Comprobado en la consola |
 |---|---|---|
 | Teclas, cortes, giros, remate, espada lenta | Sí | No |
-| Contexto por los rótulos del juego | Sí, con rótulos de mentira | No |
+| Contexto por los rótulos del juego | Sí, con un marcador que los borra como el de verdad | Falló el 31 dic (A corría, no buceaba); corregido, sin confirmar |
+| Start y Select | Sí | No abrían nada el 31 dic; corregido, causa sin confirmar |
 | Cámara: cuentas, paredes, transiciones | Sí | No |
 | Cámara: el desvío enlaza y no altera registros ni pila | Sí, con el código real del puente | No |
 | Cámara: el juego pasa por el desvío | `execute()`, la de seguimiento y las dos de paredes salen en los perfiles de tus pruebas de velocidad; `setView()` no, porque el juego solo la usa en escenas | No |

@@ -116,7 +116,8 @@ D_ESCENA=$(dir_de someGfxThingCallback__9dScGame_cFv); D_HUESOS=$(dir_de calcWor
 D_SONIDO=$(dir_de setFrame__21dSndSourceAnimSound_cFf); D_LINK=$(dir_de LINK__7dAcPy_c)
 D_MAPA=$(dir_de sInstance__9dLytMap_c); D_ETAPA=$(dir_de sInstance__8dStage_c)
 D_VOCES=$(dir_de UpdateAllVoices__Q44nw4r3snd6detail12VoiceManagerFv)
-D_ROTULOS=$(dir_de sInstance__18LytDoButtonRelated)
+D_ROTULOS=$(dir_de sInstance__18LytDoButtonRelated); D_CONTROL=$(dir_de execute__17dLytControlGame_cFv)
+D_ACCION=$(dir_de sInstance__14dLytDobutton_c); D_NORMAL=$(dir_de StateID_Normal__17dLytControlGame_c)
 # Cámara libre (biznaga/src/camara.h). Si falta una sola dirección confirmada, se queda la del juego.
 D_CAMARA=$(dir_de execute__13dCameraGame_cFv); D_PONVISTA=$(dir_de setView__13dCameraGame_cFRC7CamView)
 D_CRUZA=$(dir_de linCrossAttentionTarget__FRC7mVec3_cRC7mVec3_cR7mVec3_c); D_APARTA=$(dir_de fn_8007FE10__FR7mVec3_cR7mVec3_cR7mVec3_cf)
@@ -124,7 +125,7 @@ D_SIGUE=$(dir_de camHandler01); CON_CAMARA=1
 for d in $D_CAMARA $D_PONVISTA $D_CRUZA $D_APARTA $D_SIGUE; do [ "$d" != 00000000 ] || CON_CAMARA=0; done
 [ $CON_CAMARA = 1 ] || { D_CAMARA=00000000; echo "AVISO: cámara libre pendiente en este disco ($JUEGO): faltan direcciones confirmadas en symbols.txt"; }
 D_DIBUJO=$(dir_de draw__13dLytMapMain_cFv); D_TERRENO=$(dir_de fn_801B5970__10MapRelatedCFP9_GXTexObj)
-echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ | escena: $D_ESCENA $D_HUESOS | punteros: $D_PUNTERO | valores inválidos: $D_SONIDO $D_LINK | mapa: $D_MAPA $D_ETAPA $D_DIBUJO $D_TERRENO | voces: $D_VOCES | rótulos de los botones: $D_ROTULOS | cámara libre: $D_CAMARA $D_PONVISTA $D_CRUZA $D_APARTA $D_SIGUE"
+echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ | escena: $D_ESCENA $D_HUESOS | punteros: $D_PUNTERO | valores inválidos: $D_SONIDO $D_LINK | mapa: $D_MAPA $D_ETAPA $D_DIBUJO $D_TERRENO | voces: $D_VOCES | rótulos de los botones: $D_ROTULOS $D_CONTROL $D_ACCION $D_NORMAL | cámara libre: $D_CAMARA $D_PONVISTA $D_CRUZA $D_APARTA $D_SIGUE"
 # Las funciones más usadas, juntas en el ejecutable (plataforma/orden.py). Se
 # compilan solo esas, una vez. CALIENTES=0 lo deja como antes. Van
 # compactas (-Os): lo que frena es el tamaño del código, pero con las funciones
@@ -132,7 +133,7 @@ echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ | escena:
 CAL=""
 if [ "${CALIENTES:-1}" != 0 ] && [ -f "$ORDEN" ]; then
   if python3 "$REPO/plataforma/orden.py" fragmentos "$ORDEN" --shards "$WS/$GEN/build_shards/shards.cmake" -o "$SALIDA/calientes" \
-       --sin "$THP" "$D_LISTA" "$D_BUCLE" "$D_MATRIZ" "$D_ESCENA" "$D_HUESOS" "$D_PUNTERO" "$D_TERRENO" "$D_VOCES" "$D_CAMARA" \
+       --sin "$THP" "$D_LISTA" "$D_BUCLE" "$D_MATRIZ" "$D_ESCENA" "$D_HUESOS" "$D_PUNTERO" "$D_TERRENO" "$D_VOCES" "$D_CONTROL" "$D_CAMARA" \
        $([ "$DECIMALES" != 1 ] || echo --decimales); then
     CAL="$SALIDA/calientes/calientes.cmake"
   else echo "sigo sin juntar las funciones más usadas"; fi
@@ -148,7 +149,7 @@ aviso "compilando"; date
 docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/build" -v "$SALIDA:/salida" -v "$SALIDA:$SALIDA" \
   -e VARIANTE="${VARIANTE:-}" -e CAL="$CAL" -e CALIENTES_OPT="${CALIENTES_OPT--Os;SHELL:-mllvm -inline-threshold=225}" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
-  -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" -e D_SONIDO="$D_SONIDO" -e D_LINK="$D_LINK" -e D_MAPA="$D_MAPA" -e D_ETAPA="$D_ETAPA" -e D_DIBUJO="$D_DIBUJO" -e D_TERRENO="$D_TERRENO" -e D_VOCES="$D_VOCES" -e D_ROTULOS="$D_ROTULOS" \
+  -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" -e D_SONIDO="$D_SONIDO" -e D_LINK="$D_LINK" -e D_MAPA="$D_MAPA" -e D_ETAPA="$D_ETAPA" -e D_DIBUJO="$D_DIBUJO" -e D_TERRENO="$D_TERRENO" -e D_VOCES="$D_VOCES" -e D_ROTULOS="$D_ROTULOS" -e D_CONTROL="$D_CONTROL" -e D_ACCION="$D_ACCION" -e D_NORMAL="$D_NORMAL" \
   -e CON_CAMARA="$CON_CAMARA" -e D_CAMARA="$D_CAMARA" -e D_PONVISTA="$D_PONVISTA" -e D_CRUZA="$D_CRUZA" -e D_APARTA="$D_APARTA" -e D_SIGUE="$D_SIGUE" \
   -e ESPERO="$ESPERO" -e VERSION="$VERSION" -e PAGINA4K="$PAGINA4K" -e DECIMALES="$DECIMALES" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
   set -eo pipefail
@@ -168,7 +169,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
         -DBIZNAGA_LISTA_DIR="$D_LISTA" -DBIZNAGA_BUCLE_DIR="$D_BUCLE" -DBIZNAGA_PARO_DIR="$D_PARO" -DBIZNAGA_MATRIZ_DIR="$D_MATRIZ" \
         -DBIZNAGA_ESCENA_DIR="$D_ESCENA" -DBIZNAGA_HUESOS_DIR="$D_HUESOS" -DBIZNAGA_PUNTERO_DIR="$D_PUNTERO" \
         -DBIZNAGA_SONIDO_DIR="$D_SONIDO" -DBIZNAGA_LINK_DIR="$D_LINK" \
-        -DBIZNAGA_MAPA_DIR="$D_MAPA" -DBIZNAGA_ETAPA_DIR="$D_ETAPA" -DBIZNAGA_DIBUJO_DIR="$D_DIBUJO" -DBIZNAGA_TERRENO_DIR="$D_TERRENO" -DBIZNAGA_VOCES_DIR="$D_VOCES" -DBIZNAGA_ROTULOS_DIR="$D_ROTULOS" \
+        -DBIZNAGA_MAPA_DIR="$D_MAPA" -DBIZNAGA_ETAPA_DIR="$D_ETAPA" -DBIZNAGA_DIBUJO_DIR="$D_DIBUJO" -DBIZNAGA_TERRENO_DIR="$D_TERRENO" -DBIZNAGA_VOCES_DIR="$D_VOCES" -DBIZNAGA_ROTULOS_DIR="$D_ROTULOS" -DBIZNAGA_CONTROL_DIR="$D_CONTROL" -DBIZNAGA_ACCION_DIR="$D_ACCION" -DBIZNAGA_NORMAL_DIR="$D_NORMAL" \
         -DBIZNAGA_CAMARA_DIR="$D_CAMARA" -DBIZNAGA_PONVISTA_DIR="$D_PONVISTA" -DBIZNAGA_CRUZA_DIR="$D_CRUZA" -DBIZNAGA_APARTA_DIR="$D_APARTA" -DBIZNAGA_SIGUE_DIR="$D_SIGUE" \
         -DBIZNAGA_CALIENTES="$CAL" -DBIZNAGA_CALIENTES_OPT="$CALIENTES_OPT" \
         -DBIZNAGA_PAGINA4K="$([ "$PAGINA4K" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_DECIMALES="$([ "$DECIMALES" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_VARIANTE="$VARIANTE" \
