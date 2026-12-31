@@ -45,6 +45,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hle_remap  # noqa: E402
+import selector  # noqa: E402
 import ss_input  # noqa: E402
 
 
@@ -701,7 +702,7 @@ def write_tuna_rel(dst_rt, slots, symbols, juego, pid):
     if missing:
         raise SystemExit("no hay dirección confirmada para %s en %s" % (", ".join(missing), symbols))
     mods = sorted(slots["modulos"], key=lambda m: m["id"])
-    file_select = next((m["id"] for m in mods if m["nombre"].lower() == "d_lyt_file_select"), 0xffffffff)
+    file_select = next((m["id"] for m in mods if selector.es_selector(m["nombre"])), 0xffffffff)
     secs, rows = [], []
     for m in mods:
         first = len(secs)

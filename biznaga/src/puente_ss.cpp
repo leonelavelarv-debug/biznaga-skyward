@@ -32,7 +32,7 @@ __attribute__((constructor(101))) static void exigirPaginas4k() {
         fprintf(stderr, "[biznaga] accesos directos a memoria: páginas de 4 KiB comprobadas\n");
         return;
     }
-    fprintf(stderr, "[biznaga] ERROR: este ejecutable es para páginas de 4 KiB y aquí miden %ld. Usa el normal.\n", n);
+    fprintf(stderr, "[biznaga] ERROR: este ejecutable es para páginas de 4 KiB y aquí miden %ld. Compila con PAGINA4K=0.\n", n);
     fflush(stderr);
     _Exit(4);
 }
