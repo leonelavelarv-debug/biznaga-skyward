@@ -1,11 +1,12 @@
 # Experimento de velocidad en la RG35XX H
 
-Rama `experimental/h700-pgo`, desde `14373fb` (0.2.20) y puesta al día con la 0.2.22.
+Rama `experimental/h700-pgo`, desde `14373fb` (0.2.20) y puesta al día con la 0.2.23.
 
 | Ronda | Cambio | Estado |
 |---|---|---|
 | 1 | Páginas de 4 KiB fijas | **PASA** en la consola: 13,3 → 17,4 pasos/s. Es lo normal desde la 0.2.22 |
-| 2 | Decimales compactos (`DECIMALES=1`) | En el banco, bien. **Sin medir en la consola**: apagado en el ejecutable normal |
+| 2 | Decimales compactos (`DECIMALES=1`) | **PASA** en la consola: 17,3 → 19,6 pasos/s. Es lo normal desde la 0.2.23 |
+| 3 | Direcciones compartidas (`DIRECCIONES=1`) | En el banco, bien. **Sin medir en la consola**: apagado en el ejecutable normal |
 
 Cada dato lleva su origen: **[consola]** sale de un registro real, **[banco]** de código ARM64
 ejecutado en un emulador en la PC, **[estimación]** de un modelo. Solo la consola decide.
@@ -135,6 +136,62 @@ predice cuánto subirán los pasos por segundo.
 **Se descarta si** las 1000 funciones no bajan al menos un 5 % en el juego de verdad (lo dice
 `experimento.sh`), o si B no pasa las reglas de `medir.py`, las mismas de la ronda 1.
 
+## Ronda 2: resultado en la consola [consola]
+
+Seis partidas automáticas en el mismo punto, 0.2.22 contra ella con decimales compactos:
+
+| | A | B, decimales | |
+|---|---|---|---|
+| Pasos/s | 17,3 | 19,6 | +13,3 % |
+| Imágenes/s | 8,6 | 9,8 | +14,0 % |
+| p95 entre pasos | 80 ms | 72 ms | −10 % |
+| Tiempo esperando código | 34 % | 31 % | |
+| Las 1000 funciones más usadas | 4664 KiB | 3577 KiB | −23 % |
+
+Par a par: +13,9, +11,1 y +14,6 %. A consigo misma varía 2,3 %. Seis cierres limpios, 57 °C.
+
+## Ronda 3: de dónde viene la espera
+
+Con la 0.2.23, por cada 1000 instrucciones hay 23 fallos de caché de código, 4,4 de datos y 5,3 que
+llegan a la RAM. Cada fallo de datos cuesta unos 128 ciclos: son de RAM, no de la segunda caché
+[estimación, a partir de los contadores]. Los dos remedios son menos código y menos accesos.
+
+| Candidato | Evidencia [consola] | Riesgo | Decisión |
+|---|---|---|---|
+| Sonido en otro núcleo | 8,3 % del hilo del juego | **Alto**: el sonido supone que el juego no corre a la vez, y el runtime usa un solo hilo para los dos | Descartado |
+| Llamadas por puntero | 5 % entre las tres funciones, casi todo inevitable | Medio | Después |
+| Cámara, choques, clima… en C++ propio | Ninguna función pasa del 1,3 %; choques en total, 10 % | Alto y mucho trabajo por poco | Descartado por ahora |
+| **Direcciones compartidas** | Leer un entero cuesta 4 instrucciones y guardarlo 7, en todo el código traducido | **Medio-bajo**: mismos bytes, comprobado; apagado por defecto | **Implementar y medir** |
+
+**Qué hace.** El traductor escribe cada acceso como «registro + desplazamiento» en 32 bits y luego
+suma la base de la memoria. Como esa suma podría dar la vuelta, el compilador la repite en cada
+campo de un mismo objeto. `biznaga/include/biznaga_direcciones.h` suma la base al registro una vez,
+y el desplazamiento va dentro de la instrucción. `orden.py --direcciones` cambia el texto del
+traductor solo en el primer argumento de cada acceso. Además:
+
+- Para saber si un guardado va a la GPU se mira un bit de la dirección en vez de comparar un rango.
+  Ese bit no lo tiene ninguna dirección de la RAM; si está puesto, decide la función de WiiCompiled.
+- Los decimales se leen y guardan directamente en su registro.
+- Tres guardados seguidos en un objeto pasan de 21 instrucciones a 8.
+
+**Qué cambia.** Nada, salvo que registro + desplazamiento pase de 4 GiB, que en la Wii es un acceso
+inválido. Con desplazamiento negativo y fuera de la pila se deja la suma de siempre. En 30 registros
+de la consola no hay ni un aviso de acceso fuera de la memoria.
+
+**Comprobado [banco].** Cada acceso contra el original en ARM64 emulado, en todas las zonas de
+memoria y en los bordes de la GPU: mismos bytes, mismos valores y mismas llamadas a la GPU, con
+`-Os` y con `-O2`. De siete errores puestos a propósito, los siete encontrados.
+
+| Banco, 90 clases, datos 7 / 11 / 16 | 0.2.23 | Más direcciones | |
+|---|---|---|---|
+| Código | 1008 KiB | 870 KiB | −14 % |
+| Instrucciones (millones) | 1,96 / 3,06 / 4,39 | 1,70 / 2,65 / 3,79 | −13 / −13 / −14 % |
+| Fallos de L1 de código (miles) | 80,2 / 127,0 / 187,5 | 66,8 / 105,9 / 156,2 | −17 % |
+| Memoria final | | | igual (3 de 3) |
+
+Las funciones del banco son inventadas: no predice cuánto subirán los pasos por segundo. **Se
+descarta** con las mismas reglas de las rondas anteriores.
+
 ## Qué aporta MK8 Redux
 
 Revisión `189db8a` (0.2.0).
@@ -175,7 +232,7 @@ no pide `libclang-rt-18-dev`, que trae el runtime de perfiles; y el código trad
 
 ## Compilar y probar
 
-Opciones de **compilación** (cambian el ejecutable): `PAGINA4K`, `DECIMALES`, `AISLADO`, `VARIANTE`, `CALIENTES`,
+Opciones de **compilación** (cambian el ejecutable): `PAGINA4K`, `DECIMALES`, `DIRECCIONES`, `AISLADO`, `VARIANTE`, `CALIENTES`,
 `CALIENTES_OPT`. Opciones al **arrancar** (`env.experimento.txt` en la consola): `BIZNAGA_ESCALA`,
 `BIZNAGA_SALTO`, `BIZNAGA_SONDA`…
 
@@ -189,7 +246,7 @@ powershell -ExecutionPolicy Bypass -File scripts\desplegar_exp.ps1
 usadas del juego de verdad. Es la primera prueba para refutar la idea: si B no baja al menos un
 5 %, avisa y no hace falta seguir. SOUP01 no entra: no tiene lista de funciones ni medidas.
 
-En la consola aparecen «Biznaga EXP A actual» y «Biznaga EXP B decimales». Leen el disco de la
+En la consola aparecen «Biznaga EXP A actual» y «Biznaga EXP B direcciones». Leen el disco de la
 instalación normal y usan una **copia** de la partida, que se restaura en cada arranque.
 
 ### Sesión A/B automática
@@ -232,11 +289,11 @@ consola, y `wsl bash scripts/experimento.sh SOUE01 borrar`, sus volúmenes y sal
 ## Pruebas
 
 `probar.sh`, `probar_mando.sh` y `probar_glitch.sh` pasan igual en `main` y en la rama. Nuevas:
-`probar_pagina4k.sh` y `probar_decimales.sh` (código ARM64 con y sin cada opción),
+`probar_pagina4k.sh`, `probar_decimales.sh` y `probar_direcciones.sh` (código ARM64 con y sin cada opción),
 `probar_experimento.sh` (aislamiento, con Docker y consola simulados) y `plataforma/pruebas/prueba_medir.py` (el veredicto).
 
 En una máquina virtual que anuncia un procesador con AVX512-FP16 y no lo tiene, Mesa se cierra con
 «Illegal instruction», también en `main`: `GALLIUM_OVERRIDE_CPU_CAPS=avx`.
 
-**Sin hacer aquí, en la ronda 2:** la compilación ARM64 completa del juego y todo lo que pide la
+**Sin hacer aquí, en la ronda 3:** la compilación ARM64 completa del juego y todo lo que pide la
 consola (velocidad, temperatura, memoria, imagen, sonido, controles, partidas y 15 minutos de juego).
