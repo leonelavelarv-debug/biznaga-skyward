@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-#include "clics.h"
+#include "acciones.h"
 #include "cuadro.h"
 #include "efectos.h"
 #include "glitch.h"
@@ -46,7 +46,7 @@ void* usuMando;
 std::atomic<int> negro{0}, salir{0}, dibujando{0};
 std::atomic<uint64_t> presentados{0};
 std::atomic<uint32_t> esperas{0};
-std::atomic<int> pideCaptura{0};
+std::atomic<int> pideCaptura{0}, pideEscala{0}, pideMarca{0};
 GLuint progPant, vaoPant;
 int vpPant[4];  // dónde quedó la imagen en la última presentación
 
@@ -379,8 +379,6 @@ struct Diagnostico {
     Glitch* g = nullptr;
     LectorPantalla lector;
     Ejecucion hecho;
-    bool conR3 = false;
-    int asaR3 = 0;
     double msTraza = 0;
     u64 muestras = 0;
 
@@ -402,18 +400,10 @@ struct Diagnostico {
             return;
         }
         g = new Glitch(c);
-        conR3 = opcion("TUNA_DEBUG", 0);
         pintor().ejecucion = &hecho;
-        registro("[glitch] modo %d (%s), %dx%d, %s, historial de %d imágenes: %.1f MiB de RAM y %.1f de GPU | marca: %sF11 | carpeta %s", c.modo, c.modo > 1 ? "manual y automático" : "manual", c.ancho, c.alto,
-                 lector.directo565() ? "lectura RGB565" : "lectura RGBA8", kAntes + 1, double(g->bytes()) / 1048576, double(lector.bytesGpu()) / 1048576, conR3 ? "R3 o " : "", c.carpeta.c_str());
+        registro("[glitch] modo %d (%s), %dx%d, %s, historial de %d imágenes: %.1f MiB de RAM y %.1f de GPU | carpeta %s", c.modo, c.modo > 1 ? "manual y automático" : "manual", c.ancho, c.alto,
+                 lector.directo565() ? "lectura RGB565" : "lectura RGBA8", kAntes + 1, double(g->bytes()) / 1048576, double(lector.bytesGpu()) / 1048576, c.carpeta.c_str());
         if (opcion("BIZNAGA_FOTOS", 0)) registro("[glitch] BIZNAGA_FOTOS repinta la escena: esas imágenes quedan como intervenidas y no se analizan");
-    }
-    void clic(int q) {
-        if (!g) return;
-        const double t = seg();
-        if (q & Clics::MARCA) asaR3 = g->marcar(t);
-        if (q & Clics::CONFIRMA) g->confirmar(asaR3);
-        if (q & Clics::CANCELA) g->retirar(asaR3);
     }
     // Entre presentar() y todo lo que pueda repintar o intercambiar los búferes.
     Muestra* tomar(const Cuadro* c, bool nuevo, bool esNegro, double msPintar, int sonda) {
@@ -474,6 +464,21 @@ struct Diagnostico {
 };
 Diagnostico fallos;
 }  // namespace
+
+// Acciones manuales sin botón (acciones.h). Las cumple el hilo de dibujo.
+void bz::accionCaptura() { pideCaptura.store(1); }
+void bz::accionEscala() { pideEscala.fetch_add(1); }
+void bz::accionMarcarFallo() { pideMarca.store(1); }
+static void cumplirAcciones() {
+    for (int n = pideEscala.exchange(0); n > 0 && iniciada; n--) {
+        static int i = 0;
+        i = (i + 1) % 6;
+        escala.automatica = false;
+        pintor().escala(Escala::nivel[i]);
+        registro("escala %.0f %%", double(Escala::nivel[i]) * 100);
+    }
+    if (pideMarca.exchange(0) && fallos.g) fallos.g->confirmar(fallos.g->marcar(seg()));
+}
 
 extern "C" {
 int tuna_host_init(const TunaHostConfig* c) {
@@ -553,28 +558,14 @@ void tuna_host_set_input_callback(TunaHostInputCallback f, void* u) { cbMando = 
 void tuna_host_request_quit(void) { salir.store(1); }
 int tuna_host_quit_requested(void) { return salir.load(); }
 void tuna_host_set_black(int b) { negro.store(b != 0); }
-void tuna_host_debug_buttons(int l3, int r3) {
-    static const bool dep = opcion("TUNA_DEBUG", 0);
-    static bool a, b;
-    if (dep && r3 && !b && !fallos.g) pideCaptura.store(1);  // con el diagnóstico, R3 es la marca
-    if (dep && l3 && !a) {
-        // L3 recorre las resoluciones a mano.
-        static int i = 0;
-        i = (i + 1) % 6;
-        escala.automatica = false;
-        pintor().escala(Escala::nivel[i]);
-        registro("escala %.0f %%", double(Escala::nivel[i]) * 100);
-    }
-    a = l3, b = r3;
-}
+// El runtime la llama en cada vuelta con L3 y R3. Ya no son atajos: solo llegan al juego.
+void tuna_host_debug_buttons(int, int) {}
 void tuna_host_surface_size(uint32_t* w, uint32_t* h) {
     if (w) *w = uint32_t(anchoP);
     if (h) *h = uint32_t(altoP);
 }
 uint64_t tuna_host_presented_frames(void) { return presentados.load(); }
 
-// Esquema de controles (ss_input.py): 2 es dolphin. Tampoco está en las pruebas de PC.
-extern "C" __attribute__((weak)) int BiznagaControles();
 // Lo último que pidió el mando (ss_natural.inc); no está en las pruebas de PC.
 __attribute__((weak)) void TunaSS_VolcarCaja();
 
@@ -592,7 +583,6 @@ int tuna_host_run(volatile int* done) {
     int avisos = 0;
     bool marcado = false;
     bool hay = false, eraNegro = false, negroAhora = false;
-    Clics clics;
     int luz = -1;
     uint64_t grab0 = tuna_gx_recording_frame();
     while (true) {
@@ -604,25 +594,13 @@ int tuna_host_run(volatile int* done) {
                 if (!iniciada || saliendo > 0 || !opcion("BIZNAGA_FOTOS", 0)) salir.store(1);
                 else saliendo = seg();
             }
-            if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F12) pideCaptura.store(1);
-            if (fallos.g && ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F11 && !ev.key.repeat) fallos.g->confirmar(fallos.g->marcar(seg()));
-            // L3 y R3 a la vez: enciende o apaga el salto de dibujo.
-            // En dolphin L3 es la alforja, que se sostiene mientras se elige con el otro
-            // stick: solo vale si los dos clics llegan en 120 ms (clics.h).
-            if (ev.type == SDL_CONTROLLERBUTTONDOWN || ev.type == SDL_CONTROLLERBUTTONUP) {
-                clics.ventana = BiznagaControles && BiznagaControles() == 2;
-                clics.marcas = fallos.g && fallos.conR3;
-                const bool l3 = ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK;
-                if (l3 || ev.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
-                    const int q = clics.boton(l3, ev.type == SDL_CONTROLLERBUTTONDOWN, ev.cbutton.timestamp);
-                    if (q & Clics::SALTO) saltoCambiar();
-                    fallos.clic(q);
-                }
-            }
+            if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F12) accionCaptura();
+            if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F11 && !ev.key.repeat) accionMarcarFallo();
             if (cbEvento) cbEvento(&ev, usuEvento);
         }
         if (cbMando) cbMando(usuMando);
-        if (fallos.g) fallos.clic(clics.reloj(SDL_GetTicks())), fallos.lector.recoger(*fallos.g);
+        cumplirAcciones();
+        if (fallos.g) fallos.lector.recoger(*fallos.g);
         if (salir.load()) return fallos.cerrar(), 1;
         if (*done) return fallos.cerrar(), 0;
         if (!iniciada) {

@@ -12,7 +12,6 @@
 #include <array>
 #include <string>
 
-#include "clics.h"
 #include "glitch.h"
 using namespace bz;
 
@@ -460,34 +459,6 @@ void apuros() {
         OK(existe(j.paquete() + "/INCOMPLETO.txt"));
     }
 }
-void clics() {
-    titulo("R3 marca, L3 + R3 no, en los dos órdenes y con los dos esquemas");
-    auto usa = [](bool ventana, bool marcas, std::vector<std::array<int, 3>> v) {  // {ms, 0 L3 / 1 R3, baja}
-        Clics c;
-        c.ventana = ventana, c.marcas = marcas;
-        int marca = 0, firme = 0, quita = 0, salto = 0;
-        size_t k = 0;
-        for (u32 t = 0; t < 2500; t++) {
-            while (k < v.size() && u32(v[k][0]) == t) {
-                const int q = c.boton(!v[k][1], v[k][2], 1000 + t);
-                marca += !!(q & Clics::MARCA), quita += !!(q & Clics::CANCELA), salto += !!(q & Clics::SALTO), k++;
-            }
-            firme += !!(c.reloj(1000 + t) & Clics::CONFIRMA);
-        }
-        return std::array<int, 4>{marca, firme, quita, salto};
-    };
-    using R = std::array<int, 4>;
-    for (bool v : {true, false}) {
-        OK((usa(v, true, {{10, 1, 1}, {60, 1, 0}}) == R{1, 1, 0, 0}));                                  // R3 solo
-        OK((usa(v, true, {{10, 1, 1}, {900, 1, 0}}) == R{1, 1, 0, 0}));                                 // R3 sostenido
-        OK((usa(v, true, {{10, 1, 1}, {70, 0, 1}, {300, 1, 0}, {310, 0, 0}}) == R{1, 0, 1, 1}));        // R3 y luego L3
-        OK((usa(v, true, {{10, 0, 1}, {70, 1, 1}, {300, 1, 0}, {310, 0, 0}}) == R{0, 0, 0, 1}));        // L3 y luego R3
-        OK((usa(v, false, {{10, 1, 1}, {60, 1, 0}, {500, 0, 1}, {520, 1, 1}}) == R{0, 0, 0, 1}));       // apagado: solo el salto
-        OK((usa(v, true, {{10, 1, 1}, {40, 1, 0}, {400, 1, 1}, {440, 1, 0}}) == R{2, 2, 0, 0}));        // dos marcas
-    }
-    OK((usa(true, true, {{10, 0, 1}, {600, 1, 1}, {650, 1, 0}, {900, 0, 0}}) == R{1, 1, 0, 0}));   // alforja abierta y R3: marca
-    OK((usa(false, true, {{10, 1, 1}, {600, 0, 1}, {650, 1, 0}, {900, 0, 0}}) == R{1, 0, 1, 1}));  // clásico: sin ventana
-}
 void noFinitos() {
     titulo("trazas: huellas estables, valores no finitos y listas truncadas");
     auto crear = [](float raro, float x) {
@@ -517,7 +488,7 @@ int main(int n, char** a) {
     char t[] = "/tmp/biznaga-glitch-XXXXXX";
     raiz = conservar ? a[1] : mkdtemp(t);
     mkdir(raiz.c_str(), 0755);
-    defectos(), manual(), tranquilos(), barreras(), apuros(), clics(), noFinitos();
+    defectos(), manual(), tranquilos(), barreras(), apuros(), noFinitos();
     if (!conservar && system(("rm -rf '" + raiz + "'").c_str())) {}
     puts(malos ? "HAY FALLOS" : "TODO BIEN");
     return malos != 0;

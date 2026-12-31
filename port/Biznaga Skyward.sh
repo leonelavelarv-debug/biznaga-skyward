@@ -72,31 +72,17 @@ printf '%s\n' "$JUEGO" > "$GAMEDIR/UserData/disco.txt"
 bash "$GAMEDIR/configurar.sh" "$GAMEDIR" "$DATA" || falla "No pude escribir UserData/Config.toml (¿tarjeta llena?)."
 
 export TUNA_GAMEDIR="$GAMEDIR" TUNA_CACHE="$GAMEDIR/cache"
-unset BIZNAGA_CONTROLES TUNA_SS_ESPADA TUNA_PAD_LAYOUT
 if [ -f "$GAMEDIR/env.txt" ]; then
   while IFS= read -r l || [ -n "$l" ]; do
     l="${l%$'\r'}"
     case "$l" in ''|'#'*) continue ;; esac
+    # Controles de antes: ya solo hay un esquema (docs/CONTROLES.md). El archivo no se toca.
+    case "$l" in BIZNAGA_CONTROLES=*|TUNA_SS_ESPADA=*|TUNA_PAD_LAYOUT=*|TUNA_PAD_SWAP_AB=*|TUNA_SS_CORTE=*) echo "env.txt: ya no se usa: $l"; continue ;; esac
     if [[ $l =~ ^(BIZNAGA_|TUNA_|SDL_)[A-Za-z0-9_]+= ]]; then export "$l"; echo "env.txt: $l"
     else echo "env.txt: línea ignorada: $l"; fi
   done < "$GAMEDIR/env.txt"
 fi
-# Controles: la regla completa está en el ejecutable, que la anota en este registro.
-# Aquí solo hace falta saber si es el perfil natural (dolphin o clasico) por las letras.
-case "${BIZNAGA_CONTROLES:-}" in
-  dolphin|clasico) export TUNA_SS_ESPADA=natural ;;
-  *) case "${TUNA_SS_ESPADA:-}" in stick|botones) ;; *) export TUNA_SS_ESPADA=natural ;; esac ;;
-esac
-# Letras físicas del mando
-layout="${TUNA_PAD_LAYOUT:-}"
-[ -z "$layout" ] && [ -f layout.txt ] && layout="$(tr -d '\r\n' < layout.txt)"
-case "${layout,,}" in
-  nintendo|xbox) layout="${layout,,}" ;;
-  *) [ "$TUNA_SS_ESPADA" = natural ] && layout=nintendo || layout=xbox ;;
-esac
-base=xbox; [ "$TUNA_SS_ESPADA" = natural ] && base=nintendo
-[ "$layout" = "$base" ] && export TUNA_PAD_SWAP_AB=0 || export TUNA_PAD_SWAP_AB=1
-export TUNA_PAD_LAYOUT="$layout"
+[ ! -f layout.txt ] || echo "layout.txt ya no se usa: las letras son las de la consola (A a la derecha)"
 
 [ "${BIZNAGA_RELOJES:-1}" = 0 ] || bash "$GAMEDIR/gpu.sh" subir
 export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}"

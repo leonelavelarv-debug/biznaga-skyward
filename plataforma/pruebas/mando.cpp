@@ -23,11 +23,13 @@ struct TranslatedFunctionRegistry { static void* FindByAddressPtr(uint32_t) { re
 void InvokeIndirectCpu(uint32_t, CpuContext*) {}
 static bool selector = false;
 extern "C" bool TunaSS_FileSelect() { return selector; }
+// Los rótulos de los botones, como los guarda el juego. sinRotulos: disco sin dirección confirmada.
+static const bool sinRotulos = std::getenv("PRUEBA_SIN_ROTULOS") != nullptr;
+extern "C" uint32_t BiznagaRotulos() { return sinRotulos ? 0 : 0x80520000; }
 // Lo que pad.cpp ya tiene alrededor de la captura.
 static std::mutex g_padMutex;
 static SDL_GameController mandoReal;
 static SDL_GameController* g_ports[4] = {&mandoReal};
-static bool g_swapAB = [] { const char* s = std::getenv("TUNA_PAD_SWAP_AB"); return s && std::strcmp(s, "0") != 0; }();
 static bool g_keyboard = true;
 static int InstanceId(SDL_GameController* p) { return p->id; }
 #include "tuna_ss_input.h"
@@ -46,6 +48,8 @@ void accion(uint32_t v) { Memory::Write32(A + 0x36c, v); }
 void estado(uint32_t v) { Memory::Write32(A + 0x348, v); }
 void banderas(uint32_t v) { Memory::Write32(A + 0x364, v); }
 void montura(int v) { Memory::Write8(A + 0x339, uint8_t(v)); }
+void rotulo(int boton, uint32_t v = kNada) { Memory::Write32(0x80521004 + 4 * boton, v); }
+void rotulos() { Memory::Write32(0x80520000, 0x80521000); Memory::Write32(0x80521000, 0x80522000); for (int i = 0; i < kRotulos; i++) rotulo(i); }
 
 // ---- lo que el juego vería en cada lectura
 struct Visto { int cortes[8]{}, estocadas = 0, giroH = 0, giroV = 0, remates = 0, escudo = 0, aleteos = 0; std::map<uint32_t, int> pulsos;
@@ -106,16 +110,15 @@ void ms(int k) {
 }
 // ---- el mando físico, por letras
 enum Tecla { tA, tB, tX, tY, L1, R1, L2, R2, L3, R3, ARR, ABA, IZQ, DER, START, SELECT };
-bool xbox = false;
 void eje(int i, float f) { SDL_Event e; e.type = SDL_CONTROLLERAXISMOTION; e.caxis.axis = uint8_t(i); e.caxis.value = mandoReal.eje[i] = Sint16(f * 32767); cola.push_back(e); }
 void tecla(Tecla t, bool baja) {
     if (t == L2 || t == R2) return eje(t == L2 ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT, baja ? 1 : 0);
     int b = 0;
     switch (t) {
-    case tA: b = xbox ? SDL_CONTROLLER_BUTTON_A : SDL_CONTROLLER_BUTTON_B; break;
-    case tB: b = xbox ? SDL_CONTROLLER_BUTTON_B : SDL_CONTROLLER_BUTTON_A; break;
-    case tX: b = xbox ? SDL_CONTROLLER_BUTTON_X : SDL_CONTROLLER_BUTTON_Y; break;
-    case tY: b = xbox ? SDL_CONTROLLER_BUTTON_Y : SDL_CONTROLLER_BUTTON_X; break;
+    case tA: b = SDL_CONTROLLER_BUTTON_B; break;
+    case tB: b = SDL_CONTROLLER_BUTTON_A; break;
+    case tX: b = SDL_CONTROLLER_BUTTON_Y; break;
+    case tY: b = SDL_CONTROLLER_BUTTON_X; break;
     case L1: b = SDL_CONTROLLER_BUTTON_LEFTSHOULDER; break;
     case R1: b = SDL_CONTROLLER_BUTTON_RIGHTSHOULDER; break;
     case L3: b = SDL_CONTROLLER_BUTTON_LEFTSTICK; break;
@@ -135,10 +138,8 @@ void izq(float x, float y) { eje(SDL_CONTROLLER_AXIS_LEFTX, x); eje(SDL_CONTROLL
 void toque(Tecla t, int d = 60) { tecla(t, true); ms(d); tecla(t, false); }
 void limpiar() {
     for (int t = tA; t <= SELECT; t++) if (t == L2 || t == R2 || mandoReal.boton[0] || true) tecla(Tecla(t), false);
-    der(0, 0); izq(0, 0); accion(0); estado(0); banderas(0x90081185); montura(0); selector = false;
+    der(0, 0); izq(0, 0); accion(0); estado(0); banderas(0x90081185); montura(0); rotulos(); selector = false;
     ms(1500);
-    toque(DER, 400);   // por si quedó un modo a mano: → + A
-    ms(100); tecla(DER, true); ms(350); tecla(tA, true); ms(80); tecla(tA, false); tecla(DER, false); ms(1200);
     v = {};
 }
 uint32_t hold() { return U(S + kHold); }
@@ -149,88 +150,147 @@ void link() { Memory::Write32(A + 8, 0x00c80100); Memory::Write32(A + 0x60, 0x80
 
 void flick(int d, int dentro = 90) { der(std::cos(d * kPi / 4), std::sin(d * kPi / 4)); ms(dentro); der(0, 0); }
 
-void dolphin() {
-    PARTE("botones a pie") {
-        tecla(L2, true); ms(100); OK(hold() == kWZ); tecla(L2, false); ms(80);
-        tecla(L1, true); ms(100); OK(hold() == kWC); tecla(L1, false); ms(80);
-        tecla(tB, true); ms(100); OK(hold() == kWB); tecla(tB, false); ms(80);
-        tecla(tA, true); izq(0, 1); ms(100); OK(hold() == kWA && F(S + kFsStick + 4) > .9f); tecla(L2, true); ms(80); OK(hold() == (kWA | kWZ)); tecla(L2, false); tecla(tA, false); izq(0, 0); ms(80);
-        toque(IZQ, 200); ms(100); OK(v.pulsos[kWMinus] == 1 && v.pulsos[kWB] == 1 && !v.pulsos[kW1] && !v.pulsos[kWLeft]);
-        tecla(L3, true); ms(250); OK(hold() == kWMinus); tecla(L3, false); ms(100); OK(!hold());
-        toque(ABA); ms(80); OK(v.pulsos[kWDown] == 1); toque(R3, 200); ms(150);
-        OK(!v.total() && !v.escudo);
-        toque(START); ms(80); OK(v.pulsos[kW1] == 1 && n.mode == Mode::Menu); v = {}; tecla(IZQ, true); ms(200); OK(hold() == kWLeft && !v.pulsos[kWMinus]); tecla(IZQ, false); ms(80); v.pulsos[kW1] = 1; toque(START); ms(80); OK(v.pulsos[kW1] == 2 && n.mode == Mode::Foot);
-        toque(SELECT); ms(80); OK(v.pulsos[kWPlus] == 1 && n.mode == Mode::Menu); toque(tB); ms(80); OK(n.mode == Mode::Foot);
-        toque(DER, 80); ms(80); OK(v.pulsos[kW2] == 1); toque(DER, 80); ms(80); OK(v.pulsos[kW2] == 2);
+// Ida y vuelta por un eje: medio ciclo de `m` ms. `salto`: de un extremo al otro, sin nada en medio.
+void vaiven(float x, float y, int golpes, int m, bool salto) {
+    for (int i = 0; i < golpes; i++) {
+        const float s = i & 1 ? -1.f : 1.f;
+        if (!salto) for (int k = 1; k <= 4; k++) { const float f = (i ? -s : 0) + (s - (i ? -s : 0)) * k / 5; der(x * f, y * f); ms(m / 8); }
+        der(x * s, y * s); ms(salto ? m : m / 2);
     }
-    PARTE("estocada, escudo y giro: uno por orden") {
-        for (int i = 0; i < 10; i++) toque(tX, 200), ms(400);
+    der(0, 0);
+}
+bool cam(uint32_t b) { return camara.bits & b; }
+
+void controles() {
+    PARTE("botones a pie") {
+        tecla(L2, true); ms(100); OK(hold() == kWZ && cam(4)); tecla(L2, false); ms(80);
+        tecla(L1, true); ms(100); OK(!hold() && cam(2)); tecla(L1, false); ms(80);
+        tecla(R1, true); ms(250); OK(hold() == kWMinus); tecla(R1, false); ms(80);
+        tecla(R2, true); ms(100); OK(hold() == kWB); tecla(R2, false); ms(80);
+        tecla(ARR, true); ms(100); OK(hold() == kWC); tecla(ARR, false); ms(80);
+        tecla(tA, true); ms(100); OK(hold() == kWA); tecla(tA, false); ms(80);
+        toque(ABA); ms(80); toque(DER, 80); ms(80); toque(DER, 80); ms(80); toque(IZQ, 200); toque(tY, 200); ms(100);
+        OK(v.pulsos[kWDown] == 1 && v.pulsos[kW2] == 2 && !v.pulsos[kWLeft] && !v.pulsos[kWRight] && !v.pulsos[kW1] && !v.pulsos[kWUp]);
+        OK(!v.total() && !v.escudo);
+        toque(START); ms(150); OK(v.pulsos[kW1] == 1 && n.mode == Mode::Menu); tecla(IZQ, true); ms(200); OK(hold() == kWLeft); tecla(IZQ, false); ms(80);
+        toque(START); ms(150); OK(v.pulsos[kW1] == 2 && n.mode == Mode::Foot);
+        toque(SELECT); ms(150); OK(v.pulsos[kWPlus] == 1 && n.mode == Mode::Menu); v = {}; toque(tB); ms(80); OK(n.mode == Mode::Foot && v.pulsos[kWB] == 1 && !v.pulsos[kWA]);
+        ms(300); toque(tX); ms(100); OK(v.pulsos[kWUp] == 1);
+    }
+    PARTE("A interactúa, B corre, cancela o guarda") {
+        estado(4);   // espada guardada
+        tecla(tB, true); ms(200); OK(!hold()); izq(0, 1); ms(100); OK(hold() == kWA && F(S + kFsStick + 4) > .9f); ms(500); OK(v.pulsos[kWA] == 1); izq(0, 0); tecla(tB, false); ms(100); OK(!hold()); v = {};
+        izq(0, 1); ms(200); toque(tB, 300); ms(100); OK(v.pulsos[kWA] == 1); v = {};
+        if (!sinRotulos) {
+            rotulo(rA, 16); toque(tB, 300); ms(100); OK(!v.pulsos[kWA]);              // «hablar»: B no habla
+            tecla(tB, true); ms(100); rotulo(rA, 95); ms(100); OK(hold() == kWA); rotulo(rA, 16); ms(200); OK(v.pulsos[kWA] == 1); tecla(tB, false); ms(80); v = {};
+            toque(tA); ms(80); OK(v.pulsos[kWA] == 1); rotulo(rA, 95); v = {}; toque(tA, 200); ms(80); OK(!v.pulsos[kWA]);   // «correr»: A no corre
+        }
+        tecla(L2, true); ms(60); v = {}; toque(tA, 100); ms(80); OK(v.pulsos[kWA] == 1); v = {}; toque(tB, 200); ms(80); OK(!v.pulsos[kWA]); tecla(L2, false);   // fijado: A salta, B no
+        izq(0, 0); rotulo(rA); estado(0); ms(200); v = {}; toque(tB); ms(80); OK(v.pulsos[kWA] == 1);          // espada fuera: B la guarda
+        estado(4); if (!sinRotulos) { rotulo(rB, 131); v = {}; toque(tB); ms(80); OK(v.pulsos[kWB] == 1 && !v.pulsos[kWA]); }
+        // Corriendo se abre una conversación: B no confirma ni cancela nada.
+        rotulo(rB); izq(0, 1); tecla(tB, true); ms(200); banderas(0x90081585); v = {}; ms(400); OK(n.mode == Mode::Menu && !hold() && !v.pulsos[kWA] && !v.pulsos[kWB]); tecla(tB, false);
+    }
+    PARTE("estocada y escudo: uno por orden") {
+        for (int i = 0; i < 10; i++) toque(R3, 200), ms(400);
         OK(v.estocadas == 10 && v.total() == 10 && !v.escudo);
-        tecla(L2, true); ms(100); toque(tX, 200); ms(400); OK(v.estocadas == 11); tecla(L2, false); ms(100); v = {};
-        for (int i = 0; i < 10; i++) toque(tY, 200), ms(400);
-        OK(v.escudo == 10 && !v.total()); v = {};
-        for (int i = 0; i < 10; i++) toque(R1, 200), ms(500);
-        OK(v.giroH == 10 && v.total() == 10 && !v.escudo);
+        tecla(L2, true); ms(100); toque(R3, 200); ms(400); OK(v.estocadas == 11); tecla(L2, false); ms(100); v = {};
+        for (int i = 0; i < 10; i++) toque(L3, 200), ms(400);
+        OK(v.escudo == 10 && !v.total());
+    }
+    PARTE("L3 y R3 llegan solos y a la vez, en la primera lectura") {
+        for (int orden = 0; orden < 2; orden++) for (int hueco : {0, 80, 119, 120, 200}) for (int suelta = 0; suelta < 2; suelta++) {
+            v = {}; const uint32_t t = reloj; tecla(orden ? L3 : R3, true); ms(tJuego + 2); OK(orden ? v.escudo == 1 : v.estocadas == 1); OK(ultimoGesto - t <= uint32_t(tJuego + 1));
+            if (hueco > tJuego + 2) ms(hueco - tJuego - 2);
+            tecla(orden ? R3 : L3, true); ms(300); tecla(suelta ? L3 : R3, false); ms(60); tecla(suelta ? R3 : L3, false); ms(400);
+            OK(v.escudo == 1 && v.estocadas == 1 && v.total() == 1 && v.pulsos.empty());
+            v = {}; tecla(L3, true); tecla(R3, true); ms(300); tecla(L3, false); tecla(R3, false); ms(400); OK(v.escudo == 1 && v.total() == 1 && v.pulsos.empty());
+        }
     }
     PARTE("ocho direcciones, diez veces cada una") {
         for (int k = 0; k < 10; k++) for (int d = 0; d < 8; d++) { const int c = v.cortes[d]; flick(d, 60 + 37 * k); ms(700); OK(v.cortes[d] == c + 1); }
         printf("[%d de 80] ", v.cortesTodos()); OK(v.total() == 80);
         v = {}; for (int d = 0; d < 8; d++) if (d != 2) { der(std::cos(d * kPi / 4), std::sin(d * kPi / 4)); ms(3000); der(0, 0); ms(800); } OK(v.total() == 7);
     }
-    PARTE("giro vertical y remate en cualquier orden") {
-        for (int orden = 0; orden < 2; orden++) for (int hueco : {0, 5, 15, 25}) for (int fase = 0; fase < 33; fase += 4) {
-            v = {}; ms(fase);
-            if (orden) { tecla(R1, true); ms(hueco); der(0, -1); } else { der(0, -1); ms(hueco); tecla(R1, true); }
-            ms(200); tecla(R1, false); der(0, 0); ms(700); OK(v.giroV == 1 && v.total() == 1);
-            v = {}; tecla(L2, true); ms(100 + fase);
-            if (orden) { tecla(R1, true); ms(hueco); der(0, -1); } else { der(0, -1); ms(hueco); tecla(R1, true); }
-            ms(200); tecla(R1, false); der(0, 0); tecla(L2, false); ms(700); OK(v.remates == 1 && v.total() == 1);
+    PARTE("de un extremo al otro sin pasar por el centro") {
+        for (int eje = 0; eje < 2; eje++) for (int salto = 0; salto < 2; salto++) for (int fase = 0; fase < 33; fase += 6) {
+            v = {}; ms(fase); const float x = eje ? 0 : 1, y = eje ? 1 : 0;
+            der(x, -y); ms(320); vaiven(-x, y, 1, 80, salto); ms(900);
+            OK(v.cortes[eje ? 6 : 0] == 1 && v.cortes[eje ? 2 : 4] == 1 && v.total() == 2);
         }
-        v = {}; tecla(L2, true); der(0, -1); tecla(R1, true); ms(200); tecla(R1, false); der(0, 0); tecla(L2, false); ms(700); OK(v.remates == 1 && v.total() == 1);
-        v = {}; tecla(L2, true); ms(80); der(0, 1); tecla(R1, true); ms(200); tecla(R1, false); der(0, 0); tecla(L2, false); ms(700); OK(v.giroV == 1 && v.total() == 1);
     }
-    PARTE("R2: rayo y postura") {
-        tecla(R2, true); ms(1200); OK(pitchA > 1.4f && !v.total()); estado(1u << 20); ms(200); tecla(R2, false); ms(800); OK(pitchA > 1.4f);
-        toque(tY); ms(300); OK(v.escudo == 1 && pitchA > 1.4f); flick(6); ms(60); OK(v.cortes[6] == 1); estado(0); ms(900); OK(v.total() == 1 && std::fabs(pitchA) < .1f);
-        v = {}; der(1, 0); ms(10); tecla(R2, true); ms(60); v = {};
-        for (int i = 0; i < 200; i++) { der(std::cos(i * .1f), std::sin(i * .1f)); ms(20); } OK(!v.estocadas && !v.giroH && !v.giroV && !v.remates); OK(n.posture && !g.sw.len);
-        der(0, 0); ms(60); tecla(R2, false); ms(900); v = {}; ms(500); OK(!v.total());
-        // el stick sostenido arriba también la alza, sin otro corte
-        der(0, 1); ms(2500); OK(v.total() == 1 && pitchA > 1.4f); der(0, 0); ms(1000);
-    }
-    PARTE("clics: L3 + R3 no hace nada más") {
-        for (int orden = 0; orden < 2; orden++) for (int hueco : {0, 30, 80, 110}) for (int suelta = 0; suelta < 2; suelta++) {
-            n.mode = Mode::Auto; v = {}; tecla(orden ? L3 : R3, true); ms(hueco); tecla(orden ? R3 : L3, true); ms(300);
-            tecla(suelta ? L3 : R3, false); ms(120); tecla(suelta ? R3 : L3, false); ms(300); OK(!v.pulsos[kWMinus] && !v.total());
+    PARTE("lento coloca la espada; rápido corta") {
+        for (int d = 0; d < 8; d++) {
+            const float a = d * kPi / 4; v = {};
+            for (int k = 1; k <= 20; k++) der(std::cos(a) * k / 20, std::sin(a) * k / 20), ms(25);
+            ms(400); if (d != 2) OK(!v.total() && std::fabs(g.yaw + 1.45f * std::cos(a)) < .1f && std::fabs(g.pitch - 1.56f * std::sin(a)) < .1f);
+            for (int k = 20; k >= 0; k--) der(std::cos(a) * k / 20, std::sin(a) * k / 20), ms(25);
+            ms(500); OK(!v.total() && std::fabs(g.yaw) < .05f && std::fabs(g.pitch) < .05f);
         }
-        v = {}; toque(L3, 40); ms(200); OK(v.pulsos[kWMinus] == 1);
-        v = {}; tecla(L3, true); ms(400); toque(R3, 80); ms(200); OK(hold() == kWMinus && v.pulsos[kWMinus] == 1); tecla(L3, false); ms(200);
+        v = {}; for (int k = 0; k <= 20; k++) der(0, -k / 20.f), ms(20);
+        for (int i = 0; i < 300; i++) { der(std::sin(i * .06f), -std::cos(i * .06f)); ms(20); } OK(!v.total());   // círculos
+        for (int k = 20; k >= 0; k--) der(.5f * k / 20, 0), ms(20);
+    }
+    PARTE("giros y remate") {
+        for (int m : {60, 90, 130}) for (int salto = 0; salto < 2; salto++) for (int lado = 0; lado < 3; lado++) for (int fase = 0; fase < 33; fase += 8) {
+            v = {}; ms(fase); lado < 2 ? vaiven(lado ? 1 : -1, 0, 3, m, salto) : vaiven(0, 1, 3, m, salto); ms(1200);
+            OK(v.giroH == (lado < 2) && v.giroV == (lado == 2) && !v.remates && v.cortesTodos() <= 2 && !v.estocadas);
+        }
+        for (int caso = 0; caso < 3; caso++) {   // en pie, en el suelo, en el suelo sin L2
+            rotulo(rMando, caso ? 67 : kNada); v = {}; if (caso < 2) tecla(L2, true); ms(100); vaiven(0, 1, 3, 90, false); ms(1200); tecla(L2, false); ms(100);
+            const bool remate = caso == 1 || (sinRotulos && caso == 0);
+            OK(v.remates == remate && v.giroV == !remate && !v.giroH);
+        }
+        rotulo(rMando); v = {}; for (int i = 0; i < 4; i++) { flick(i & 1 ? 0 : 4, 60); ms(420); } OK(!v.giroH && v.cortesTodos() == 4);   // cortes alternos, sin prisa
+        v = {}; vaiven(1, 0, 6, 80, false); ms(1200); OK(v.giroH == 2);
+    }
+    PARTE("rayo celestial") {
+        der(0, 1); ms(1500); OK(v.total() == 1 && v.cortes[2] == 1 && pitchA > 1.4f); estado(1u << 20); ms(200); der(0, 0); ms(600); OK(pitchA > 1.4f && v.total() == 1);
+        toque(L3); ms(300); OK(v.escudo == 1 && pitchA > 1.4f); v = {}; flick(6); ms(60); OK(v.cortes[6] == 1); estado(0); ms(900); OK(v.total() == 1 && std::fabs(pitchA) < .1f);
+        // De arriba abajo de una vez, y con la estocada.
+        for (int k = 0; k < 2; k++) { v = {}; der(0, 1); ms(1500); estado(1u << 20); ms(150); v = {}; if (k) toque(R3); else vaiven(0, -1, 1, 80, true); ms(120); estado(0); ms(900); OK(v.total() == 1 && (k ? v.estocadas : v.cortes[6]) == 1); der(0, 0); ms(500); }
+        v = {}; der(0, 1); ms(700); der(0, 0); ms(1000); OK(v.total() == 1 && std::fabs(pitchA) < .1f);   // sin cargar, baja
+    }
+    PARTE("L1: el derecho es la cámara, no la espada") {
+        tecla(L1, true); ms(60); izq(0, 1);
+        for (int d = 0; d < 8; d++) { flick(d, 120); OK(cam(2)); ms(300); } vaiven(1, 0, 6, 80, false); vaiven(0, 1, 6, 80, true); der(0, 1); ms(1200);
+        OK(!v.total() && !v.escudo && v.pulsos.empty() && std::fabs(g.pitch) < .05f && std::fabs(g.yaw) < .05f && camara.y > .9f && F(S + kFsStick + 4) > .9f);
+        tecla(L1, false); ms(600); OK(!cam(2) && !v.total() && std::fabs(g.pitch) < .05f);          // suelto con el stick inclinado: espera al centro
+        der(0, -1); ms(400); OK(!v.total() && std::fabs(g.pitch) < .05f); der(0, 0); ms(100); flick(4); ms(700); OK(v.cortes[4] == 1 && v.total() == 1);
+        v = {}; der(-1, 0); ms(40); tecla(L1, true); ms(600); OK(v.total() <= 1); v = {}; ms(300); OK(!v.total()); der(0, 0); tecla(L1, false); ms(300);   // un golpe a medias no queda pendiente
+        tecla(L1, true); ms(80); tecla(L2, true); ms(80); OK(!cam(2) && cam(4) && hold() == kWZ); der(1, 0); ms(200); tecla(L2, false); ms(80); OK(cam(2)); der(0, 0); tecla(L1, false); izq(0, 0); ms(100);
+        estado(1u << 28); ms(80); OK(cam(4)); estado(0);
+        banderas(0x90081585); tecla(L1, true); ms(120); OK(!cam(1) && !cam(2) && cam(8)); banderas(0x90081185); tecla(L1, false); ms(80);
+        for (int k = 0; k < 4; k++) { if (k == 0) montura(2); if (k == 1) banderas(0x40000); if (k == 2) estado(0x40000); if (k == 3) accion(0x9b); tecla(L1, true); ms(120); OK(!cam(1) && !cam(2)); tecla(L1, false); montura(0); banderas(0x90081185); estado(0); accion(0); ms(400); }
     }
     PARTE("mira") {
-        estado(0x40000); ms(200); OK(n.mode == Mode::Aim); der(1, .5f); ms(400); OK(g.yaw < -.1f && g.pitch > .02f); der(0, 0); ms(200); const float y0 = g.yaw; ms(300); OK(g.yaw == y0);
-        tecla(R3, true); ms(250); OK(g.yaw == 0 && g.pitch == 0); tecla(R3, false); ms(100); OK(!v.total() && !v.pulsos[kWMinus]);
-        tecla(R2, true); ms(100); OK(hold() == kWA); tecla(R2, false); ms(100); tecla(L2, true); ms(100); OK(hold() == kWZ); tecla(L2, false); ms(100);
-        v = {}; toque(tX); ms(100); OK(!v.total());
+        estado(0x40000); ms(200); OK(n.mode == Mode::Aim); der(1, 0); ms(300); der(0, 0); ms(100); const float y0 = g.yaw; OK(y0 < -.05f); ms(600); OK(g.yaw == y0); toque(tY); ms(150); OK(g.yaw == 0);
+        v = {}; toque(R2, 200); ms(60); OK(v.pulsos[kWA] == 1 && !v.total()); toque(tA, 200); ms(60); OK(v.pulsos[kWA] == 2); toque(tB); ms(80); OK(v.pulsos[kWC] == 1);   // sin objeto, B deja de mirar
+        estado(0x80040000u); ms(100); v = {}; toque(tB); ms(80); OK(v.pulsos[kWB] == 1); if (!sinRotulos) { rotulo(rB, 127); rotulo(rA, 48); v = {}; toque(R2, 200); ms(80); OK(v.pulsos[kWA] == 1); }
+        // R2 saca el arco y sigue abajo al aparecer la mira: no dispara.
+        rotulo(rB); rotulo(rA); estado(0); ms(400); tecla(R2, true); ms(200); v = {}; estado(0x80040000u); ms(400); OK(!v.pulsos[kWA] && hold() == kWB); tecla(R2, false); ms(80); toque(R2, 200); ms(80); OK(v.pulsos[kWA] == 1);
     }
     PARTE("ruedas") {
-        // ← con la rueda de B abierta no mete un − en medio.
-        tecla(tB, true); ms(160); estado(0x80); ms(60); v = {}; toque(IZQ, 200); ms(60); OK(!v.pulsos[kWMinus] && hold() == kWB); tecla(tB, false); estado(0); ms(300); v = {};
-        for (Tecla t : {tB, IZQ, L3}) {
-            tecla(t, true); ms(160); estado(t != tB ? 0x100 : 0x80); ms(60); OK(n.mode == Mode::Wheel); OK(hold() == uint32_t(t != tB ? kWMinus : kWB));
+        for (Tecla t : {R2, R1}) {
+            tecla(t, true); ms(160); estado(t == R1 ? 0x100 : 0x80); ms(60); OK(n.mode == Mode::Wheel); OK(hold() == uint32_t(t == R1 ? kWMinus : kWB)); v = {}; toque(IZQ, 100); toque(tB, 100); ms(60); OK(!v.pulsos[kWMinus] && !v.pulsos[kWB]);
             der(-.7f, .7f); ms(150); const float y = g.yaw, p = g.pitch; OK(y > .3f && p > .2f); tecla(t, false); der(.3f, -.3f); ms(40); OK(g.yaw == y && g.pitch == p);
             der(-.9f, .3f); estado(0); v = {}; ms(900); OK(n.mode == Mode::Foot && !v.total()); der(0, 0); ms(300); flick(0); ms(500); OK(v.cortes[0] == 1 && v.total() == 1);
         }
-        tecla(L1, true); ms(100); estado(1u << 23); izq(1, 0); ms(150); OK(g.yaw < -.4f && F(S + kFsStick) == 0); izq(0, 0); der(-1, 0); ms(150); OK(g.yaw > .4f); der(0, 0); tecla(L1, false); estado(0); ms(300);
+        tecla(ARR, true); ms(100); estado(1u << 23); izq(1, 0); ms(150); OK(g.yaw < -.4f && F(S + kFsStick) == 0); izq(0, 0); der(-1, 0); ms(150); OK(g.yaw > .4f); der(0, 0); tecla(ARR, false); estado(0); ms(300);
     }
     PARTE("nada residual al cambiar de modo") {
         const struct { std::function<void()> a, b; } pasos[] = {
             {[] { selector = true; }, [] { selector = false; }}, {[] { estado(0x80); }, [] { estado(0x40000); }},
-            {[] { estado(0x40000); }, [] { estado(0); }}, {[] { montura(2); }, [] { montura(0); }}, {[] { banderas(0x40000); }, [] { banderas(0x90081185); }}};
+            {[] { estado(0x40000); }, [] { estado(0); }}, {[] { montura(2); }, [] { montura(0); }}, {[] { banderas(0x40000); }, [] { banderas(0x90081185); }},
+            {[] { banderas(0x90081585); }, [] { banderas(0x90081185); }}};
         for (auto& p : pasos) for (int d = 0; d < 8; d++) for (int r2 = 0; r2 < 2; r2++) {
             p.a(); ms(200); der(std::cos(d * kPi / 4), std::sin(d * kPi / 4)); if (r2) tecla(R2, true); ms(150); p.b(); ms(50); v = {}; const float y = g.yaw, q = g.pitch; ms(900);
-            OK(!v.total() && !v.escudo && !v.pulsos[kWA]); if (n.mode == Mode::Aim) OK(g.yaw == y && g.pitch == q); OK(n.mode != Mode::Foot || std::fabs(g.pitch) < .05f);
+            OK(!v.total() && !v.escudo && !v.pulsos[kWA] && !v.pulsos[kWB]); if (n.mode == Mode::Aim) OK(g.yaw == y && g.pitch == q); OK(n.mode != Mode::Foot || std::fabs(g.pitch) < .05f);
             der(0, 0); if (r2) tecla(R2, false); estado(0); ms(700);
         }
+        // Una tecla sostenida no se vuelve otra cosa al cambiar la pantalla.
+        for (Tecla t : {tA, tX, tY, R1, L2, ARR, L3, R3}) { tecla(t, true); ms(150); v = {}; banderas(0x90081585); ms(200); montura(2); ms(200); montura(0); banderas(0x90081185); ms(300); OK(v.pulsos.empty() && !v.total() && !v.escudo && !v.aleteos); tecla(t, false); ms(300); if (n.panel || n.harp) toque(tB), ms(200); }
     }
     PARTE("título y elegir partida, con Link de fondo") {
         selector = true; ms(200);                                   // Link sigue ahí, a pie
@@ -240,36 +300,66 @@ void dolphin() {
         der(0, -1); ms(300); der(0, 0); ms(300); OK(std::fabs(F(S + kPos + 4) - y0) > .15f);
         OK(!v.total() && !v.escudo); v = {};
         toque(tA); ms(100); OK(v.pulsos[kWA] == 1 && F(S + kPos) == x1); toque(tB); ms(100); OK(v.pulsos[kWB] == 1);
-        toque(IZQ); toque(ARR); ms(100); OK(v.pulsos[kWLeft] == 1 && v.pulsos[kWUp] == 1 && !v.pulsos[kWMinus]);
+        toque(IZQ); toque(ARR); toque(DER); ms(100); OK(v.pulsos[kWLeft] == 1 && v.pulsos[kWUp] == 1 && v.pulsos[kWRight] == 1 && !v.pulsos[kWMinus]);
+        tecla(R1, true); const float f0 = n.menu.x; der(-1, 0); ms(300); der(0, 0); ms(60); const float fino = f0 - n.menu.x; tecla(R1, false); OK(fino > .01f && fino < .08f);
+        toque(tY); ms(100); OK(n.menu.x == 0 && n.menu.y == 0);
         selector = false; ms(400); v = {}; OK(n.mode == Mode::Foot);  // empieza la partida
-        toque(tX, 200); ms(400); OK(v.estocadas == 1); flick(0); ms(700); OK(v.cortes[0] == 1);
+        toque(R3, 200); ms(400); OK(v.estocadas == 1); flick(0); ms(700); OK(v.cortes[0] == 1);
     }
-    PARTE("vuelo y agua") {
+    PARTE("vuelo y caída") {
         montura(2); ms(200); OK(n.mode == Mode::Bird); for (int i = 0; i < 10; i++) toque(tA, 150), ms(350); OK(v.aleteos == 10 && !v.pulsos[kWA]);
-        tecla(tB, true); ms(80); OK(hold() == kWB); tecla(tB, false); der(1, 0); ms(400); OK(g.roll > .9f); der(0, 1); ms(400); OK(g.pitch > .9f && std::fabs(g.roll) < .1f); der(0, 0); izq(1, 0); ms(400); OK(std::fabs(g.roll) < .05f && F(S + kFsStick) > .9f); izq(0, 0);
-        montura(0); banderas(0x40000); ms(300); OK(n.mode == Mode::Swim); v = {}; toque(tY); ms(200); OK(v.escudo == 1); tecla(tA, true); der(0, -1); ms(400); OK(hold() == kWA && g.pitch < -.9f); tecla(tA, false); der(0, 0);
+        tecla(tB, true); ms(80); OK(hold() == kWB); tecla(tB, false); ms(60); tecla(tX, true); ms(80); OK(hold() == kWA); tecla(tX, false); ms(60); tecla(L2, true); ms(80); OK(hold() == kWZ); tecla(L2, false); ms(60);
+        izq(1, 0); ms(400); OK(g.roll > .9f); izq(0, 1); ms(400); OK(g.pitch > .9f && std::fabs(g.roll) < .1f); izq(0, 0); ms(300); der(1, 0); ms(400); OK(std::fabs(g.roll) < .05f); der(0, 0);
+        v = {}; toque(R2); ms(80); OK(v.pulsos[kWDown] == 1); if (!sinRotulos) { rotulo(rAbajo, 107); rotulo(rB, 68); v = {}; toque(R2); ms(80); OK(v.pulsos[kWB] == 1 && !v.pulsos[kWDown]); rotulos(); }   // desmonta el botón que diga el juego
+        montura(0); accion(0x13); ms(200); OK(n.mode == Mode::Fall); v = {}; toque(R2); ms(80); OK(v.pulsos[kWB] == 1); if (!sinRotulos) { rotulo(rA, 40); v = {}; toque(R2); ms(80); OK(v.pulsos[kWA] == 1); }
+        rotulos(); v = {}; toque(ABA); ms(80); OK(v.pulsos[kWDown] == 1); izq(-1, 0); ms(400); OK(g.roll > .9f); izq(0, 0);
     }
-    PARTE("salir y atajos con la derecha") {
-        tecla(START, true); ms(40); tecla(SELECT, true); ms(200); OK(!hold()); const int s = salidas; ms(1500); OK(salidas == s + 1); tecla(START, false); tecla(SELECT, false); ms(300);
-        v = {}; tecla(DER, true); ms(300); tecla(ABA, true); ms(200); OK(hold() == kWMinus); tecla(ABA, false); ms(100); OK(!hold()); tecla(DER, false); ms(150); OK(!v.pulsos[kW2] && !v.pulsos[kWDown] && !v.pulsos[kWRight]);
-        tecla(DER, true); ms(300); tecla(tB, true); ms(100); OK(n.mode == Mode::Bomb && !hold()); tecla(tB, false); tecla(DER, false); ms(100);
-        tecla(DER, true); ms(300); tecla(tA, true); ms(100); tecla(tA, false); tecla(DER, false); ms(100); OK(n.forced == Mode::Auto && n.mode == Mode::Foot && !v.pulsos[kWA]);
+    PARTE("agua, vagoneta, barca, cuerdas y equilibrio") {
+        banderas(0x40000); ms(300); OK(n.mode == Mode::Swim); v = {}; toque(L3); ms(200); OK(v.escudo == 1); tecla(tA, true); izq(0, -1); ms(400); OK(hold() == kWA && g.pitch < -.9f && F(S + kFsStick + 4) < -.9f); tecla(tA, false); izq(0, 0);
+        banderas(0x90081185); montura(1); ms(200); izq(1, 0); ms(300); OK(n.mode == Mode::Cart && g.roll < -.9f); izq(0, 0);
+        montura(3); ms(200); izq(1, 0); ms(300); OK(n.mode == Mode::Boat && g.roll < -.9f); izq(0, 0); v = {}; toque(R2); ms(100); OK(v.pulsos[kWB] == 1); if (!sinRotulos) rotulo(rB, 144); ms(100); OK(n.cannon); der(1, 0); ms(300); der(0, 0); ms(60); OK(g.yaw < -.05f); v = {}; toque(R2); ms(80); OK(v.pulsos[kWA] == 1); toque(tB); rotulo(rB, 143); ms(150); OK(v.pulsos[kWB] == 1 && !n.cannon); rotulos();
+        montura(0); banderas(0x20000); ms(200); OK(n.mode == Mode::Rope); v = {}; toque(tB); ms(80); OK(v.pulsos[kWB] == 1);
+        banderas(0x800000); ms(200); der(1, 0); ms(300); OK(n.mode == Mode::Balance && g.roll < -.9f); der(0, 0);
+    }
+    PARTE("herramientas, bombas, lira y cerraduras por su rótulo") {
+        if (sinRotulos) break;
+        estado(0x80000000u); ms(200); OK(n.mode == Mode::Gesture); rotulo(rA, 20); v = {}; tecla(R2, true); ms(200); OK(hold() == kWA); tecla(R2, false); ms(80); rotulo(rA); rotulo(rMando, 60); v = {}; toque(R2); ms(80); OK(v.pulsos.empty() && n.watch); ms(400); rotulo(rB, 104); v = {}; toque(tB); ms(80); OK(v.pulsos[kWB] == 1);
+        rotulos(); estado(0); rotulo(rMando, 6); ms(200); OK(n.mode == Mode::Bomb); der(0, 1); ms(300); OK(g.pitch > 1.2f); v = {}; toque(R2, 100); ms(100); OK(v.pulsos.empty() && n.impulse == -1); der(0, -1); ms(300); toque(R2, 100); ms(100); OK(n.impulse == 1); der(0, 0);
+        rotulos(); rotulo(rA, 6); ms(200); v = {}; toque(R2); ms(80); OK(n.mode == Mode::Bomb && v.pulsos[kWA] == 1);
+        rotulos(); ms(200); toque(tX); rotulo(rMando, 69); ms(200); OK(n.mode == Mode::Harp); v = {}; der(-1, 0); ms(300); OK(hold() == kWA && g.yaw > .9f); der(1, 0); ms(300); OK(g.yaw < -.9f && n.mode == Mode::Harp); der(0, 0); ms(100); OK(!hold()); toque(tX); rotulos(); ms(300); OK(n.mode == Mode::Foot && !v.total());
+        rotulo(rZ, 129); ms(200); OK(n.mode == Mode::Lock); der(.8f, 0); ms(300); der(0, 0); OK(g.yaw < -.1f); izq(-1, 0); ms(300); izq(0, 0); ms(60); OK(g.roll > .1f && F(S + kFsStick) == 0); v = {}; toque(tY); ms(80); OK(g.yaw == 0 && g.roll == 0 && v.pulsos[kWC] == 1); toque(R2); ms(80); OK(v.pulsos[kWA] == 1);
+        rotulos(); rotulo(rA, 43); ms(200); OK(n.mode == Mode::Foot);   // «meter» de pie junto a la puerta: Link sigue andando
+    }
+    PARTE("salir: Select + Start") {
+        for (int orden = 0; orden < 2; orden++) for (int hueco : {0, 40, 400}) {
+            v = {}; const int s = salidas; tecla(orden ? START : SELECT, true); ms(hueco); tecla(orden ? SELECT : START, true); ms(200); OK(!hold()); ms(1500); OK(salidas == s + 1); tecla(START, false); ms(50); tecla(SELECT, false); ms(300);
+            OK(!v.pulsos[kW1] && !v.pulsos[kWPlus] && n.mode == Mode::Foot);
+        }
+        v = {}; const int s = salidas; tecla(START, true); tecla(SELECT, true); ms(1300); tecla(START, false); ms(60); tecla(SELECT, false); ms(300); OK(salidas == s && v.pulsos.empty());
+    }
+    PARTE("la derecha ya no cambia nada") {
+        for (Tecla t : {tA, tB, tX, tY, L1, R1, L2, R2, L3, R3, ARR, ABA}) { tecla(DER, true); ms(300); toque(t); ms(80); tecla(DER, false); ms(200); toque(tB); ms(300); OK(n.mode == Mode::Foot || n.mode == Mode::Harp); if (n.mode == Mode::Harp) toque(tB); ms(300); }
     }
     PARTE("foco, desconexión y reconexión") {
         for (int caso = 0; caso < 2; caso++) {
-            tecla(tB, true); tecla(L2, true); der(1, 0); ms(100); ms(600); v = {}; SDL_Event e;
+            tecla(R2, true); tecla(L2, true); der(1, 0); ms(100); ms(600); v = {}; SDL_Event e; const uint32_t ep = camara.epoca;
             if (caso) { e.type = SDL_CONTROLLERDEVICEREMOVED; cola.push_back(e); ms(2); g_ports[0] = nullptr; ms(200); OK(!hold()); }
             else { e.type = SDL_WINDOWEVENT; e.window.event = SDL_WINDOWEVENT_FOCUS_LOST; cola.push_back(e); ms(2); }
             if (caso) g_ports[0] = &mandoReal;
-            ms(300); OK(!v.total()); if (!caso) OK(!hold());
-            tecla(tB, false); tecla(L2, false); der(0, 0); ms(300); OK(!hold() && !v.total()); flick(4); ms(600); OK(v.cortes[4] == 1 && v.total() == 1); toque(tX); ms(400); OK(v.estocadas == 1);
+            ms(300); OK(!v.total() && camara.epoca != ep); if (!caso) OK(!hold());
+            tecla(R2, false); tecla(L2, false); der(0, 0); ms(300); OK(!hold() && !v.total()); flick(4); ms(600); OK(v.cortes[4] == 1 && v.total() == 1); toque(R3); ms(400); OK(v.estocadas == 1);
         }
         selector = true; ms(100); der(1, 1); ms(200); const float x = n.menu.x; OK(x > .05f); SDL_Event e; e.type = SDL_WINDOWEVENT; e.window.event = SDL_WINDOWEVENT_FOCUS_LOST; cola.push_back(e); ms(40); const float x1 = n.menu.x; ms(300); OK(n.menu.x == x1); der(0, 0); selector = false; ms(100);
     }
     PARTE("espada de la piedra (acción 9b)") {
         accion(0x9b); banderas(0x80006101); ms(600); OK(n.mode == Mode::Pull && pitchA < -1.4f);
-        tecla(R2, true); ms(33 * 60); banderas(0x80006001); ms(33 * 60); banderas(0x80006101); ms(1000); OK(n.out && pitchA > 1.4f);
-        accion(0); banderas(0x90081185); ms(1500); OK(n.mode == Mode::Foot && pitchA > 1.4f && !v.cortesTodos()); tecla(R2, false);
+        der(0, 1); ms(33 * 60); banderas(0x80006001); ms(33 * 60); banderas(0x80006101); ms(1000); OK(n.out && pitchA > 1.4f);
+        accion(0); banderas(0x90081185); ms(1500); OK(n.mode == Mode::Foot && pitchA > 1.4f && !v.cortesTodos()); der(0, 0);
+    }
+    PARTE("teclado de la PC, por el mismo camino") {
+        auto t = [](SDL_Scancode k, bool b) { teclas[k] = b; };
+        t(SDL_SCANCODE_F, true); ms(100); OK(hold() == kWB); t(SDL_SCANCODE_F, false); ms(80); t(SDL_SCANCODE_V, true); ms(100); OK(hold() == kWZ); t(SDL_SCANCODE_V, false); ms(80);
+        t(SDL_SCANCODE_KP_4, true); ms(80); t(SDL_SCANCODE_KP_4, false); ms(600); OK(v.cortes[4] == 1 && v.total() == 1); t(SDL_SCANCODE_A, true); t(SDL_SCANCODE_KP_6, true); ms(300); OK(cam(2) && camara.x == 1 && v.total() == 1); t(SDL_SCANCODE_A, false); t(SDL_SCANCODE_KP_6, false); ms(100);
     }
 }
 
@@ -278,12 +368,17 @@ struct Res { Visto v; float x, y; double lat; int nLat; };
 Res secuencia(int pinta, int juego, int lec) {
     tPinta = pinta, tJuego = juego, lecturas = lec; limpiar();
     double lat = 0; int k = 0;
-    auto med = [&](auto f) { const uint32_t t = reloj; ultimoGesto = 0; f(); ms(900); if (ultimoGesto) lat += ultimoGesto - t, k++; };
+    auto med = [&](auto f) { const uint32_t t = reloj; ultimoGesto = 0; f(); ms(1100); if (ultimoGesto) lat += ultimoGesto - t, k++; };
     for (int d = 0; d < 8; d++) med([&] { flick(d, 60); });
-    for (int i = 0; i < 4; i++) med([&] { toque(tX, 30); }), med([&] { toque(tY, 30); }), med([&] { toque(R1, 30); });
-    for (int i = 0; i < 4; i++) med([&] { tecla(L2, true); der(0, -1); tecla(R1, true); ms(60); tecla(R1, false); der(0, 0); tecla(L2, false); });
-    Res r{v, 0, 0, k ? lat / k : 0, k};
-    selector = true; ms(300); toque(R3, 200); ms(300); der(.7f, .45f); ms(500); der(0, 0); ms(300); r.x = n.menu.x, r.y = n.menu.y; selector = false; ms(200);
+    for (int i = 0; i < 4; i++) med([&] { toque(R3, 30); }), med([&] { toque(L3, 30); });
+    Visto cortes = v; v = {};
+    for (int i = 0; i < 4; i++) vaiven(1, 0, 3, 90, false), ms(1400);
+    tecla(L2, true); rotulo(rMando, 67);
+    for (int i = 0; i < 4; i++) vaiven(0, 1, 3, 90, false), ms(1400);
+    tecla(L2, false); rotulo(rMando);
+    cortes.giroH = v.giroH, cortes.giroV = v.giroV, cortes.remates = v.remates;
+    Res r{cortes, 0, 0, k ? lat / k : 0, k};
+    selector = true; ms(300); toque(tY, 200); ms(300); der(.7f, .45f); ms(500); der(0, 0); ms(300); r.x = n.menu.x, r.y = n.menu.y; selector = false; ms(200);
     return r;
 }
 void ritmos() {
@@ -303,42 +398,21 @@ void ritmos() {
         printf("%52s", "");
     }
 }
-void depurador() {
-    PARTE("con el depurador, L3 y R3 son suyos") {
-        tecla(L3, true); ms(300); OK(!hold()); tecla(L3, false); toque(R3, 200); ms(200); OK(!v.total() && !v.pulsos[kWMinus]);
-        tecla(DER, true); ms(300); tecla(ABA, true); ms(100); OK(hold() == kWMinus); tecla(ABA, false); tecla(DER, false); ms(200);
-        tecla(IZQ, true); ms(200); OK(hold() == kWMinus); tecla(IZQ, false); ms(200); OK(!hold());
-        estado(0x40000); ms(200); der(1, 0); ms(300); der(0, 0); ms(100); OK(g.yaw < -.05f); tecla(DER, true); ms(300); tecla(ARR, true); ms(100); OK(g.yaw == 0 && !hold()); tecla(ARR, false); tecla(DER, false); ms(100); OK(!v.pulsos[kW2] && !v.pulsos[kWUp]);
-    }
-}
-void clasico() {
-    PARTE("clásico: los botones de siempre") {
-        tecla(L1, true); ms(100); OK(hold() == kWZ); tecla(L1, false); ms(80); tecla(tX, true); ms(100); OK(hold() == kWC); tecla(tX, false); ms(80); tecla(L2, true); ms(100); OK(hold() == kWB); tecla(L2, false); ms(80);
-        tecla(SELECT, true); ms(100); OK(hold() == kWMinus); tecla(SELECT, false); ms(80);
-        v = {}; toque(R3); ms(400); OK(v.estocadas == 1 && v.total() == 1); toque(R1); ms(300); OK(v.escudo == 1); toque(tY); ms(500); OK(v.giroH == 1); toque(L3); ms(500); OK(v.giroV == 1 && v.total() == 3);
-        tecla(L1, true); ms(60); toque(L3); ms(500); OK(v.remates == 1); tecla(L1, false); toque(IZQ); ms(80); OK(v.pulsos[kW1] == 1); toque(IZQ); ms(80); toque(START); ms(80); OK(v.pulsos[kWPlus] == 1); toque(START); ms(100);
-        v = {}; for (int d = 0; d < 8; d++) { flick(d); ms(700); OK(v.cortes[d] == 1); } OK(v.total() == 8);
-        montura(2); ms(200); izq(1, 0); ms(400); OK(g.roll > .9f); izq(0, 0); montura(0);
-    }
-}
 } // namespace
 
 int main(int c, char** a) {
     const std::string que = c > 1 ? a[1] : "arranque";
-    xbox = !TunaSS_LayoutNintendo();
-    link(); ms(500);
-    const int e = BiznagaControles();
+    link(); rotulos(); ms(500);
     if (que == "arranque") {
-        // Con las letras de cada mando, qué botón fija objetivo: es lo que distingue los esquemas.
-        tecla(L2, true); ms(120); const uint32_t con2 = hold(); tecla(L2, false); ms(120); tecla(L1, true); ms(120); const uint32_t con1 = hold(); tecla(L1, false); ms(120);
-        v = {}; toque(tX); ms(400); const int es = v.estocadas; v = {}; toque(tY); ms(400); const int esc = v.escudo;
-        estado(0x40000); ms(200); der(1, 0); ms(300); der(0, 0); ms(100); const bool movio = g.yaw != 0; toque(R3, 200); ms(200); const bool centro = movio && g.yaw == 0;
-        printf("L2=%s L1=%s X=%s Y=%s R3=%s\n", con2 == kWZ ? "fija" : con2 == kWB ? "B" : "?", con1 == kWZ ? "fija" : con1 == kWC ? "C" : "?", es == 1 ? "estocada" : "?", esc == 1 ? "escudo" : "?", centro ? "recentra" : "?");
+        // Lo que distingue este esquema de los anteriores.
+        tecla(L2, true); ms(120); const uint32_t dosL = hold(); tecla(L2, false); ms(120); tecla(R1, true); ms(120); const uint32_t unR = hold(); tecla(R1, false); ms(120);
+        tecla(L1, true); ms(120); const bool gira = cam(2) && !hold(); tecla(L1, false); ms(120); tecla(tA, true); ms(120); const uint32_t conA = hold(); tecla(tA, false); ms(120);
+        v = {}; toque(R3); ms(400); const int es = v.estocadas; v = {}; toque(L3); ms(400); const int esc = v.escudo;
+        printf("L2=%s L1=%s R1=%s A=%s R3=%s L3=%s\n", dosL == kWZ ? "fija" : "?", gira ? "cámara" : "?", unR == kWMinus ? "alforja" : "?", conA == kWA ? "acción" : "?", es == 1 ? "estocada" : "?", esc == 1 ? "escudo" : "?");
         return 0;
     }
-    if (que == "depurador") depurador();
-    else if (e == 2) dolphin(), ritmos();
-    if (e == 1) clasico();
+    controles();
+    if (!sinRotulos) ritmos();
     printf("%s\n", malos ? "FALLOS" : "TODO BIEN");
     return malos != 0;
 }

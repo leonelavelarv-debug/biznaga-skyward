@@ -31,17 +31,17 @@ if [ ! -x "$B/ventana_glitch" ] || ! command -v xvfb-run >/dev/null; then echo "
   fotos() { ls "$V/$1/Capturas"/*.bmp 2>/dev/null | grep -vc '_luz\|olas' || true; }
   ver() { if eval "$2"; then echo "  bien  $1"; else mal=1; echo "  MAL   $1"; fi; }
   correr apagado '..r.jQ' TUNA_DEBUG=1
+  # Los clics ya no son atajos: ni con el depurador, ni juntos, ni con el diagnóstico.
+  quieto() { [ "$(fotos "$1")" = 0 ] && [ "$(paq "$1")" = 0 ] && ! hay "$1" "salto de dibujo:" && ! grep -q "^.*escala [0-9]* %" "$V/$1.log" && ! hay "$1" "marca manual"; }
+  for dep in 0 1; do for gl in 0 1; do
+    correr clics_$dep$gl '.lrjk.' TUNA_DEBUG=$dep BIZNAGA_GLITCH=$gl BIZNAGA_ESCALA=100
+    ver "L3 y R3, solos y solapados (depuración $dep, diagnóstico $gl): nada cambia" 'quieto clics_'$dep$gl' && hay clics_'$dep$gl' "sale 0"'
+  done; done
+  correr acciones '.semc..' BIZNAGA_GLITCH=1 BIZNAGA_ESCALA=100
+  ver "las acciones sin botón siguen vivas: salto, escala, marca y foto" 'hay acciones "salto de dibujo: apagado" && grep -q "escala [0-9]* %" "$V/acciones.log" && [ "$(paq acciones)" = 1 ] && [ "$(fotos acciones)" = 1 ]'
   ver "apagado: nada en el registro ni en la tarjeta" '! hay apagado "[glitch]" && [ ! -d "$V/apagado/Capturas/Glitches" ]'
-  ver "apagado con depuración: R3 hace la foto de siempre" '[ "$(fotos apagado)" -ge 1 ]'
-  ver "apagado: L3 + R3 cambia el salto" 'hay apagado "salto de dibujo: apagado"'
   correr nodep '..r.F..' BIZNAGA_GLITCH=1
-  ver "sin depuración: R3 no marca ni hace foto, F11 sí" '[ "$(paq nodep)" = 1 ] && [ "$(fotos nodep)" = 0 ] && [ "$(grep -c "marca manual" "$V/nodep.log")" = 1 ]'
-  correr marca '...r..' BIZNAGA_GLITCH=1 TUNA_DEBUG=1
-  ver "modo 1 con depuración: R3 marca y no hace foto" '[ "$(paq marca)" = 1 ] && [ "$(fotos marca)" = 0 ] && hay marca "guardado"'
-  for e in dolphin clasico; do
-    correr juntos_$e '...j.k.' BIZNAGA_GLITCH=1 TUNA_DEBUG=1 $([ $e = clasico ] && echo PRUEBA_CLASICO=1 || echo NADA=1)
-    ver "$e: L3 + R3 en los dos órdenes cambia el salto y no guarda nada" '[ "$(paq juntos_'$e')" = 0 ] && [ "$(grep -c "salto de dibujo:" "$V/juntos_'$e'.log")" = 2 ]'
-  done
+  ver "R3 no marca ni hace foto, F11 sí" '[ "$(paq nodep)" = 1 ] && [ "$(fotos nodep)" = 0 ] && [ "$(grep -c "marca manual" "$V/nodep.log")" = 1 ]'
   correr auto '...D...D.' BIZNAGA_GLITCH=2 BIZNAGA_GLITCH_MAX=1
   ver "modo 2: encuentra el cuadro roto y respeta el tope" '[ "$(paq auto)" = 1 ] && hay auto "sospechosa" && grep -q "SOSPECHOSA" "$V"/auto/Capturas/Glitches/*/cuadros.csv'
   correr ancho '...D..' BIZNAGA_GLITCH=2 BIZNAGA_GLITCH_ANCHO=160

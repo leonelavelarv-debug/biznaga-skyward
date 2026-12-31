@@ -60,7 +60,7 @@ Move-Item -LiteralPath "$dst\biznagaskyward.nuevo" -Destination "$dst\biznagasky
 foreach ($x in "dsp_coef.bin", "cacert.pem", "juego.txt", "efectos.txt", "simbolos.txt", "wii_bootstrap", "ayuda-mpls") {
   if (Test-Path "$salida\$x") { Copy-Item "$salida\$x" $dst -Recurse -Force }
 }
-foreach ($x in "configurar.sh", "gpu.sh", "Config.plantilla.toml", "env.ejemplo.txt", "perfiles") {
+foreach ($x in "configurar.sh", "gpu.sh", "Config.plantilla.toml", "env.ejemplo.txt") {
   Copy-Item "$raiz\port\biznagaskyward\$x" $dst -Recurse -Force
 }
 if (-not (Test-Path "$dst\env.txt")) { Copy-Item "$raiz\port\biznagaskyward\env.ejemplo.txt" "$dst\env.txt" }

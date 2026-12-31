@@ -1,7 +1,7 @@
 // Diagnóstico de fallos de un solo cuadro (BIZNAGA_GLITCH). Apagado no reserva nada.
 //
 // Guarda en RAM las últimas imágenes que salieron a la pantalla, reducidas, con lo que
-// pintó cada una. Una marca (R3 con TUNA_DEBUG=1, F11 en la PC) o el detector conservan
+// pintó cada una. Una marca (accionMarcarFallo(), F11 en la PC) o el detector conservan
 // ese historial y las cinco siguientes, y otro hilo lo escribe en la tarjeta.
 //
 //   hilo de dibujo: presentar -> [lectura de la GPU] -> lista/perdida -> detector

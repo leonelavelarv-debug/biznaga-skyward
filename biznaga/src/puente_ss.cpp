@@ -116,6 +116,13 @@ extern "C" void DESVIO(BIZNAGA_TERRENO_DIR)(CpuContext* c) {
 }
 #endif
 
+// Dónde está el puntero a los rótulos de los botones, para el mando (ss_natural.inc). Con
+// 0 el mando no los usa.
+#ifndef BIZNAGA_ROTULOS
+#define BIZNAGA_ROTULOS 0
+#endif
+extern "C" u32 BiznagaRotulos() { return BIZNAGA_ROTULOS; }
+
 #ifdef BIZNAGA_VOCES_DIR
 // VoiceManager::UpdateAllVoices(): pasa volumen, eco y posición de cada voz al
 // mezclador, 333 veces por segundo. Era un 6 % del hilo del juego. Las notas, las

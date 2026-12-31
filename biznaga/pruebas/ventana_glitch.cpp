@@ -1,7 +1,9 @@
-// El diagnóstico de fallos con la ventana de verdad (anfitrion.cpp): opciones, R3, L3 + R3,
-// F11, F12, fotos y salida. Un hilo hace de juego. Lo usa scripts/probar_glitch.sh.
+// El diagnóstico de fallos con la ventana de verdad (anfitrion.cpp): opciones, que L3 y R3 ya
+// no hacen nada, las acciones sin botón, F11, F12, fotos y salida. Un hilo hace de juego. Lo usa scripts/probar_glitch.sh.
 //   ventana_glitch <carpeta> <guion>    guion: letras, una cada 30 cuadros
-//     r R3 suelto   j L3 y R3 juntos   k R3 y L3 juntos   F F11   f F12   . nada
+//     r R3 suelto   l L3 suelto   j k L3 y R3 a la vez, en los dos órdenes, a 0, 80, 119,
+//     120 y 200 ms   F F11   f F12   . nada
+//     s salto, e escala, m marca y c foto por su acción
 //     x F12 y a los siete cuadros F11   D el cuadro 15 de ese tramo sale roto
 //     Q salir enseguida   S F11 y salir a los tres cuadros
 #include <SDL.h>
@@ -14,13 +16,13 @@
 #include <thread>
 
 #include "gxe.h"
+#include "acciones.h"
 #include "salto.h"
 #include "tuna_host.h"
 #include "tuna_stats.h"
 using namespace prueba;
 
 static std::atomic<int> l3{0}, r3{0};
-extern "C" int BiznagaControles() { return getenv("PRUEBA_CLASICO") ? 1 : 2; }
 static void boton(int b, bool baja) {
     (b == SDL_CONTROLLER_BUTTON_LEFTSTICK ? l3 : r3) = baja;
     SDL_Event e{};
@@ -50,10 +52,17 @@ int main(int n, char** a) {
         for (int i = 0; i < int(guion.size()) * 30; i++) {
             const char q = guion[size_t(i / 30)];
             const int k = i % 30;
-            if (q == 'r' && k == 5) boton(R, true);
-            if (q == 'r' && k == 7) boton(R, false);
-            if ((q == 'j' || q == 'k') && k == 5) boton(q == 'j' ? L : R, true), usleep(30000), boton(q == 'j' ? R : L, true);
-            if ((q == 'j' || q == 'k') && k == 9) boton(L, false), boton(R, false);
+            if ((q == 'r' || q == 'l') && k == 5) boton(q == 'r' ? R : L, true);
+            if ((q == 'r' || q == 'l') && k == 7) boton(q == 'r' ? R : L, false);
+            if ((q == 'j' || q == 'k') && k == 5)
+                for (int hueco : {0, 80, 119, 120, 200}) {
+                    boton(q == 'j' ? L : R, true), usleep(useconds_t(hueco) * 1000), boton(q == 'j' ? R : L, true);
+                    usleep(30000), boton(L, false), boton(R, false), usleep(30000);
+                }
+            if (q == 's' && k == 5) saltoCambiar();
+            if (q == 'e' && k == 5) accionEscala();
+            if (q == 'm' && k == 5) accionMarcarFallo();
+            if (q == 'c' && k == 5) accionCaptura();
             if (q == 'F' && k == 5) tecla(SDLK_F11);
             if ((q == 'f' || q == 'x') && k == 5) tecla(SDLK_F12);
             if (q == 'x' && k == 12) tecla(SDLK_F11);

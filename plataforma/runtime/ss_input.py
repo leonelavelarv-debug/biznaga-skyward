@@ -14,13 +14,10 @@ PC o de la consola:
   compañía, con un modelo de la postura del Wii Remote (giro y cabeceo), sus
   espadazos (velocidad angular de MotionPlus y aceleración) y el Nunchuk.
 
-Espada (TUNA_SS_ESPADA):
-* "natural": perfil contextual y gestos de ocho direcciones. Es el de la consola aunque
-  no se elija nada, con la distribución "dolphin" (BIZNAGA_CONTROLES=clasico: la anterior).
-* "stick" (por omisión en la PC): el stick derecho es la dirección del corte; al
-  soltarlo se da el golpe. Con R2 (o F) el stick derecho apunta.
-* "botones": el stick derecho siempre apunta; con R2 (o F) apretado, la
-  cruceta da el corte en esa dirección y A la estocada.
+Un solo esquema de controles, "switch" (Switch HD por botones), en la consola y en la
+PC, con lanzador o sin él. No hay variables que lo cambien: las de perfiles anteriores
+(BIZNAGA_CONTROLES, TUNA_SS_ESPADA, TUNA_PAD_LAYOUT, TUNA_PAD_SWAP_AB) y layout.txt no se
+leen. Qué hace cada tecla según lo que esté haciendo Link: ss_natural.inc.
 """
 import os
 import re
@@ -60,11 +57,11 @@ struct TunaSSRaw {
 extern "C" void TunaSS_ReadRaw(TunaSSRaw* out, bool menu = false);
 """
 
-PAD_CAPTURE = Path(__file__).with_name("ss_pad.inc").read_text(encoding="utf-8") + r"""
+GESTOS = Path(__file__).with_name("ss_gestos.inc").read_text(encoding="utf-8")   # lo que pad.cpp le dice al mando
+
+PAD_CAPTURE = Path(__file__).with_name("ss_pad.inc").read_text(encoding="utf-8").replace("@GESTOS@\n", GESTOS) + r"""
 // tuna skyward: instantánea "cruda" del puerto 1 para el Wii Remote virtual
 // (tuna_ss_*.cpp). Se toma en el hilo principal con g_padMutex tomado.
-TunaSSRaw g_ssRaw{};
-
 float TunaSSAxis(SDL_GameController* pad, SDL_GameControllerAxis axis) {
     const float v = static_cast<float>(SDL_GameControllerGetAxis(pad, axis)) / 32767.0f;
     return std::max(-1.0f, std::min(1.0f, v));
@@ -136,8 +133,7 @@ void TunaSS_CaptureRawLocked(SDL_GameController* pad) {
             }
         }
     }
-    g_ssRaw = r;
-    if (SSNaturalPad()) ssInputs.push(r, SDL_GetTicks());
+    ssInputs.push(r, SDL_GetTicks());
 }
 
 """
@@ -147,11 +143,7 @@ PAD_ACCESSOR = r"""
 extern "C" void TunaSS_ReadRaw(TunaSSRaw* out, bool menu)
 {
     std::lock_guard<std::mutex> lock(g_padMutex);
-    if (SSNaturalPad()) *out = ssInputs.read(SDL_GetTicks(), menu);
-    else {
-        *out = g_ssRaw;
-        if (menu) out->ms = SDL_GetTicks();
-    }
+    *out = ssInputs.read(SDL_GetTicks(), menu);
 }
 """
 
@@ -200,38 +192,14 @@ CPP = r"""
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <mutex>
 
+""" + GESTOS + r"""
 extern "C" bool TunaSS_FileSelect();
-extern "C" int TunaSS_LayoutNintendo();   // hle/input/pad.cpp
-
-// Qué controles se usan. Lo consultan este archivo, pad.cpp y Biznaga; la regla vive aquí.
-//   1. BIZNAGA_CONTROLES=dolphin o clasico    2. TUNA_SS_ESPADA=stick o botones
-//   3. cualquier otra cosa: dolphin (en la PC sin TUNA_SS_ESPADA sigue el teclado de siempre)
-#ifndef BIZNAGA_CONSOLA
-#ifdef __aarch64__
-#define BIZNAGA_CONSOLA 1
-#else
-#define BIZNAGA_CONSOLA 0
-#endif
-#endif
-struct BiznagaEsquema { int tipo; const char *nombre, *origen; };   // 2 dolphin, 1 clasico, 0 otro
-static const BiznagaEsquema& BiznagaElegido() {
-    static const BiznagaEsquema e = []() -> BiznagaEsquema {
-        const char* c = std::getenv("BIZNAGA_CONTROLES");
-        const char* s = std::getenv("TUNA_SS_ESPADA");
-        auto es = [](const char* a, const char* b) { return a && std::strcmp(a, b) == 0; };
-        if (es(c, "dolphin")) return {2, "dolphin", "BIZNAGA_CONTROLES"};
-        if (es(c, "clasico")) return {1, "clasico", "BIZNAGA_CONTROLES"};
-        if (c && *c) std::fprintf(stderr, "[ss-pad] BIZNAGA_CONTROLES=%s no existe (dolphin o clasico): no se usa\n", c);
-        if (es(s, "stick")) return {0, "stick", "TUNA_SS_ESPADA"};
-        if (es(s, "botones")) return {0, "botones", "TUNA_SS_ESPADA"};
-        if (!BIZNAGA_CONSOLA && !es(s, "natural")) return {0, "stick", "pc"};
-        return {2, "dolphin", "predeterminado"};
-    }();
-    return e;
-}
-extern "C" int BiznagaControles() { return BiznagaElegido().tipo; }
+// Dónde guarda el juego los rótulos de los botones (biznaga/src/puente_ss.cpp). Sale de
+// symbols.txt de cada disco; 0 si no está confirmado, y no existe en las pruebas de PC.
+extern "C" __attribute__((weak)) uint32_t BiznagaRotulos();
 
 namespace {
 constexpr float kPi = 3.14159265f;
@@ -260,8 +228,6 @@ struct V3 { float x, y, z; };
 void WF(uint32_t a, float f) { uint32_t u; std::memcpy(&u, &f, 4); Memory::Write32(a, u); }
 void WV(uint32_t a, V3 v) { WF(a, v.x); WF(a + 4, v.y); WF(a + 8, v.z); }
 
-enum class Espada { Stick, Botones, Natural };
-
 struct Swing {
     int frame = 0, len = 0;      // len == 0: no hay espadazo en curso
     float mx = 0, my = 0;        // dirección del movimiento en ejes del Wii Remote (x a la izquierda, y arriba)
@@ -272,16 +238,12 @@ struct Swing {
 struct State {
     std::mutex mu;
     bool init = false;
-    Espada modo = Espada::Stick;
     float invX = 1, invY = 1;
-    uint32_t prevRaw = 0, prevHold = 0, consumed = 0;
+    uint32_t prevHold = 0;
     float yaw = 0, pitch = 0, roll = 0;           // postura: giro (+ a la izquierda) y cabeceo (+ arriba), radianes
     V3 angle{0, 0, 0};
     float posX = 0, posY = 0;
-    bool charging = false;
-    float chargeX = 0, chargeY = 0, chargeMag = 0;
     Swing sw;
-    int shake = 0;
     bool mpls = false;
     int mplsStage = 0, mplsTimer = 0;   // 1: falta avisar 0; 2: esperando; 3: listo
     uint32_t controlCb[4] = {0, 0, 0, 0};
@@ -291,16 +253,12 @@ struct State {
 void InitLocked() {
     if (g.init) return;
     g.init = true;
-    const auto& e = BiznagaElegido();
-    g.modo = e.tipo ? Espada::Natural : std::strcmp(e.nombre, "botones") == 0 ? Espada::Botones : Espada::Stick;
     const char* ix = std::getenv("TUNA_SS_INVERTIR_X");
     const char* iy = std::getenv("TUNA_SS_INVERTIR_Y");
     g.invX = (ix && std::strcmp(ix, "1") == 0) ? -1.0f : 1.0f;
     g.invY = (iy && std::strcmp(iy, "1") == 0) ? -1.0f : 1.0f;
-    std::fprintf(stderr, "[tuna-ss] Wii Remote virtual (MotionPlus + Nunchuk) en el canal 1; mando 0.2.23; espada: %s\n",
-                 g.modo == Espada::Natural ? "natural v2" : g.modo == Espada::Stick ? "stick derecho (soltar = golpe)" : "R2 + cruceta / R2 + A");
-    std::fprintf(stderr, "[ss-pad] controles=%s origen=%s layout=%s\n", e.nombre, e.origen,
-                 TunaSS_LayoutNintendo() ? "nintendo" : "xbox");
+    std::fprintf(stderr, "[tuna-ss] Wii Remote virtual (MotionPlus + Nunchuk) en el canal 1; mando 0.2.23\n");
+    std::fprintf(stderr, "[ss-pad] controles=switch\n");
 }
 
 float Dz(float v) { return std::fabs(v) < 0.15f ? 0.0f : v; }
@@ -327,127 +285,7 @@ void StartSwing(float mx, float my, bool stab, bool spin) {
     }
 }
 
-// La dirección del stick es la del corte: a la derecha en pantalla es -x del Wii Remote.
-void Slash(float cx, float cy) { StartSwing(-cx, cy, false, false); }
-
-void AimLocked(float rx, float ry) {
-    g.yaw = Clamp(g.yaw - rx * 2.2f * kDt, -0.9f, 0.9f);
-    g.pitch = Clamp(g.pitch + ry * 1.8f * kDt, -0.7f, 0.7f);
-}
-
 """ + Path(__file__).with_name("ss_natural.inc").read_text(encoding="utf-8") + r"""
-// Una vuelta: botones, espada y postura. Devuelve los botones del Wii Remote.
-uint32_t StepLocked(const TunaSSRaw& r, V3& rot, V3& accOut, V3& fsAcc) {
-    const uint32_t pressed = r.buttons & ~g.prevRaw;
-    g.prevRaw = r.buttons;
-    const float rx = Dz(r.rx) * g.invX, ry = Dz(r.ry) * g.invY;
-    const bool rt = r.rt > 0.5f;
-
-    uint32_t hold = 0;
-    if (r.buttons & kTunaSSSouth) hold |= kWA;
-    if (r.buttons & kTunaSSEast) hold |= kWB;
-    if (r.buttons & kTunaSSWest) hold |= kWC;
-    if (r.buttons & kTunaSSNorth) hold |= kW1;
-    if (r.lt > 0.5f) hold |= kW2;
-    if (r.buttons & kTunaSSStart) hold |= kWPlus;
-    if (r.buttons & kTunaSSBack) hold |= kWMinus;
-    if (r.buttons & kTunaSSGuide) hold |= kWHome;
-    if (r.buttons & kTunaSSLShoulder) hold |= kWZ;
-    if (r.buttons & kTunaSSUp) hold |= kWUp;
-    if (r.buttons & kTunaSSDown) hold |= kWDown;
-    if (r.buttons & kTunaSSLeft) hold |= kWLeft;
-    if (r.buttons & kTunaSSRight) hold |= kWRight;
-
-    // El gesto dura varias muestras. No reenviar la misma pulsación como
-    // A o cruceta al segundo cuadro, ni al soltar R2 antes que el botón.
-    constexpr uint32_t actionMask = kWUp | kWDown | kWLeft | kWRight | kWA;
-    g.consumed &= hold;
-    if (g.modo == Espada::Botones && rt) g.consumed |= hold & actionMask;
-    hold &= ~g.consumed;
-
-    const float yawPrev = g.yaw, pitchPrev = g.pitch;
-    if (g.sw.len == 0) {
-        if (g.modo == Espada::Stick) {
-            if (rt) {
-                AimLocked(rx, ry);
-                g.charging = false;
-                g.chargeMag = 0;
-            } else {
-                const float mag = std::sqrt(rx * rx + ry * ry);
-                if (mag > 0.35f) {
-                    if (mag >= g.chargeMag - 0.05f) { g.chargeX = rx / mag; g.chargeY = ry / mag; }
-                    g.chargeMag = std::max(g.chargeMag, mag);
-                    g.charging = true;
-                    g.yaw = Approach(g.yaw, 0.5f * g.chargeX * mag, 0.35f);      // se prepara del lado contrario
-                    g.pitch = Approach(g.pitch, -0.5f * g.chargeY * mag, 0.35f);
-                } else {
-                    if (g.charging && g.chargeMag > 0.7f) Slash(g.chargeX, g.chargeY);
-                    g.charging = false;
-                    g.chargeMag = 0;
-                    g.yaw = Approach(g.yaw, 0.0f, 0.12f);
-                    g.pitch = Approach(g.pitch, 0.0f, 0.12f);
-                }
-            }
-            if (pressed & kTunaSSRStick) StartSwing(0, 0, true, false);
-        } else {
-            AimLocked(rx, ry);
-            if (rt) {
-                if (pressed & kTunaSSUp) Slash(0, 1);
-                else if (pressed & kTunaSSDown) Slash(0, -1);
-                else if (pressed & kTunaSSLeft) Slash(-1, 0);
-                else if (pressed & kTunaSSRight) Slash(1, 0);
-                else if (pressed & kTunaSSSouth) StartSwing(0, 0, true, false);
-            }
-        }
-        if (pressed & kTunaSSLStick) StartSwing(1, 0, false, true);   // giratorio: los dos a la vez
-    }
-
-    // aceleración cinemática (ejes del Wii Remote) del espadazo en curso
-    V3 a{0, 0, 0}, fa{0, 0, 0};
-    rot = {0, 0, 0};
-    if (g.sw.len > 0) {
-        Swing& s = g.sw;
-        const int k = s.frame;
-        const float t = static_cast<float>(k + 1) / static_cast<float>(s.len);
-        if (s.stab) {
-            const float az = k < 2 ? 3.0f : k < 4 ? -5.0f : 0.0f;
-            a = {0, 0, az};
-            g.yaw = Approach(g.yaw, 0.0f, 0.5f);
-            g.pitch = Approach(g.pitch, 0.0f, 0.5f);
-        } else {
-            const float amp = k < 2 ? 4.0f : k < 4 ? -4.5f : k < 5 ? -1.0f : 0.0f;
-            a = {amp * s.mx, amp * s.my, 0};
-            g.yaw = s.yaw0 + (s.yaw1 - s.yaw0) * t;
-            g.pitch = s.pitch0 + (s.pitch1 - s.pitch0) * t;
-            rot.y = 4.0f * s.mx;    // girar hacia la izquierda: +Y
-            rot.x = -4.0f * s.my;   // levantar la punta: -X
-            if (s.spin) fa = {amp * s.mx, 0, 0};
-        }
-        if (++s.frame >= s.len) s = Swing{};
-    } else {
-        rot.y = (g.yaw - yawPrev) / (2 * kPi * kDt);
-        rot.x = -(g.pitch - pitchPrev) / (2 * kPi * kDt);
-    }
-
-    // Nunchuk: R1 (D o Shift) lo agita (escudo)
-    if (r.buttons & kTunaSSRShoulder) {
-        ++g.shake;
-        fa.x += 2.6f * std::sin(g.shake * 1.9f);
-        fa.y += 2.2f * std::cos(g.shake * 1.9f);
-    } else {
-        g.shake = 0;
-    }
-
-    // KPAD mide -(aceleración + gravedad hacia arriba); en reposo (0, -1, 0)
-    const float cy = std::cos(g.yaw), sy = std::sin(g.yaw), cp = std::cos(g.pitch), sp = std::sin(g.pitch);
-    const V3 X{cy, 0, -sy};
-    const V3 Z{sy * cp, sp, cy * cp};
-    const V3 Y{Z.y * X.z - Z.z * X.y, Z.z * X.x - Z.x * X.z, Z.x * X.y - Z.y * X.x};
-    accOut = {-(a.x + X.y), -(a.y + Y.y), -(a.z + Z.y)};
-    fsAcc = {-fa.x, -(fa.y + 1.0f), -fa.z};
-    return hold;
-}
-
 // Una mano nunca está quieta del todo, y los sensores de un Wii Remote tampoco dan
 // ceros exactos. Un mando perfectamente inmóvil deja vectores de longitud cero, que
 // el juego divide entre sí. Temblor de 0,1 grados: no se ve ni llega a ser un gesto.
@@ -470,7 +308,7 @@ Temblor TemblorLocked(V3& rot, V3& acc, V3& fsAcc) {
 void WriteSampleLocked(uint32_t p, uint32_t hold, V3 rot, V3 acc, V3 fsAcc, float lx, float ly) {
     // Solo con la espada en la mano: al apuntar o en los menús movería la mira.
     Temblor te;
-    if (g.modo != Espada::Natural || n.mode == Mode::Foot || n.mode == Mode::Gesture) te = TemblorLocked(rot, acc, fsAcc);
+    if (n.mode == Mode::Foot || n.mode == Mode::Gesture) te = TemblorLocked(rot, acc, fsAcc);
     const uint32_t trig = hold & ~g.prevHold, release = g.prevHold & ~hold;
     g.prevHold = hold;
     for (uint32_t o = 0; o < kKpadSize; o += 4) Memory::Write32(p + o, 0);
@@ -553,31 +391,13 @@ void WriteSampleLocked(uint32_t p, uint32_t hold, V3 rot, V3 acc, V3 fsAcc, floa
             if (files != wasFiles) {
                 std::fprintf(stderr, "[ss-pad] menu relativo Galaxy 2 selector=%d\n", int(files));
                 wasFiles = files;
-                if (files) {
-                    n.mode = Mode::Auto;
-                    g.charging = false;
-                    g.chargeMag = 0;
-                    g.shake = 0;
-                    g.consumed = 0;
-                }
+                if (files) n.mode = Mode::Auto;
             }
-            const bool natural = g.modo == Espada::Natural;
-            TunaSS_ReadRaw(&r, files || (natural && (n.mode == Mode::Menu || n.mode == Mode::Auto)));
+            TunaSS_ReadRaw(&r, files || n.mode == Mode::Menu || n.mode == Mode::Auto);
             V3 rot{}, acc{}, fsAcc{};
-            uint32_t hold;
-            if (files) {
-                // Solo mientras el juego tiene enlazado el selector. Un actor
-                // de la escena de fondo no debe activar la cámara ni la espada.
-                hold = NaturalStep(r, {}, rot, acc, fsAcc, true);
-            } else if (natural) {
-                hold = NaturalStep(r, ReadPlayer(ctx->gpr[13]), rot, acc, fsAcc);
-            } else {
-                if (n.mode == Mode::Menu) {
-                    n.mode = Mode::Auto;
-                    g.yaw = g.pitch = g.posX = g.posY = 0;
-                }
-                hold = StepLocked(r, rot, acc, fsAcc);
-            }
+            // Mientras el juego tiene enlazado el selector, un actor de la escena de fondo
+            // no debe activar la cámara ni la espada.
+            const uint32_t hold = NaturalStep(r, files ? PlayerView{} : ReadPlayer(ctx->gpr[13]), rot, acc, fsAcc, files);
             WriteSampleLocked(samples, hold, rot, acc, fsAcc, r.lx, r.ly);
         }
     }
@@ -591,6 +411,14 @@ void WriteSampleLocked(uint32_t p, uint32_t hold, V3 rot, V3 acc, V3 fsAcc, floa
 // Sin candado: el juego podría tenerlo cogido.
 extern "C" void TunaSS_VolcarCaja();
 extern "C" void TunaSS_VolcarCaja() { SSVolcar(); }
+// Lo que el mando le pide a la cámara (biznaga/src/camara.h). Mismo hilo que KPAD.
+//   estado[0]: 1 a pie y libre, 2 L1 la gira, 4 L2 fija, 8 en pausa (ni gira ni la cede)
+//   estado[1]: cambia con otro Link o al perder el mando   estado[2]: lecturas
+extern "C" void TunaSS_Camara(uint32_t* estado, float* eje);
+extern "C" void TunaSS_Camara(uint32_t* estado, float* eje) {
+    estado[0] = camara.bits; estado[1] = camara.epoca; estado[2] = camara.lecturas;
+    eje[0] = camara.x; eje[1] = camara.y;
+}
 """
 
 # nombre en symbols.txt: (función nativa, cuerpo)

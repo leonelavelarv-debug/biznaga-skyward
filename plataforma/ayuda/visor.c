@@ -90,7 +90,7 @@ static int visor(void) {
     if (!lib) { fprintf(stderr,"[ayuda] %s\n",dlerror()); return 1; }
 #define LOAD(t,n,args) n=dlsym(lib,"SDL_" #n); if (!n) return 1;
     API(LOAD)
-    enum { PAGINAS=4, DURACION=8500 };
+    enum { PAGINAS=5, DURACION=8500 };
     void *win=NULL,*ren=NULL,*pad=NULL,*tex[PAGINAS]={0};
     int rc=1;
     if (Init(0x20u|0x2000u)<0) goto fin;
@@ -98,16 +98,10 @@ static int visor(void) {
     if (!win) goto fin;
     ren=CreateRenderer(win,-1,0);
     if (!ren || RenderSetLogicalSize(ren,640,480)<0) goto fin;
-    const char *layout=getenv("TUNA_PAD_LAYOUT");
-    const int aceptar=layout && !strcmp(layout,"xbox") ? 0 : 1;
-    // Las láminas del esquema en uso: dolphin (6 a 10) salvo que se haya pedido otro.
-    const char *esquema=getenv("BIZNAGA_CONTROLES"), *espada=getenv("TUNA_SS_ESPADA");
-    int base=5;
-    if (esquema && !strcmp(esquema,"clasico")) base=0;
-    else if (!(esquema && !strcmp(esquema,"dolphin")) && espada && (!strcmp(espada,"stick")||!strcmp(espada,"botones"))) base=0;
+    const int aceptar=1;   // la A está a la derecha: el botón B de SDL
     for (int i=0;i<PAGINAS;i++) {
         char path[48];
-        snprintf(path,sizeof path,"ayuda-mpls/pagina-%d.bmp",base+(i==0 && !aceptar ? 5 : i+1));
+        snprintf(path,sizeof path,"ayuda-mpls/pagina-%d.bmp",i+1);
         void *rw=RWFromFile(path,"rb");
         if (!rw) goto fin;
         void *s=LoadBMP_RW(rw,1);

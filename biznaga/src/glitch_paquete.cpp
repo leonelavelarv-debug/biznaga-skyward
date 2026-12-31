@@ -484,7 +484,7 @@ bool escribirPaquete(const Incidente& in, const ConfigGlitch& cfg, const std::st
         t("\n== AJUSTES\nsalto de dibujo %s", mB && mB->m.salto ? "encendido" : "apagado");
         for (const char* e : {"BIZNAGA_GLITCH", "BIZNAGA_GLITCH_MAX", "BIZNAGA_GLITCH_ANCHO", "BIZNAGA_ESCALA", "BIZNAGA_META_FPS", "BIZNAGA_HUD_NITIDO", "BIZNAGA_SALTO", "BIZNAGA_HILO_GX", "BIZNAGA_MALLAS",
                               "BIZNAGA_LUZ_CACHE", "BIZNAGA_LEER_DST", "BIZNAGA_SHADERS_ESPERA", "BIZNAGA_SHADERS_HILO", "BIZNAGA_TRILINEAL", "BIZNAGA_SIN", "BIZNAGA_SONDA", "BIZNAGA_FOTOS", "BIZNAGA_MAPA",
-                              "BIZNAGA_CONTROLES", "TUNA_DEBUG"})
+                              "TUNA_DEBUG"})
             if (const char* q = getenv(e); q && *q) t(", %s=%s", e, q);
         t("\n\n== ARCHIVOS\ncomparacion.bmp   antes, sospechosa y después\ndiferencias.bmp   en claro, lo que solo está en la sospechosa; en verde, la región\n"
           "cuadros/          todas las imágenes; el número es el de cuadros.csv\ncuadros.csv       contadores de cada imagen\n"

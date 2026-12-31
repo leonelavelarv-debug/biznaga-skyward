@@ -1,43 +1,20 @@
 // Cola corta del puerto 1. Todos los accesos están bajo g_padMutex.
 // Los eventos llegan en ráfagas si la GPU retrasa el sondeo de SDL.
-// El esquema lo decide tuna_ss_*.cpp: 2 dolphin, 1 clasico, 0 stick o botones.
-extern "C" int BiznagaControles();
-static bool SSNaturalPad() { return BiznagaControles() != 0; }
-
-static bool SSDebugButtons() {
-    static const bool enabled = [] {
-        const char* value = std::getenv("TUNA_DEBUG");
-        return value && *value && std::strcmp(value, "0") != 0;
-    }();
-    return enabled;
-}
-
-// SDL2 usa posiciones Xbox. Una elección explícita manda sobre el ajuste
-// antiguo para evitar que el lanzador y el runtime inviertan dos veces.
-static bool SSNintendoLayout() {
-    static const int layout = [] {
-        const char* p = std::getenv("TUNA_PAD_LAYOUT");
-        if (p && std::strcmp(p,"nintendo")==0) return 1;
-        if (p && std::strcmp(p,"xbox")==0) return 0;
-        return -1;
-    }();
-    return layout >= 0 ? layout == 1 : (g_swapAB != SSNaturalPad());
-}
-
-extern "C" int TunaSS_LayoutNintendo() { return SSNintendoLayout(); }
-
+//
+// Esquema único, Switch HD. SDL2 da los botones por posición: su B es el de la derecha,
+// que en un mando Nintendo es la letra A. Aquí se nombran por letra (South es la A del
+// mando) y nada más vuelve a girarlos: ni layout.txt ni TUNA_PAD_* cuentan.
 static uint32_t SSPadBit(int button) {
-    const bool swap = SSNintendoLayout();
     switch (button) {
-    case SDL_CONTROLLER_BUTTON_A: return swap ? kTunaSSEast : kTunaSSSouth;
-    case SDL_CONTROLLER_BUTTON_B: return swap ? kTunaSSSouth : kTunaSSEast;
-    case SDL_CONTROLLER_BUTTON_X: return swap ? kTunaSSNorth : kTunaSSWest;
-    case SDL_CONTROLLER_BUTTON_Y: return swap ? kTunaSSWest : kTunaSSNorth;
+    case SDL_CONTROLLER_BUTTON_B: return kTunaSSSouth;   // derecha: A
+    case SDL_CONTROLLER_BUTTON_A: return kTunaSSEast;    // abajo: B
+    case SDL_CONTROLLER_BUTTON_Y: return kTunaSSWest;    // arriba: X
+    case SDL_CONTROLLER_BUTTON_X: return kTunaSSNorth;   // izquierda: Y
     case SDL_CONTROLLER_BUTTON_START: return kTunaSSStart;
     case SDL_CONTROLLER_BUTTON_BACK: return kTunaSSBack;
     case SDL_CONTROLLER_BUTTON_GUIDE: return kTunaSSGuide;
-    case SDL_CONTROLLER_BUTTON_LEFTSTICK: return SSDebugButtons() ? 0u : kTunaSSLStick;
-    case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return SSDebugButtons() ? 0u : kTunaSSRStick;
+    case SDL_CONTROLLER_BUTTON_LEFTSTICK: return kTunaSSLStick;
+    case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return kTunaSSRStick;
     case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return kTunaSSLShoulder;
     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return kTunaSSRShoulder;
     case SDL_CONTROLLER_BUTTON_DPAD_UP: return kTunaSSUp;
@@ -48,60 +25,132 @@ static uint32_t SSPadBit(int button) {
     }
 }
 
-// Marca de la primera muestra tras perder el foco o desconectar el mando.
-constexpr uint32_t kSSReset = 1u << 31;
+@GESTOS@
+// Golpes del stick derecho. Se reconocen con cada evento, no con cada lectura del juego:
+// a 20 lecturas por segundo, un ida y vuelta rápido cabe entero entre dos.
+struct SSGestos {
+    enum { Bloqueado, Centro, Viaje, Borde } e = Centro;
+    static constexpr uint32_t kRapido = 130;   // del centro (o del otro lado) al borde
+    static constexpr uint32_t kGiro = 560;     // del primer golpe al tercero
+    uint32_t sale = 0, bomba = 0, antes = 0;
+    bool fuera = false;
+    float bx = 0, by = 0;
+    struct Golpe { uint32_t ms = 0; float x = 0, y = 0; } h1, h2;
+    // SDL sella los eventos al recogerlos. Lo único seguro de un trayecto es lo que pasó
+    // antes del sondeo anterior: con la imagen a 100 ms, un golpe partido en dos sondeos
+    // sigue siendo un golpe.
+    bool rapido(uint32_t desde) const { return int32_t(antes - desde) <= int32_t(kRapido); }
+    static uint32_t codigo(uint32_t tipo, float x, float y) {
+        const int d = (int(std::lround(std::atan2(y, x) * 4 / 3.14159265f)) + 8) & 7;
+        return tipo | uint32_t(d) << kSSDir;
+    }
+    uint32_t paso(float x, float y, uint32_t ms, bool camara) {
+        if (ms != bomba) antes = bomba, bomba = ms;
+        const float r = std::sqrt(x * x + y * y);
+        if (camara) {                            // L1: el stick es de la cámara
+            e = Bloqueado;
+            h1 = h2 = {};
+            return 0;
+        }
+        if (r <= .30f) {
+            const bool llega = e != Centro;
+            e = Centro;
+            fuera = false;
+            return llega ? kSSCentro : 0;
+        }
+        if (e == Bloqueado) return 0;
+        if (e == Centro) e = Viaje, sale = ms;
+        if (r < .78f) {
+            if (e == Borde && !fuera) fuera = true, sale = ms;
+            return 0;
+        }
+        const float ux = x / r, uy = y / r;
+        bool golpe = false;
+        if (e == Viaje) golpe = rapido(sale);
+        else if (ux * bx + uy * by < -.7f) golpe = !fuera || rapido(sale);   // de un borde al otro
+        e = Borde;
+        fuera = false;
+        bx = ux, by = uy;
+        if (!golpe) return 0;
+        const uint32_t holgura = std::min<uint32_t>(bomba - antes, 150);
+        const bool ida = h1.ms && h2.ms && ms - h2.ms <= kGiro + holgura && ux * h1.x + uy * h1.y < -.7f && ux * h2.x + uy * h2.y > .7f;
+        const bool lados = std::fabs(ux) > .8f && std::fabs(h1.x) > .7f && std::fabs(h2.x) > .7f;
+        const bool alto = uy > .8f && h1.y < -.7f && h2.y > .7f;
+        if (ida && (lados || alto)) {
+            h1 = h2 = {};
+            return codigo(lados ? kSSGiroH : kSSGiroV, ux, uy);
+        }
+        h2 = h1;
+        h1 = {ms ? ms : 1, ux, uy};
+        return codigo(kSSCorte, ux, uy);
+    }
+    // X e Y llegan por separado: la diagonal se completa en el evento siguiente.
+    void corregir(float x, float y) {
+        const float r = std::sqrt(x * x + y * y);
+        if (r > 0) bx = h1.x = x / r, by = h1.y = y / r;
+    }
+};
+
 struct SSInputQueue {
     static constexpr unsigned kMax = 32;
-    TunaSSRaw q[kMax]{}, latest{};
-    bool digitalEdge[kMax]{};
+    struct Entrada { TunaSSRaw v{}; bool digital = false; } q[kMax]{};
+    TunaSSRaw latest{};
+    SSGestos gestos;
     unsigned first = 0, size = 0;
-    bool reset = false;
-    void clear() { *this = {}; reset = true; }
-    // Lo que se pulsa casi a la vez es una sola orden: L2, R1 y el stick de un remate.
-    // Solo se junta lo que suma botones o lleva el stick al borde; nunca se pierde un toque.
-    static bool joins(const TunaSSRaw& a, const TunaSSRaw& b) {
-        if (b.ms - a.ms > 30 || (a.buttons & ~b.buttons)) return false;
-        if ((a.lt > .5f && b.lt <= .5f) || (a.rt > .5f && b.rt <= .5f)) return false;
-        return !(zone(a) == 2 && zone(b) != 2);
-    }
+    bool reset = false, camara = false;
+    void clear() { *this = {}; reset = true; gestos.e = SSGestos::Bloqueado; }
+    static uint32_t gesto(const TunaSSRaw& v) { return v.buttons & kSSGesto; }
     static float radius2(const TunaSSRaw& v) { return v.rx*v.rx + v.ry*v.ry; }
-    static int zone(const TunaSSRaw& v) {
-        return radius2(v) <= .25f*.25f ? 0 : radius2(v) >= .78f*.78f ? 2 : 1;
+    // Lo que se pulsa casi a la vez es una sola orden: L2 y el stick, dos botones. Solo se
+    // junta lo que suma: nunca se pierde un toque ni un golpe.
+    static bool joins(const TunaSSRaw& a, const TunaSSRaw& b, bool digital) {
+        if (gesto(a) && (gesto(b) == kSSCorte || (b.buttons & kSSCentro))) return false;   // dos cortes son dos
+        if (!digital) return true;
+        if (b.ms - a.ms > 30 || (a.buttons & ~b.buttons & kSSTeclas)) return false;
+        return !((a.lt > .5f && b.lt <= .5f) || (a.rt > .5f && b.rt <= .5f));
     }
     void push(TunaSSRaw v, uint32_t now) {
         v.ms = now;
+        v.buttons &= kSSTeclas;
         const bool digital = latest.buttons != v.buttons || (latest.rt>.5f) != (v.rt>.5f) ||
                              (latest.lt>.5f) != (v.lt>.5f);
-        const int a = zone(latest), b = zone(v);
         latest = v;
-        if (!digital && !(a != b && (b == 0 || b == 2))) {
-            // SDL entrega X e Y por separado. Conservar el pico de la diagonal.
-            if (size && b == 2) {
-                auto& last = q[(first + size - 1) % kMax];
-                if (zone(last) == 2 && radius2(v) >= radius2(last) && now - last.ms <= 35) last = v;
+        camara = (v.buttons & kTunaSSLShoulder) && v.lt <= .5f;
+        const uint32_t g = gestos.paso(v.rx, v.ry, now, camara);
+        if (!digital && !g) {
+            if (size) {
+                auto& last = q[(first + size - 1) % kMax].v;
+                if (gesto(last) == kSSCorte && now - last.ms <= 35 && radius2(v) > radius2(last) &&
+                    v.rx*last.rx + v.ry*last.ry > 0) {
+                    last.rx = v.rx, last.ry = v.ry;
+                    last.buttons = (last.buttons & ~(kSSGesto | 7u << kSSDir)) | SSGestos::codigo(kSSCorte, v.rx, v.ry);
+                    gestos.corregir(v.rx, v.ry);
+                }
             }
             return;
         }
         if (size == kMax) first = size = 0;
-        const auto tail = (first + size++) % kMax;
-        digitalEdge[tail] = digital;
-        q[tail] = v;
+        q[(first + size++) % kMax] = {v, digital};
+        q[(first + size - 1) % kMax].v.buttons |= g;
+    }
+    Entrada pop() {
+        const Entrada e = q[first];
+        first = (first+1) % kMax;
+        --size;
+        return e;
     }
     TunaSSRaw read(uint32_t now, bool menu = false) {
         while (size) {
-            const auto index = first;
-            first = (first+1) % kMax;
-            --size;
-            TunaSSRaw v = q[index];
+            auto [v, digital] = pop();
             // Un botón pulsado durante un tirón de la imagen no se tira; un golpe viejo del stick sí.
-            const bool nuevo = BiznagaControles() == 2;
-            if (now - v.ms > (nuevo && digitalEdge[index] ? 1000u : 250u)) continue;
-            bool digital = digitalEdge[index];
-            while (nuevo && size && joins(v, q[first])) {
-                v = q[first];
-                digital |= digitalEdge[first];
-                first = (first+1) % kMax;
-                --size;
+            if (now - v.ms > (digital ? 1000u : 400u)) continue;
+            while (size && joins(v, q[first].v, q[first].digital)) {
+                const uint32_t antes = v.buttons;
+                const Entrada e = pop();
+                v = e.v;
+                digital |= e.digital;
+                v.buttons |= antes & kSSCentro;
+                if (!gesto(v)) v.buttons |= antes & (kSSGesto | 7u << kSSDir);
             }
             if (reset) reset = false, v.buttons |= kSSReset;
             if (menu) {
@@ -125,7 +174,6 @@ struct SSInputQueue {
 static SSInputQueue ssInputs;
 
 [[maybe_unused]] static void SSEventLocked(const SDL_Event& ev) {
-    if (!SSNaturalPad()) return;
     if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
         ssInputs.clear();
         return;

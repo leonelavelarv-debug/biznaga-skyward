@@ -4,45 +4,29 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 PAGES = [
-    ('Perfil Nintendo', 'MotionPlus es virtual. Usa los botones de la consola.',
-     [('A · derecha','Confirma. Mantén A para correr.'),('B · abajo','Cancela o vuelve atrás.'),
-      ('X · arriba','Rastreo. Elige con el stick izquierdo.'),('Y · izquierda','Giro horizontal durante el combate.')]),
-    ('Elegir partida y nombre', 'Suelta el stick derecho para detener el puntero.',
-     [('R1','Mantenlo para apuntar con precisión.'),('R3','Con el stick en reposo, pulsa para centrar.'),
-      ('A o R2','Elige la letra que está bajo el puntero.'),('Derecho','Al soltarlo, la mano se queda donde está.')]),
-    ('Movimiento y objetos', 'El perfil natural adapta el mando a cada acción.',
-     [('L1','Centra la cámara o fija un objetivo.'),('L2','Mantén y elige con el stick derecho.'),
-      ('Select','Abre la alforja. Suelta para confirmar.'),('Start','Abre el mapa durante la aventura.')]),
-    ('Volver a la aventura', 'Al cerrar la ayuda, el juego arranca en el título.',
-     [('A o B','Regresa al título. Guarda antes de salir.'),('R3 y L3','Son los clics de los sticks.'),
-      ('Depuración','Desactívala para jugar con esos clics.'),('Salir','Mantén Select y Start para ir a KNULLI.')])
-]
-
-# Distribución dolphin (la predeterminada): páginas 6 a 9, y 10 con las letras Xbox.
-DOLPHIN = [
-    ('Perfil Nintendo', 'MotionPlus es virtual. Usa los botones de la consola.',
-     [('A · derecha','Confirma. Mantén A para correr.'),('B · abajo','Cancela. Mantén: rueda de objetos.'),
-      ('X · arriba','Estocada hacia delante.'),('Y · izquierda','Escudo. Corriendo, voltereta.')]),
-    ('La espada', 'El stick derecho corta hacia donde lo mueves.',
-     [('R2','Mantén para el rayo. Si brilla, da un corte.'),('R1','Giro. Con el stick arriba o abajo, vertical.'),
-      ('L2','Fija un objetivo o centra la cámara.'),('L2+R1+abajo','Remate del enemigo caído.')]),
+    ('Botones a pie', 'MotionPlus es virtual. Usa los botones de la consola.',
+     [('A · derecha','Hablar, abrir, recoger, confirmar.'),('B · abajo','Cancela o guarda. Mantén para correr.'),
+      ('X · arriba','Lira.'),('L3','Escudo. Corriendo, voltereta.')]),
+    ('La espada', 'El stick derecho la mueve despacio y corta si es rápido.',
+     [('← → ←','Giro horizontal. ↑ ↓ ↑ es el vertical.'),('R3','Estocada.'),
+      ('Arriba','Mantén para el rayo. Luego da un corte.'),('L2 y ↑ ↓ ↑','Remate del enemigo en el suelo.')]),
+    ('Cámara y objetivo', 'Suelta el stick derecho antes de volver a la espada.',
+     [('L1+derecho','Gira la cámara mientras caminas.'),('L2','Centra la cámara o fija un objetivo.'),
+      ('↑','Primera persona y rastreo.'),('↓ / →','Fay / ayuda del juego.')]),
     ('Objetos y mapa', 'Elige con el stick derecho y suelta el botón.',
-     [('B','Mantén para la rueda de objetos.'),('← o L3','Mantén para la alforja.'),
-      ('L1','Vista y rastreo.'),('Start / Select','Inventario / mapa.')]),
+     [('R2','Mantén para la rueda. Un toque: usar.'),('R1','Mantén para la alforja.'),
+      ('Bombas','Arriba y R2 lanza. Abajo y R2, rueda.'),('Start / Select','Inventario / mapa.')]),
     ('Menús, vuelo y salida', 'Al cerrar la ayuda, el juego arranca en el título.',
-     [('Menús','Stick derecho. R1 afina, R3 centra.'),('Pelícaro','Stick derecho. A aletea, B frena.'),
-      ('L3 y R3','Son los clics. Juntos: salto de dibujo.'),('Salir','Mantén Select y Start para ir a KNULLI.')])
+     [('Menús','Stick derecho. R1 afina, Y centra.'),('Pelícaro','Izquierdo. A aletea, X ataca, R2 baja.'),
+      ('Agua, caída','A bucea, L3 impulso. R2 paravela.'),('Salir','Mantén Select y Start para ir a KNULLI.')])
 ]
 
 def generar(dest):
     dest.mkdir(parents=True,exist_ok=True)
-    laminas(dest,PAGES,0)
-    laminas(dest,DOLPHIN,5)
+    laminas(dest,PAGES)
 
-def laminas(dest,PAGES,base):
-    xbox=('Perfil Xbox', PAGES[0][1], list(zip(['A · abajo','B · derecha','X · izquierda','Y · arriba'],
-                                                   [r[1] for r in PAGES[0][2]])))
-    for num,(titulo,sub,items) in enumerate(PAGES+[xbox],1):
+def laminas(dest,PAGES):
+    for num,(titulo,sub,items) in enumerate(PAGES,1):
         im=Image.new('RGB',(1280,960),'#102F37')
         d=ImageDraw.Draw(im)
         def text(x,y,s,size,color='#f7f6ed',bold=False,w=590):
@@ -54,7 +38,7 @@ def laminas(dest,PAGES,base):
             d.text((x*2,y*2),s,font=f,fill=color,anchor='lt')
         mint='#86E5C7'
         text(26,24,'BIZNAGA SKYWARD    /    GUÍA DE CONTROLES',16,mint,True)
-        text(552,24,f'0{1 if num==5 else num} / 04',15,mint,True,80)
+        text(552,24,f'0{num} / 0{len(PAGES)}',15,mint,True,80)
         text(24,61,titulo,34,'#ffcf7a',True)
         text(26,111,sub,20)
         for i,(b,desc) in enumerate(items):
@@ -64,8 +48,8 @@ def laminas(dest,PAGES,base):
             text(184,y+16,desc,20,w=417)
         text(25,425,'B   Volver al título',17,'#ffcf7a',True)
         text(241,425,'Cruceta   Anterior / siguiente',16)
-        text(526,425,'A   Volver' if num==4 else 'A   Seguir',17,mint,True,94)
-        im.resize((640,480),getattr(Image,'Resampling',Image).LANCZOS).quantize(128).save(dest/f'pagina-{base+num}.bmp')
+        text(526,425,'A   Volver' if num==len(PAGES) else 'A   Seguir',17,mint,True,94)
+        im.resize((640,480),getattr(Image,'Resampling',Image).LANCZOS).quantize(128).save(dest/f'pagina-{num}.bmp')
 
 if __name__=='__main__':
     generar(Path(sys.argv[1]))
