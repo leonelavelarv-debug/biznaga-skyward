@@ -540,6 +540,9 @@ int tuna_host_init(const TunaHostConfig* c) {
     presentar(nullptr);
     SDL_GL_SwapWindow(ventana);
     registro("versión " BIZNAGA_VERSION);
+#ifdef BIZNAGA_VARIANTE
+    registro("variante de prueba: " BIZNAGA_VARIANTE);
+#endif
     registro("páginas de memoria de %ld bytes", sysconf(_SC_PAGESIZE));
     registro("pantalla %dx%d, escala %s, vsync %s", anchoP, altoP, opcionTexto("BIZNAGA_ESCALA", "auto"), vsync ? "sí" : "no");
     iniciada = true;

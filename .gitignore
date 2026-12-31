@@ -8,6 +8,7 @@
 *.pak
 config/*/
 salida/
+salida-switch/
 terceros/
 build*/
 __pycache__/

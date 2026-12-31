@@ -2,6 +2,7 @@
 // un reloj de mentira, un Link de mentira y un lector que mira la salida como el juego.
 //   bash scripts/probar_mando.sh
 #include <cmath>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -92,6 +93,7 @@ void mirar() {
 int tPinta = 1, tJuego = 33, lecturas = 1;
 uint32_t sigPinta = 0, sigJuego = 0;
 std::vector<SDL_Event> cola;
+std::function<void()> juego;   // un juego de mentira que mira cada lectura
 void entregar() {
     for (auto& e : cola) { e.common.timestamp = reloj; std::lock_guard<std::mutex> l(g_padMutex); SSEventLocked(e); }   // SDL sella al recoger
     cola.clear();
@@ -104,7 +106,7 @@ void ms(int k) {
         if (reloj >= sigPinta) entregar(), sigPinta = reloj + tPinta;
         if (reloj >= sigJuego) {
             sigJuego = reloj + tJuego;
-            for (int i = 0; i < lecturas; i++) { ctx.gpr[13] = SDA; ReadImpl(&ctx, 0, S, 1, 0); mirar(); }
+            for (int i = 0; i < lecturas; i++) { ctx.gpr[13] = SDA; ReadImpl(&ctx, 0, S, 1, 0); mirar(); if (juego) juego(); }
         }
     }
 }
@@ -398,11 +400,65 @@ void ritmos() {
         printf("%52s", "");
     }
 }
+// ---- grabar la entrada a la partida y repetirla (ss_guion.inc)
+volatile std::sig_atomic_t cerrado = 0;
+void sitio(float x, float z) { auto w = [](uint32_t a, float f) { uint32_t u; memcpy(&u, &f, 4); Memory::Write32(a, u); }; w(A + 0xc0, x); w(A + 0xc8, z); }
+// Título con Link de fondo, pantalla de archivos con el puntero, carga y partida.
+struct Mundo {
+    int carga; float x; uint32_t t0 = reloj; int fase = 0, aciertos = 0, errores = 0, toquesA = 0; bool habia = false;
+    void hay(bool b) { if (b) Memory::Write32(SDA + 0x100, A); else Memory::Write32(SDA + 0x100, 0); }
+    void operator()() {
+        const uint32_t t = reloj - t0, trig = U(S + kTrig);
+        const float px = F(S + kPos), py = F(S + kPos + 4);
+        if (trig & kWA) toquesA++;
+        switch (fase) {
+        case 0: if (t > uint32_t(1500 + carga)) hay(true), fase = 1, t0 = reloj; break;                                  // aviso y carga
+        case 1: if (trig & kWA) (t > 1500 ? (fase = 2, aciertos++) : errores++), t0 = reloj; break;                       // título
+        case 2: if (trig & kWA) { if (t > 800 && std::fabs(px - .5f) < .12f && std::fabs(py - .3f) < .12f) fase = 3, aciertos++, t0 = reloj; else errores++; } break;
+        case 3: if (trig & kWA) { if (t > 500) hay(false), fase = 4, aciertos++, t0 = reloj; else errores++; } break;       // «empezar»
+        case 4: if (t > uint32_t(2000 + 2 * carga)) hay(true), sitio(x, -400), fase = 5, t0 = reloj; break;
+        }
+    }
+};
+int guionGraba() {
+    Mundo m{0, 500}; m.hay(false); sitio(0, 0);
+    juego = [&] { m(); };
+    ms(5000); toque(tA, 90); ms(1500);
+    toque(SELECT, 90); ms(400);                       // el panel que da el puntero
+    der(1, 0); for (int i = 0; i < 4000 && F(S + kPos) < .47f; i++) ms(1); der(0, 0); ms(200);
+    der(0, -1); for (int i = 0; i < 4000 && std::fabs(F(S + kPos + 4)) < .27f; i++) ms(1); der(0, 0); ms(300);
+    printf("puntero %.2f %.2f\n", F(S + kPos), F(S + kPos + 4));
+    toque(tA, 70); ms(1200); toque(tA, 70);
+    ms(9000); tecla(START, true); ms(120); tecla(SELECT, true); ms(1700);
+    printf("fase %d aciertos %d errores %d salidas %d\n", m.fase, m.aciertos, m.errores, salidas);
+    return !(m.fase == 5 && m.aciertos == 3 && !m.errores);
+}
+int guionRepite(int lee, int carga, float x, bool estorbo) {
+    std::signal(SIGTERM, [](int) { cerrado = 1; });
+    Mundo m{carga, x}; m.hay(false); sitio(0, 0); tJuego = lee;
+    juego = [&] { m(); };
+    const uint32_t t0 = reloj;
+    while (!cerrado && reloj - t0 < 400000) { ms(10); if (estorbo && reloj % 700 < 10) toque(tA, 60), izq(1, 0); }
+    printf("lee cada %3d ms, carga +%4d: fase %d, aciertos %d, errores %d, %u s, %s\n", lee, carga, m.fase, m.aciertos, m.errores, (reloj - t0) / 1000, cerrado ? "cerrado" : "SIN CERRAR");
+    return !(m.fase == 5 && m.aciertos == 3 && !m.errores && m.toquesA == 3 && cerrado);
+}
+// Con BIZNAGA_GUION_GIRO=1, la espera gira la cámara y no mueve la espada.
+int guionGiro() {
+    std::signal(SIGTERM, [](int) { cerrado = 1; });
+    Mundo m{0, 500}; m.hay(false); sitio(0, 0);
+    juego = [&] { m(); };
+    int gira = 0, no = 0; const uint32_t t0 = reloj;
+    while (!cerrado && reloj - t0 < 400000) { ms(10); if (guion().fase == Guion::Mide) { if (gira + no == 0) v = {}; (camara.bits & 2 && camara.x > .6f ? gira : no)++; } }
+    printf("gira %d de %d vistazos, %d golpes\n", gira, gira + no, v.total());
+    return !(cerrado && gira > no * 3 && no > 50 && !v.total() && v.pulsos.empty());
+}
 } // namespace
 
 int main(int c, char** a) {
     const std::string que = c > 1 ? a[1] : "arranque";
-    link(); rotulos(); ms(500);
+    link(); rotulos();
+    if (que.rfind("guion", 0) == 0) return que == "guion-graba" ? guionGraba() : que == "guion-giro" ? guionGiro() : guionRepite(std::atoi(a[2]), std::atoi(a[3]), float(std::atof(a[4])), c > 5);
+    ms(500);
     if (que == "arranque") {
         // Lo que distingue este esquema de los anteriores.
         tecla(L2, true); ms(120); const uint32_t dosL = hold(); tecla(L2, false); ms(120); tecla(R1, true); ms(120); const uint32_t unR = hold(); tecla(R1, false); ms(120);

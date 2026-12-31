@@ -1,8 +1,7 @@
 # Capturar fallos gráficos de un solo cuadro
 
 Una imagen sale mal, dura un cuadro y el juego sigue. Este diagnóstico guarda en RAM lo
-último que salió a la pantalla: se pulsa un botón **después** de ver el fallo y se recupera.
-También busca candidatos solo. Viene apagado, y apagado no lee la GPU, no reserva memoria,
+último que salió a la pantalla, y busca los fallos solo. Viene apagado, y apagado no lee la GPU, no reserva memoria,
 no abre otro hilo y no cambia ningún botón.
 
 ## Encenderlo
@@ -14,7 +13,6 @@ BIZNAGA_GLITCH=2
 BIZNAGA_GLITCH_MAX=5
 BIZNAGA_SONDA=0
 BIZNAGA_FOTOS=0
-TUNA_DEBUG=1
 ```
 
 Si alguna de esas líneas ya estaba con otro valor, cámbiala: si se repite, manda la última.
@@ -31,16 +29,15 @@ Si alguna de esas líneas ya estaba con otro valor, cámbiala: si se repite, man
 
 ## Usarlo
 
-- **Con `TUNA_DEBUG=1`, un clic de R3** marca. Púlsalo en cuanto veas el fallo: se guardan la
-  imagen de ese momento, las 29 anteriores (unos 2 o 3 segundos) y las 5 siguientes.
-- L3 + R3 sigue cambiando el salto de dibujo y no guarda nada, en cualquier orden.
-- En la PC la marca es F11. F12 sigue siendo la foto normal.
-- Sin `TUNA_DEBUG`, R3 es el de siempre (centrar) y el detector trabaja igual en modo 2.
-- Con `TUNA_DEBUG=1`, L3 cambia la resolución, la alforja es → + ↓ y centrar es → + ↑.
+- En la consola trabaja el detector (modo 2). Los botones del mando ya no marcan ni capturan:
+  son todos del juego.
+- En la PC, F11 marca: guarda la imagen de ese momento, las 29 anteriores (unos 2 o 3 segundos)
+  y las 5 siguientes. F12 es la foto normal.
+- La marca manual sigue en el código como `accionMarcarFallo()`, para el menú de ajustes.
 - Espera un par de segundos entre marcas. Si la tarjeta aún escribe las anteriores, el
   registro lo dice y la marca no se guarda.
 
-Para apagarlo, borra `BIZNAGA_GLITCH` (o ponlo a 0) y `TUNA_DEBUG`, y reinicia.
+Para apagarlo, borra `BIZNAGA_GLITCH` (o ponlo a 0) y reinicia.
 
 ## Qué mirar
 
@@ -100,7 +97,7 @@ bloques. Gastan el cupo automático: con `BIZNAGA_GLITCH_MAX=20` queda sitio par
 ## Cómo funciona
 
 `glitch.cpp` (historial, detector, incidentes), `glitch_gl.cpp` (lectura), `glitch_traza.cpp`
-(órdenes), `glitch_paquete.cpp` (archivos), `clics.h` (R3 y L3). `anfitrion.cpp` los llama.
+(órdenes), `glitch_paquete.cpp` (archivos), `acciones.h` (la marca manual). `anfitrion.cpp` los llama.
 
 1. Tras `presentar()` y antes de cualquier foto o del intercambio, el framebuffer 0 se reduce
    en la GPU a RGB565 y se lee con tres PBO y sus vallas, sin esperar. Si los tres están
@@ -147,7 +144,7 @@ libres no se guarda.
 `bash scripts/probar_glitch.sh` (con una carpeta detrás, deja ahí los incidentes sintéticos).
 Comprueba el parche, la malla ausente y el destello del cuadro 100, la marca del 112, diez
 escenas sin fallo, lecturas tardías y perdidas, el historial lleno, dos marcas seguidas, poco
-espacio, la salida a mitad, la lectura en OpenGL ES y la ventana con R3, L3 + R3, F11 y F12.
+espacio, la salida a mitad, la lectura en OpenGL ES y la ventana: L3 y R3 no hacen nada, y las acciones, F11 y F12 sí.
 
 **Falta en la consola:** la misma ruta durante 60 s en modos 0, 1 y 2, con la caché de shaders
 ya hecha. `launcher.log` da cada 10 s las imágenes y pasos por segundo, el p95 y una línea

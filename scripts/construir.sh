@@ -14,6 +14,8 @@
 # página en cada acceso a memoria. Solo hace falta si algo falla: va más lento.
 # DECIMALES=0 quita la de la 0.2.23: los casos raros de la coma flotante vuelven a ir dentro
 # de cada operación. Los resultados son los mismos; también va más lento.
+# Para una rama de pruebas: VARIANTE=nombre queda en el registro y AISLADO=1 clona el volumen
+# estable en vez de usarlo.
 set -euo pipefail
 source "$(dirname "$0")/comun.sh"
 command -v docker >/dev/null || falla "falta Docker Desktop con integración WSL"
@@ -53,7 +55,7 @@ fi
 [ "${LIMPIAR:-0}" = 1 ] && docker volume rm -f "$VOL" >/dev/null 2>&1 || true
 if ! hay_vol "$VOL"; then
   docker volume create "$VOL" >/dev/null
-  if [ "$CAMINO" = rapido ]; then
+  if [ "$CAMINO" = rapido ] || [ "${AISLADO:-0}" = 1 ]; then
     aviso "clonando la compilación anterior (unos minutos; ocupa lo mismo que ella)"
     docker run --rm --platform linux/arm64 -v "$VOL_ANT:/a:ro" -v "$VOL:/b" "$IMG" cp -a /a/. /b/ \
       || { docker volume rm -f "$VOL" >/dev/null; falla "no se pudo clonar el volumen (¿espacio en disco?)"; }
@@ -144,7 +146,7 @@ fi
 [ ! -f "$SALIDA/biznagaskyward" ] || mv -f "$SALIDA/biznagaskyward" "$SALIDA/biznagaskyward.anterior"
 aviso "compilando"; date
 docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/build" -v "$SALIDA:/salida" -v "$SALIDA:$SALIDA" \
-  -e CAL="$CAL" -e CALIENTES_OPT="${CALIENTES_OPT--Os;SHELL:-mllvm -inline-threshold=225}" \
+  -e VARIANTE="${VARIANTE:-}" -e CAL="$CAL" -e CALIENTES_OPT="${CALIENTES_OPT--Os;SHELL:-mllvm -inline-threshold=225}" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
   -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" -e D_SONIDO="$D_SONIDO" -e D_LINK="$D_LINK" -e D_MAPA="$D_MAPA" -e D_ETAPA="$D_ETAPA" -e D_DIBUJO="$D_DIBUJO" -e D_TERRENO="$D_TERRENO" -e D_VOCES="$D_VOCES" -e D_ROTULOS="$D_ROTULOS" \
   -e CON_CAMARA="$CON_CAMARA" -e D_CAMARA="$D_CAMARA" -e D_PONVISTA="$D_PONVISTA" -e D_CRUZA="$D_CRUZA" -e D_APARTA="$D_APARTA" -e D_SIGUE="$D_SIGUE" \
@@ -169,7 +171,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
         -DBIZNAGA_MAPA_DIR="$D_MAPA" -DBIZNAGA_ETAPA_DIR="$D_ETAPA" -DBIZNAGA_DIBUJO_DIR="$D_DIBUJO" -DBIZNAGA_TERRENO_DIR="$D_TERRENO" -DBIZNAGA_VOCES_DIR="$D_VOCES" -DBIZNAGA_ROTULOS_DIR="$D_ROTULOS" \
         -DBIZNAGA_CAMARA_DIR="$D_CAMARA" -DBIZNAGA_PONVISTA_DIR="$D_PONVISTA" -DBIZNAGA_CRUZA_DIR="$D_CRUZA" -DBIZNAGA_APARTA_DIR="$D_APARTA" -DBIZNAGA_SIGUE_DIR="$D_SIGUE" \
         -DBIZNAGA_CALIENTES="$CAL" -DBIZNAGA_CALIENTES_OPT="$CALIENTES_OPT" \
-        -DBIZNAGA_PAGINA4K="$([ "$PAGINA4K" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_DECIMALES="$([ "$DECIMALES" = 1 ] && echo ON || echo OFF)" \
+        -DBIZNAGA_PAGINA4K="$([ "$PAGINA4K" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_DECIMALES="$([ "$DECIMALES" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_VARIANTE="$VARIANTE" \
         -DMKW_ENABLE_OPENXR=OFF -DMKW_ENABLE_VOICECHAT=OFF -DMKW_TRANSLATED_COMPILE_JOBS=$SJ \
         -DMKW_GENERATED_DIR="$WS/$GEN" -DMKW_TRANSLATED_SHARD_MANIFEST="$WS/$GEN/build_shards/shards.cmake" > /salida/cmake.log 2>&1 \
         || { tail -25 /salida/cmake.log; exit 1; }
@@ -190,6 +192,8 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
     exit $rc
   fi
   BIN=$(find /build -maxdepth 2 -type f -name WiiCompiled -print -quit); D=$(dirname "$BIN")
+  grep -qa "\[guion\] grabando" "$BIN" || { echo "el ejecutable no lleva la prueba automática"; exit 1; }
+  [ -z "$VARIANTE" ] || grep -qa "variante de prueba: $VARIANTE" "$BIN" || { echo "el ejecutable no es la variante $VARIANTE"; exit 1; }
   grep -qa "biznaga" "$BIN" || { echo "el ejecutable no lleva Biznaga"; exit 1; }
   grep -qa "versión $VERSION" "$BIN" || { echo "el ejecutable no es de la $VERSION"; exit 1; }
   grep -qa "mando $VERSION" "$BIN" && grep -qa "controles=switch" "$BIN" && ! grep -qa "controles=%s origen" "$BIN" || { echo "el ejecutable no lleva los controles de la $VERSION"; exit 1; }
@@ -202,7 +206,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   n=$(grep -c "_ZN6bz_dec" /salida/simbolos.txt || true)
   if [ "$DECIMALES" = 1 ]; then [ "$n" -gt 0 ] || { echo "el ejecutable no lleva los decimales compactos"; exit 1; }
   elif [ "$n" -gt 0 ]; then echo "el ejecutable lleva los decimales compactos sin haberlos pedido"; exit 1; fi
-  echo "ejecutable de la $VERSION, $([ "$PAGINA4K" = 1 ] && echo "con" || echo "SIN") páginas de 4 KiB y $([ "$DECIMALES" = 1 ] && echo "con" || echo "SIN") decimales compactos"
+  echo "ejecutable de la $VERSION${VARIANTE:+, variante $VARIANTE}, $([ "$PAGINA4K" = 1 ] && echo "con" || echo "SIN") páginas de 4 KiB y $([ "$DECIMALES" = 1 ] && echo "con" || echo "SIN") decimales compactos"
   cp "$BIN" /salida/biznagaskyward
   grep -qa "video THP nativo" "$BIN" && echo "video del juego: decodificador nativo" || echo "aviso: el video sigue con el decodificador traducido (lento)"
   # Cuánto ocupa ahora, de punta a punta, lo que hace casi todo el trabajo.

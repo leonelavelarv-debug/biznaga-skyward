@@ -16,6 +16,23 @@ for n, t in {"tuna_ss_input.h": s.HEADER, "captura.inc": s.PAD_CAPTURE, "acceso.
     (d / n).write_text(t, encoding="utf-8")
 P
 "$CXX" -std=c++20 -O1 -w ${BANDERAS:-} -I"$T" -I"$REPO/plataforma/pruebas" "$REPO/plataforma/pruebas/mando.cpp" -o "$T/mando"
+# En el ejecutable son dos archivos: cada uno tiene que compilar sin el otro.
+cat > "$T/falso.h" <<'F'
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include "sdl_falso.h"
+struct CpuContext { uint32_t gpr[32]; };
+namespace Memory { uint8_t* GetPointer(uint32_t, uint32_t); void Write32(uint32_t, uint32_t); void Write8(uint32_t, uint8_t); }
+struct TranslatedFunctionRegistry { static void* FindByAddressPtr(uint32_t); };
+void InvokeIndirectCpu(uint32_t, CpuContext*);
+static std::mutex g_padMutex; static SDL_GameController* g_ports[4]; static bool g_keyboard; static int InstanceId(SDL_GameController* p) { return p->id; }
+F
+for f in "captura acceso" remoto; do { echo '#include "falso.h"'; echo '#include "tuna_ss_input.h"'; for i in $f; do echo "#include \"$i.inc\""; done; } > "$T/solo.cpp"
+  "$CXX" -std=c++20 -fsyntax-only -w -I"$T" -I"$REPO/plataforma/pruebas" "$T/solo.cpp" && echo "  bien  compila por su cuenta: $f" || { echo "CONTROLES: $f no compila solo"; exit 1; }; done
 limpio() { env -u BIZNAGA_CONTROLES -u TUNA_SS_ESPADA -u TUNA_PAD_LAYOUT -u TUNA_PAD_SWAP_AB -u TUNA_DEBUG -u TUNA_SS_CORTE -u TUNA_SS_PELICARO -u TUNA_ZONA_DER -u TUNA_SS_MENU_VEL "$@"; }
 mal=0
 echo "== el esquema switch"; limpio "$T/mando" todo 2>"$T/log" || { mal=1; tail -5 "$T/log"; }
@@ -24,6 +41,19 @@ echo "== las mismas pruebas, con lo que no debe cambiar nada"
 corto "con el depurador" TUNA_DEBUG=1
 corto "con las variables de los perfiles viejos" BIZNAGA_CONTROLES=clasico TUNA_SS_ESPADA=botones TUNA_PAD_LAYOUT=xbox TUNA_PAD_SWAP_AB=1 TUNA_SS_CORTE=antes
 corto "un disco sin los rótulos confirmados" PRUEBA_SIN_ROTULOS=1
+
+echo "== grabar la entrada a la partida y repetirla sola"
+G="$T/guion.bin"
+guion() { local n="$1" quiero="$2" marca="$3"; shift 3; local rc=0; limpio BIZNAGA_GUION="$G" BIZNAGA_GUION_SEGUNDOS=20 "$T/mando" guion-repite "$@" >"$T/sal" 2>"$T/log" || rc=$?
+  if [ "$rc" = "$quiero" ] && grep -q "$marca" "$T/log"; then printf '  bien  %-34s %s\n' "$n" "$(tail -1 "$T/sal")"; else mal=1; printf '  MAL   %-34s %s\n' "$n" "$(tail -1 "$T/sal")"; grep "\[guion\]" "$T/log" || true; fi; }
+limpio BIZNAGA_GUION_GRABAR="$G" "$T/mando" guion-graba 2>"$T/log" >"$T/sal" && [ -s "$G" ] && echo "  bien  graba: $(grep guardado: "$T/log")" || { mal=1; echo "  MAL   grabar"; cat "$T/sal"; grep "\[guion\]" "$T/log"; }
+for c in "33 0" "16 0" "50 0" "70 0" "120 0" "33 3000" "60 8000"; do guion "lee y carga: $c" 0 "\[guion\] fin" $c 500; done
+guion "nadie más manda" 0 "\[guion\] fin" 33 0 500 estorbo
+guion "otro sitio" 0 "FALLA: Link no está donde" 33 0 2500
+guion "no llega" 1 "FALLA: no llegó" 33 300000 500
+head -c 5000 "$G" > "$T/corto"; G="$T/corto" guion "archivo cortado" 1 "FALLA: no pude leer" 33 0 500
+rc=0; limpio BIZNAGA_GUION="$G" BIZNAGA_GUION_SEGUNDOS=60 BIZNAGA_GUION_GIRO=1 "$T/mando" guion-giro >"$T/sal" 2>"$T/log" || rc=$?
+[ $rc = 0 ] && echo "  bien  gira la cámara mientras mide       $(tail -1 "$T/sal")" || { mal=1; echo "  MAL   giro: $(tail -1 "$T/sal")"; }
 
 echo "== qué controles salen en cada caso"
 MARCA="[ss-pad] controles=switch"; HACE="L2=fija L1=cámara R1=alforja A=acción R3=estocada L3=escudo"

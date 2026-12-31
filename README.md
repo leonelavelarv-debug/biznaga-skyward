@@ -14,15 +14,15 @@ disco, en tu PC, y ahí se queda.
 | Biznaga: comandos GX → OpenGL ES 3.2 | Corre en la RG35XX H, menús y mundo abierto incluidos (0.1.9: 14 fps de mediana, de 8 a 27) |
 | Video THP | Decodificador propio: 4 ms por cuadro en la consola |
 | Enganche con el runtime | El runtime de WiiCompiled compila (x86) con Biznaga y no falta ningún símbolo |
-| Juego completo con Biznaga | SOUE01 se puede jugar; el hilo del juego es el freno. con el salto de dibujo (L3+R3), 20,6 pasos por segundo de mediana (0.2.0) |
+| Juego completo con Biznaga | SOUE01 se puede jugar; el hilo del juego es el freno. con el salto de dibujo, 20,6 pasos por segundo de mediana (0.2.0) |
 | Congelamiento al fijar con L1 | Un cuadro de animación NaN en un bucle que no acaba. Con la 0.2.7, una sesión entera en la consola sin colgarse, con L1 y la espada (docs/BIZNAGA.md) |
 | Código del juego repartido por todo el ejecutable | Juntarlo (0.2.11) no dio más velocidad: con los mismos dibujos, los mismos ms por paso. Compilarlo más compacto (0.2.13) tampoco se nota por paso |
 | Velocidad | En la misma escena de la consola, con unos 980 dibujos: 13,3 pasos por segundo hasta la 0.2.21, 17,3 en la 0.2.22 y 19,6 en la 0.2.23 (docs/BIZNAGA.md). Aún lejos de los 30 en las zonas cargadas |
 | Sonido | A la mitad de ritmo (0.2.13): sus funciones bajaron a la mitad en el perfil de la consola |
 | Espada de la piedra | Sale y se queda en alto; la partida siguió después (0.2.13) |
-| Rayo celestial | R2 sostenido, o el stick derecho sostenido arriba, y un golpe al brillar (0.2.15). Simulado en PC; falta la consola |
+| Rayo celestial | El stick derecho sostenido arriba, y un golpe al brillar. Simulado en PC; falta la consola |
 | Sentido de los cortes | Hasta la 0.2.15 casi todos salían al revés del stick. Corregido en la 0.2.16; falta la consola |
-| Controles | Distribución dolphin por defecto (0.2.17): L2 fija, X estocada, Y escudo, R1 giro, cruceta ← o L3 alforja (−, 0.2.20). `BIZNAGA_CONTROLES=clasico` vuelve a la anterior. 80 de 80 cortes y todas las combinaciones en `scripts/probar_mando.sh`; falta la consola |
+| Controles | Un solo esquema, Switch HD por botones, con cámara libre en L1 + stick derecho (docs/CONTROLES.md). Probado simulado con `scripts/probar_mando.sh` y `scripts/probar_camara.sh`; falta la consola (docs/PRUEBA_SWITCH.md) |
 | Elegir partida | El puntero responde al stick derecho sin abrir antes un menú. Hasta la 0.2.20 el port no reconocía esa pantalla. Corregido en la 0.2.21; el registro de la consola ya la reconoce |
 | Fallos de un solo cuadro | Diagnóstico opcional, apagado por defecto (docs/GLITCH.md). Las capturas de la consola dieron con dos fallos, corregidos en la 0.2.19: la imagen rota al cambiar la escala interna y la banda gris al abrir el manto. Reproducidos y probados en PC; falta la consola |
 | Mapa (Start) sin terreno | El recuadro seguía con la textura de relleno. El registro de la 0.2.11 dice que Biznaga le pone la del terreno; falta confirmarlo en pantalla |

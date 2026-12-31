@@ -191,9 +191,14 @@ CPP = r"""
 
 #include <algorithm>
 #include <cmath>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <mutex>
+#include <string>
+#include <vector>
 
 """ + GESTOS + r"""
 extern "C" bool TunaSS_FileSelect();
@@ -365,6 +370,7 @@ void WriteSampleLocked(uint32_t p, uint32_t hold, V3 rot, V3 acc, V3 fsAcc, floa
     std::memcpy(&ctx->gpr[3], saved, sizeof(saved));
 }
 
+""" + Path(__file__).with_name("ss_guion.inc").read_text(encoding="utf-8") + r"""
 [[maybe_unused]] int32_t ReadImpl(CpuContext* ctx, uint32_t chan, uint32_t samples, uint32_t count, uint32_t errPtr) {
     if (chan != 0) {
         if (errPtr) Memory::Write32(errPtr, static_cast<uint32_t>(kErrNoController));
@@ -394,11 +400,14 @@ void WriteSampleLocked(uint32_t p, uint32_t hold, V3 rot, V3 acc, V3 fsAcc, floa
                 if (files) n.mode = Mode::Auto;
             }
             TunaSS_ReadRaw(&r, files || n.mode == Mode::Menu || n.mode == Mode::Auto);
+            const TunaSSRaw crudo = r;
+            if (guion().manda()) r = {}, r.ms = crudo.ms, guion().finge(r);
             V3 rot{}, acc{}, fsAcc{};
             // Mientras el juego tiene enlazado el selector, un actor de la escena de fondo
             // no debe activar la cámara ni la espada.
             const uint32_t hold = NaturalStep(r, files ? PlayerView{} : ReadPlayer(ctx->gpr[13]), rot, acc, fsAcc, files);
             WriteSampleLocked(samples, hold, rot, acc, fsAcc, r.lx, r.ly);
+            if (guion().fase) guion().paso(samples, crudo, ReadPlayer(ctx->gpr[13]));
         }
     }
     if (deliver) DeliverMpls(ctx, cb, 0, code);

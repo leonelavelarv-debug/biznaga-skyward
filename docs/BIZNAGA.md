@@ -113,7 +113,7 @@ avanza un paso por imagen, así que a 14 fps va a menos de la mitad de su veloci
 - **Salto de dibujo** (`salto.cpp`, `puente_ss.cpp`). Con retraso, uno de cada dos
   pasos como mucho mueve el juego sin apuntar ni mandar su imagen. Más pasos por
   segundo a cambio de menos imágenes. A 30 no salta nada. Los eventos, el sonido y la
-  lógica corren todos los pasos. `BIZNAGA_SALTO=0` o L3 + R3 a la vez lo apagan.
+  lógica corren todos los pasos. `BIZNAGA_SALTO=0` lo apaga.
   En la simulación, un paso de 35 ms de lógica y 38 de imagen pasa de 13,6 a 18,2
   pasos por segundo, con 9,2 imágenes. En la consola, 20,6 pasos de mediana (de 12 a
   30) y unas 10 imágenes. Si el
