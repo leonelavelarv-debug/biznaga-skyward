@@ -59,10 +59,17 @@ if ! hay_vol "$VOL"; then
 fi
 # En el camino rápido Biznaga se monta encima de la carpeta de la GPU anterior,
 # solo dentro del contenedor: las rutas no cambian y el juego no se recompila.
-MONTA=()
+# Lo montado va en una carpeta nueva cada vez: Docker Desktop puede recordar el tamaño que
+# tenía un archivo de Windows y leer cortado el nuevo. Además se comprueba antes de compilar.
+MONTA=(); ESPERO=""
+espero() { ESPERO+="$(sha256sum < "$1" | cut -d' ' -f1)  $2"$'\n'; }   # archivo, ruta en el contenedor
+mkdir -p "$SALIDA"
 if [ "$MONTAR" = 1 ]; then
   [ -d "$GX" ] || falla "falta $GX"
-  MONTA=(-v "$REPO/biznaga:$GX:ro")
+  rm -rf "$SALIDA"/montaje-*
+  M="$SALIDA/montaje-$(date +%s)-$$"; mkdir "$M"
+  cp -r "$REPO/biznaga" "$M/tuna_gx"
+  MONTA=(-v "$M/tuna_gx:$GX:ro")
 else
   rm -rf "$GX" && cp -r "$REPO/biznaga" "$GX"
 fi
@@ -72,9 +79,9 @@ SIMB="$CFG/symbols.txt"; [ -f "$SIMB" ] || SIMB="$ANTERIOR/config/$JUEGO/symbols
 mkdir -p "$SALIDA"
 LISTAS="$WS/$RT/src/hle/gx_tuna/gx_tuna.cpp"
 if [ "$MONTAR" = 1 ]; then
-  if python3 "$REPO/plataforma/runtime/listas.py" "$LISTAS" --symbols "$SIMB" -o "$SALIDA/gx_tuna.cpp"; then
-    touch "$SALIDA/gx_tuna.cpp"   # más nuevo que el objeto clonado
-    MONTA+=(-v "$SALIDA/gx_tuna.cpp:$LISTAS:ro")
+  if python3 "$REPO/plataforma/runtime/listas.py" "$LISTAS" --symbols "$SIMB" -o "$M/gx_tuna.cpp"; then
+    touch "$M/gx_tuna.cpp"   # más nuevo que el objeto clonado
+    MONTA+=(-v "$M/gx_tuna.cpp:$LISTAS:ro"); espero "$M/gx_tuna.cpp" "$LISTAS"
   fi
 else
   python3 "$REPO/plataforma/runtime/listas.py" "$LISTAS" --symbols "$SIMB" || echo "sigo sin ese cambio"
@@ -82,9 +89,9 @@ fi
 # El eco del sonido, por tandas (plataforma/runtime/eco.py). Igual que arriba.
 ECO="$WS/$RT/src/hle/audio/ax_effects.cpp"
 if [ "$MONTAR" = 1 ]; then
-  if python3 "$REPO/plataforma/runtime/eco.py" "$ECO" -o "$SALIDA/ax_effects.cpp"; then
-    touch "$SALIDA/ax_effects.cpp"
-    MONTA+=(-v "$SALIDA/ax_effects.cpp:$ECO:ro")
+  if python3 "$REPO/plataforma/runtime/eco.py" "$ECO" -o "$M/ax_effects.cpp"; then
+    touch "$M/ax_effects.cpp"
+    MONTA+=(-v "$M/ax_effects.cpp:$ECO:ro"); espero "$M/ax_effects.cpp" "$ECO"
   fi
 else
   python3 "$REPO/plataforma/runtime/eco.py" "$ECO" || echo "sigo sin ese cambio"
@@ -92,13 +99,16 @@ fi
 # El mando (plataforma/runtime/mando.py). Igual que arriba, pero sin él no se sigue.
 MANDO="$WS/$RT/src/hle/os/tuna_ss_$ID.cpp"
 if [ "$MONTAR" = 1 ]; then
-  python3 "$REPO/plataforma/runtime/mando.py" "$MANDO" -o "$SALIDA/tuna_ss.cpp" --pad "$SALIDA/pad.cpp" \
+  python3 "$REPO/plataforma/runtime/mando.py" "$MANDO" -o "$M/tuna_ss.cpp" --pad "$M/pad.cpp" \
     || falla "no pude preparar los controles nuevos; el ejecutable saldría con los viejos"
-  touch "$SALIDA/tuna_ss.cpp" "$SALIDA/pad.cpp"
-  MONTA+=(-v "$SALIDA/tuna_ss.cpp:$MANDO:ro" -v "$SALIDA/pad.cpp:$WS/$RT/src/hle/input/pad.cpp:ro")
+  touch "$M/tuna_ss.cpp" "$M/pad.cpp"
+  MONTA+=(-v "$M/tuna_ss.cpp:$MANDO:ro" -v "$M/pad.cpp:$WS/$RT/src/hle/input/pad.cpp:ro")
+  espero "$M/tuna_ss.cpp" "$MANDO"; espero "$M/pad.cpp" "$WS/$RT/src/hle/input/pad.cpp"
 else
   python3 "$REPO/plataforma/runtime/mando.py" "$MANDO" || falla "no pude poner los controles nuevos en el runtime"
+  espero "$MANDO" "$MANDO"; espero "$WS/$RT/src/hle/input/pad.cpp" "$WS/$RT/src/hle/input/pad.cpp"
 fi
+while IFS= read -r f; do espero "$REPO/biznaga/$f" "$GX/$f"; done < <(cd "$REPO/biznaga" && find CMakeLists.txt include src -type f | sort)
 VERSION="$(sed -n 's/^#define BIZNAGA_VERSION "\([0-9.]*\)".*/\1/p' "$REPO/biznaga/src/anfitrion.cpp" | head -1)"
 # Dirección del decodificador de video en este disco, solo si está confirmada.
 THP=$([ -f "$SIMB" ] && grep -v "puerto:" "$SIMB" | sed -n 's/^THPVideoDecode = \.text:0x\([0-9A-Fa-f]\{8\}\);.*/\1/p' | tr a-f A-F | head -1 || true)
@@ -137,8 +147,14 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   -e CAL="$CAL" -e CALIENTES_OPT="${CALIENTES_OPT--Os;SHELL:-mllvm -inline-threshold=225}" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
   -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" -e D_SONIDO="$D_SONIDO" -e D_LINK="$D_LINK" -e D_MAPA="$D_MAPA" -e D_ETAPA="$D_ETAPA" -e D_DIBUJO="$D_DIBUJO" -e D_TERRENO="$D_TERRENO" -e D_VOCES="$D_VOCES" \
-  -e VERSION="$VERSION" -e PAGINA4K="$PAGINA4K" -e VARIANTE="${VARIANTE:-}" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
+  -e ESPERO="$ESPERO" -e VERSION="$VERSION" -e PAGINA4K="$PAGINA4K" -e VARIANTE="${VARIANTE:-}" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
   set -eo pipefail
+  for i in 1 2 3 4 5; do
+    malos=$(printf "%s" "$ESPERO" | sha256sum -c --quiet 2>/dev/null) && break
+    [ $i -lt 5 ] || { echo "ERROR: Docker lee una copia vieja o cortada de estos archivos:"; echo "$malos" | head -5
+      echo "Cierra Docker Desktop del todo, ábrelo y repite. No se ha compilado nada."; exit 1; }
+    sleep 3
+  done
   J=${JOBS:-$(nproc)}
   GB=$(awk "/MemTotal/ {print int(\$2/1048576)}" /proc/meminfo)
   SJ=${SHARD_JOBS:-$(( GB / 3 ))}; [ "$SJ" -ge 1 ] || SJ=1
@@ -175,6 +191,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   grep -qa "biznaga" "$BIN" || { echo "el ejecutable no lleva Biznaga"; exit 1; }
   grep -qa "versión $VERSION" "$BIN" || { echo "el ejecutable no es de la $VERSION"; exit 1; }
   grep -qa "mando $VERSION" "$BIN" && grep -qa "controles=%s origen=%s" "$BIN" || { echo "el ejecutable no lleva los controles de la $VERSION"; exit 1; }
+  grep -qa "\[guion\] grabando" "$BIN" || { echo "el ejecutable no lleva la prueba automática"; exit 1; }
   if [ "$PAGINA4K" = 1 ]; then grep -qa "ginas de 4 KiB comprobadas" "$BIN" || { echo "el ejecutable no lleva la opción de páginas de 4 KiB"; exit 1; }
   elif grep -qa "ginas de 4 KiB comprobadas" "$BIN"; then echo "el ejecutable lleva la opción de páginas de 4 KiB sin haberla pedido"; exit 1; fi
   [ -z "$VARIANTE" ] || grep -qa "variante de prueba: $VARIANTE" "$BIN" || { echo "el ejecutable no es la variante $VARIANTE"; exit 1; }

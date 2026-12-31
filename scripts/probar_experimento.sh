@@ -40,11 +40,17 @@ case "$1 $2" in
   run*) for a; do case "$a" in *du\ -sm*) echo "1000 90000"; exit 0 ;; esac; done
     s=""; v=""; p=""; for a; do case "$a" in *:/salida) s="${a%:/salida}" ;; VARIANTE=*) v="${a#*=}" ;; PAGINA4K=*) p="${a#*=}" ;; esac; done
     [ -n "$s" ] || exit 0
+    [ ! -e "$DOCKER_FALLA" ] || { echo "falló"; exit 1; }
+    declare -A en; for a; do case "$a" in *:ro) b="${a%:ro}"; en["${b#*:}"]="${b%%:*}" ;; ESPERO=*) e="${a#*=}" ;; esac; done
+    n=0; while read -r h f; do [ -n "$f" ] || continue; r="$f"
+      for k in "${!en[@]}"; do case "$f" in "$k") r="${en[$k]}" ;; "$k"/*) r="${en[$k]}${f#"$k"}" ;; esac; done
+      [ "$(sha256sum < "$r" | cut -d" " -f1)" = "$h" ] || { echo "distinto: $f"; exit 1; }; n=$((n + 1)); done <<< "$e"
+    echo "comprobados $n $(printf '%s\n' "${en[@]}" | grep -o 'montaje-[0-9-]*' | sort -u)" >> "$DOCKER_LOG"
     echo "bin $v" > "$s/biznagaskyward"; [ "$p" = 1 ] && k=900 || k=2000
     echo "las 1000 funciones más usadas ocupan $k KiB seguidos" ;;
 esac
 D
-chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH" DOCKER_LOG="$T/docker.log" DOCKER_VOL="$T/vol" WS="$W"
+chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH" DOCKER_LOG="$T/docker.log" DOCKER_VOL="$T/vol" DOCKER_FALLA="$T/nocompila" WS="$W"
 touch "$T/vol/biznaga-soue01-aarch64"; : > "$DOCKER_LOG"
 o1=$(suma "$O"); w1=$(suma "$W")
 bash "$X/scripts/experimento.sh" SOUE01 > "$T/exp.txt" 2>&1 && bien "compila A y B" || { fallo "experimento.sh"; tail -20 "$T/exp.txt"; }
@@ -52,6 +58,8 @@ bash "$X/scripts/experimento.sh" SOUE01 > "$T/exp.txt" 2>&1 && bien "compila A y
 [ "$w1" = "$(suma "$W")" ] && bien "la carpeta de WiiCompiled no cambia" || fallo "cambió $W"
 grep -q "biznaga-soue01-aarch64:/build" "$DOCKER_LOG" && fallo "compila en el volumen estable" || bien "no compila en el volumen estable"
 [ "$(grep -c "biznaga-soue01-aarch64:/a:ro" "$DOCKER_LOG")" = 2 ] && bien "lo clona en solo lectura, una vez por variante" || fallo "clonado: $(grep -c ':/a:ro' "$DOCKER_LOG")"
+[ "$(grep "^comprobados" "$DOCKER_LOG" | awk '$2 > 30 && $3 ~ /montaje/' | sort -u | wc -l)" = 2 ] && bien "cada compilación monta una carpeta nueva y comprueba todos los archivos" || fallo "comprobación: $(grep ^comprobados "$DOCKER_LOG")"
+touch "$T/nocompila"; bash "$X/scripts/experimento.sh" SOUE01 B > "$T/x.txt" 2>&1 && fallo "no avisó del fallo" || { [ ! -e "$X/salida-exp/B/biznagaskyward" ] && grep -q "No despliegues" "$T/x.txt" && bien "si no compila, avisa y no deja el ejecutable viejo" || fallo "quedó el ejecutable viejo"; }; rm "$T/nocompila"
 grep "PAGINA4K=0" "$DOCKER_LOG" | grep -q "VARIANTE=A-actual" && grep "PAGINA4K=1" "$DOCKER_LOG" | grep -q "VARIANTE=B-pagina4k" && bien "A sin la opción, B con ella" || fallo "opciones de A y B"
 grep -q "B ocupa un 55 % menos" "$X/salida-exp/comparacion.txt" && bien "compara lo que ocupan" || { fallo "comparación"; cat "$X/salida-exp/comparacion.txt"; }
 WS="$W" bash "$X/scripts/experimento.sh" SOUP01 > "$T/x.txt" 2>&1 && fallo "aceptó SOUP01" || bien "SOUP01 se rechaza: $(tail -1 "$T/x.txt" | cut -c1-60)…"

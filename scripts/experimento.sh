@@ -32,8 +32,10 @@ if [ $falta -gt 0 ]; then
 fi
 una() {  # letra nombre PAGINA4K
   local s="$REPO/salida-exp/$1"; mkdir -p "$s"
+  rm -f "$s/biznagaskyward"   # si la compilación falla, que no se despliegue el de antes
   env CFG="$ORIGEN/config/$JUEGO" SALIDA="$s" VOL_EXP="$(vol "${1,,}")" AISLADO=1 PAGINA4K="$3" VARIANTE="$2" \
-    bash "$REPO/scripts/construir.sh" "$JUEGO" 2>&1 | tee "$s/construir.txt"
+    bash "$REPO/scripts/construir.sh" "$JUEGO" 2>&1 | tee "$s/construir.txt" || falla "la variante $1 no se compiló. No despliegues todavía."
+  [ -s "$s/biznagaskyward" ] || falla "la variante $1 no dejó ejecutable. No despliegues todavía."
 }
 [[ $QUE != *A* ]] || una A A-actual 0
 [[ $QUE != *B* ]] || una B B-pagina4k 1
