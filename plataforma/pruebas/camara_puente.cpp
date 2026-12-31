@@ -1,0 +1,118 @@
+// El desvío de la cámara de verdad (biznaga/src/puente_ss.cpp), enlazado con --wrap como en el
+// ejecutable y con los encabezados del traductor. Las funciones del juego son de mentira, con
+// las direcciones de SOUE01; lo que se comprueba es que se las llame bien y sin dejar rastro.
+//   bash scripts/probar_camara.sh        (con WS, la carpeta de WiiCompiled)
+#include <cmath>
+#include <cstdio>
+#include <initializer_list>
+#include <algorithm>
+#include <cstring>
+
+#include "guest_abi/cpu_context.h"
+#include "gx.h"
+#include "perfil.h"
+
+using namespace bz;
+constexpr u32 kCam = 0x80300000, kSigue = 0x805A0EC8, kPila = 0x80700000;
+extern CpuContext ctx;
+extern int nExec, nCruza, nAparta, nPon;
+extern bool sigue, pared;
+extern float radioVisto, giraJuego;
+u8* m(u32 d);
+float leeF(u32 d);
+void ponF(u32 d, float f);
+
+#ifdef JUEGO   // ---------------------------------------- lo que haría el código traducido
+CpuContext ctx{};
+int nExec, nCruza, nAparta, nPon;
+bool sigue = true, pared = false;
+float radioVisto = 0, giraJuego = 3.14159265f;
+static u8 ram[0x1800000];
+extern "C" const uint8_t kMkwGuestRegion = 0;
+u8* m(u32 d) { return ram + (d & 0x1FFFFFF); }
+float leeF(u32 d) { return comoFloat(be32(m(d))); }
+static void pon32(u32 d, u32 v) { for (int i = 0; i < 4; i++) m(d)[i] = u8(v >> (24 - 8 * i)); }
+void ponF(u32 d, float f) { pon32(d, comoU32(f)); }
+struct Arranque { Arranque() { memoria.mem1 = ram, memoria.tam1 = sizeof ram; pon32(kCam + 0x28, 0x8050E9D0); } } arranque;
+static void ensucia(CpuContext* c) {   // lo que una función puede dejar roto
+    for (int i : {0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}) c->gpr[i] = 0xDEAD0000u + u32(i);
+    for (int i = 0; i < 14; i++) c->fpr[i].d = -7.5 * i;
+    c->lr = 1, c->ctr = 2, c->cr = 3, c->xer = 4;
+}
+extern "C" void func_8007EAD0(CpuContext* c) {   // dCameraGame_c::execute
+    const u32 este = c->gpr[3];
+    nExec++;
+    if (sigue) pon32(kSigue + 0x24, be32(m(kSigue + 0x24)) + 1);
+    const float v[8] = {400 * std::sin(giraJuego), 200, 400 * std::cos(giraJuego), 0, 120, 0, 60, 0};
+    for (int i = 0; i < 8; i++) ponF(este + 8 + 4 * u32(i), v[i]);
+    ensucia(c);
+    c->gpr[3] = 1;
+}
+extern "C" void func_8007F6B0(CpuContext* c) {   // linCrossAttentionTarget(de, a, donde)
+    nCruza++;
+    const u32 de = c->gpr[3], a = c->gpr[4], res = c->gpr[5], sp = c->gpr[1];
+    pon32(sp + 4, c->lr), pon32(sp - 0x100, sp);          // guarda LR y abre su marco, como todas
+    const float z0 = leeF(de + 8), z1 = leeF(a + 8);
+    const bool choca = pared && z1 > 100;
+    if (choca) { const float t = (100 - z0) / (z1 - z0); for (u32 i = 0; i < 12; i += 4) ponF(res + i, leeF(de + i) + (leeF(a + i) - leeF(de + i)) * t); }
+    ensucia(c);
+    c->gpr[3] = choca;
+}
+extern "C" void func_8007FE10(CpuContext* c) {   // fn_8007FE10(salida, pos, mira, radio)
+    nAparta++;
+    radioVisto = float(c->fpr[1].d);
+    const u32 s = c->gpr[3], p = c->gpr[4];
+    if (leeF(c->gpr[5] + 4) != 120) printf("  FALLA: el objetivo llega mal\n"), nAparta = -999;
+    for (u32 i = 0; i < 12; i += 4) ponF(s + i, leeF(p + i) + (i == 4 ? 2.f : 0.f));
+    ensucia(c);
+}
+extern "C" void func_80082020(CpuContext* c) {   // dCameraGame_c::setView(vista)
+    nPon++;
+    const u32 este = c->gpr[3], v = c->gpr[4];
+    memcpy(m(este + 8), m(v), 0x20), memcpy(m(este + 0x38), m(v), 0x20);
+    giraJuego = std::atan2(leeF(v) - leeF(v + 12), leeF(v + 8) - leeF(v + 20));
+    ensucia(c);
+}
+#else          // ---------------------------------------- la prueba
+extern "C" void func_8007EAD0(CpuContext*);
+extern "C" u32 BiznagaRotulos();
+void InvokeIndirectCpu(u32 dir, CpuContext* c);
+static u32 bits = 1, epoca = 1;
+static float ejeX = 0, ejeY = 0;
+extern "C" void TunaSS_Camara(u32* e, float* x) { e[0] = bits, e[1] = epoca, e[2] = 0, x[0] = ejeX, x[1] = ejeY; }
+static int malos = 0;
+#define OK(x) do { if (!(x)) malos++, printf("  FALLA línea %d: %s\n", __LINE__, #x); } while (0)
+static float gira() { return std::atan2(leeF(kCam + 8), leeF(kCam + 16)); }
+static void espera(double ms) { const long long t = ahoraNs(); while (double(ahoraNs() - t) < ms * 1e6) {} }
+static void paso(bool virtual_ = false) {
+    for (int i = 0; i < 32; i++) ctx.gpr[i] = 0x11110000u + u32(i), ctx.fpr[i].d = 1000 + i;
+    ctx.gpr[1] = kPila, ctx.gpr[3] = kCam;
+    static u8 antes[0x1000];
+    memcpy(antes, m(kPila), sizeof antes);
+    if (virtual_) InvokeIndirectCpu(0x8007EAD0, &ctx); else func_8007EAD0(&ctx);
+    OK(ctx.gpr[1] == kPila && ctx.gpr[3] == 1 && ctx.gpr[0] == 0xDEAD0000u && ctx.lr == 1 && ctx.ctr == 2 && ctx.cr == 3 && ctx.xer == 4);
+    for (int i = 13; i < 32; i++) OK(ctx.gpr[i] == 0x11110000u + u32(i));
+    for (int i = 14; i < 32; i++) OK(ctx.fpr[i].d == 1000 + i);
+    OK(!memcmp(antes, m(kPila), sizeof antes));   // la pila de quien llamó, intacta
+}
+int main() {
+    OK(BiznagaRotulos() == 0x80575478);
+    paso(); OK(nExec == 1 && !nCruza && !nAparta && !nPon);
+    espera(20), paso(true); OK(nExec == 2);
+    const float g0 = gira();
+    bits = 3, ejeX = 1; for (int i = 0; i < 15; i++) espera(30), paso(i & 1);
+    OK(nCruza == 15 && nAparta == 15 && !nPon && radioVisto == 15); OK(std::fabs(gira() - g0) > .5f);
+    pared = true, ejeX = 1; float z = -1e9f; for (int i = 0; i < 80; i++) espera(30), paso(), z = std::max(z, leeF(kCam + 16)); OK(z > 40 && z < 100);
+    pared = false, ejeX = 0; for (int i = 0; i < 40; i++) espera(30), paso();
+    const float g1 = gira(); bits = 1; espera(30), paso(); OK(nPon == 1 && (be32(m(kCam + 0x58)) & 0x4001) == 0x4001);
+    for (int i = 0; i < 20; i++) espera(30), paso(); OK(std::fabs(gira() - g1) < .02f && nPon == 1);
+    sigue = false, bits = 3, ejeX = 1; const int c = nCruza; const float g2 = gira(); for (int i = 0; i < 10; i++) espera(30), paso(); OK(nCruza == c && std::fabs(gira() - g2) < .001f);
+    sigue = true;
+    // Lo que cuesta.
+    auto mide = [](int n) { const long long t = ahoraNs(); for (int i = 0; i < n; i++) ctx.gpr[1] = kPila, ctx.gpr[3] = kCam, func_8007EAD0(&ctx); return double(ahoraNs() - t) / n; };
+    bits = 1, ejeX = 0, espera(600), mide(1000); const double sin = mide(200000); bits = 3, ejeX = .5f; const double con = mide(200000);
+    printf("  en esta PC: %.0f ns por paso sin L1 y %.0f ns con L1, con colisiones de mentira\n", sin, con);
+    puts(malos ? "FALLOS" : "TODO BIEN");
+    return malos != 0;
+}
+#endif

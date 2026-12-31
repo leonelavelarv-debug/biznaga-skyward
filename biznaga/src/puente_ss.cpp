@@ -11,6 +11,7 @@
 #include "guest_abi/dispatch.h"
 #include "guest_flat_memory.h"
 
+#include "camara.h"
 #include "cordura.h"
 #include "gx.h"
 #include "mapa.h"
@@ -321,6 +322,92 @@ inline __attribute__((always_inline)) void llamar(u32 dir, CpuContext* c) {
 }
 }  // namespace
 extern "C" void __wrap__Z17InvokeIndirectCpujP10CpuContext(u32 dir, CpuContext* c) { llamar(dir, c); }
+
+#ifdef BIZNAGA_CON_CAMARA
+// dCameraGame_c::execute(): solo corre la de la cámara activa, una vez por paso. Las demás
+// (eventos, mapa, ascensores) son otras clases y no pasan por aquí. Es virtual, pero la
+// tabla de funciones también se enlaza a este desvío.
+extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_CAMARA_DIR);
+extern "C" __attribute__((weak)) void TunaSS_Camara(u32* estado, float* eje);  // ss_input.py
+namespace {
+struct JuegoReal {
+    CpuContext* c;
+    u8* ver(u32 dir, u32 n) const { return (dir >> 28 & ~1u) == 8 && !(dir & 3) ? const_cast<u8*>(memoria.ver(dir, n)) : nullptr; }
+    static constexpr u32 kHueco = 0xA0, kA = 0x40, kB = 0x60, kC = 0x70;
+    // Una función del juego con los argumentos en su pila. No deja rastro en los registros.
+    template <class F> void llama(u32 dir, F&& prepara) {
+        const u32 sp = c->gpr[1], nuevo = (sp - kHueco) & ~31u;
+        u8* p = ver(nuevo, kHueco);
+        if (!p) return;
+        const CpuContext guarda = *c;
+        for (int i = 0; i < 4; i++) p[i] = u8(sp >> (24 - 8 * i));
+        c->gpr[1] = nuevo;
+        prepara(p, nuevo);
+        llamar(dir, c);
+        const u32 r3 = c->gpr[3];
+        *c = guarda;
+        devuelto = r3;
+    }
+    u32 devuelto = 0;
+    static void pon(u8* p, V3f v) { Camara::escribe(p, v.x), Camara::escribe(p + 4, v.y), Camara::escribe(p + 8, v.z); }
+    static V3f saca(const u8* p) { return {Camara::lee(p), Camara::lee(p + 4), Camara::lee(p + 8)}; }
+    bool cruza(V3f a, V3f b, V3f& donde) {
+        const u8* q = nullptr;
+        devuelto = 0;
+        llama(BIZNAGA_CRUZA, [&](u8* p, u32 d) {
+            pon(p + kA, a), pon(p + kB, b), pon(p + kC, b);
+            c->gpr[3] = d + kA, c->gpr[4] = d + kB, c->gpr[5] = d + kC;
+            q = p + kC;
+        });
+        if (!q || !(devuelto & 255)) return false;
+        donde = saca(q);
+        return true;
+    }
+    V3f aparta(V3f pos, V3f mira, float radio) {
+        const u8* q = nullptr;
+        llama(BIZNAGA_APARTA, [&](u8* p, u32 d) {
+            pon(p + kA, pos), pon(p + kB, pos), pon(p + kC, mira);
+            c->gpr[3] = d + kA, c->gpr[4] = d + kB, c->gpr[5] = d + kC, c->fpr[1].d = double(radio);
+            q = p + kA;
+        });
+        return q ? saca(q) : pos;
+    }
+    void entrega(u32 este, const VistaJuego& v) {
+        llama(BIZNAGA_PONVISTA, [&](u8* p, u32 d) {
+            pon(p + kA, v.pos), pon(p + kA + 12, v.mira), Camara::escribe(p + kA + 24, v.campo), Camara::escribe(p + kA + 28, v.ladeo);
+            c->gpr[3] = este, c->gpr[4] = d + kA;
+        });
+    }
+};
+}  // namespace
+extern "C" void DESVIO(BIZNAGA_CAMARA_DIR)(CpuContext* c) {
+    static Camara camara;
+    static const bool activa = [] {
+        if (!TunaSS_Camara || !opcion("BIZNAGA_CAMARA", 1)) return registro("[camara] libre: apagada"), false;
+        const float vel = float(std::max(40, std::min(250, opcion("BIZNAGA_CAMARA_VEL", 100)))) * .01f;
+        camara.o.aj.velGira *= vel, camara.o.aj.velSube *= vel;
+        if (opcion("BIZNAGA_CAMARA_INVERTIR_X", 0)) camara.o.aj.invX = -1;
+        if (opcion("BIZNAGA_CAMARA_INVERTIR_Y", 0)) camara.o.aj.invY = -1;
+        return true;
+    }();
+    if (!activa) return REAL(BIZNAGA_CAMARA_DIR)(c);
+    // El juego tiene trece manejadores y suma uno en el que ejecuta. Solo se interviene con el
+    // de seguimiento (camHandler01): fijado, salas con cámara propia, cuerdas o primera persona
+    // son otros, y se quedan como están.
+    const u32 este = c->gpr[3];
+    const u8* cuenta = memoria.ver(BIZNAGA_SIGUE + 0x24, 4);
+    const u32 antes = cuenta ? be32(cuenta) : 0;
+    REAL(BIZNAGA_CAMARA_DIR)(c);
+    u32 e[3];
+    float eje[2];
+    TunaSS_Camara(e, eje);
+    PedidoOrbita q;
+    q.apie = e[0] & 1, q.gira = e[0] & 2, q.fija = e[0] & 4, q.pausa = e[0] & 8;
+    q.epoca = e[1], q.x = eje[0], q.y = eje[1], q.ms = double(ahoraNs()) * 1e-6;
+    JuegoReal j{c};
+    camara.paso(j, este, q, cuenta && be32(cuenta) != antes);
+}
+#endif
 
 #ifdef BIZNAGA_CON_PUNTERO
 // __ptmf_scall: llama a un puntero a método. r12 apunta a {ajuste, tabla, función}.
