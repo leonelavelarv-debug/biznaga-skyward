@@ -22,6 +22,7 @@ FILA = re.compile(r'(\d+) (\S+)((?: \d+){6})\s*')
 # Lo que está en los fragmentos traducidos, y las plantillas que llevan dentro.
 TRADUCIDA = re.compile(r'func_[0-9A-F]{8}\w*|_Z(?:38DispatchKnownTranslatedCpuTargetStatic|15InvokeDirectCpu)\w+')
 DEFINE = re.compile(r'^extern "C"\s+[^;{}()]*?\b(\w+)\s*\([^;{}]*\)\s*\{', re.M)
+MITAD = re.compile(r'(\b(?:FlatWrite(?:Ram)?|WriteResolved)Float32\((?:[^;"\n]*?), )PPC_PsToScalarInline\((?=[^()]*\)\);)')
 PALABRA = re.compile(r'\b[A-Za-z_]\w*\b')
 
 
@@ -84,7 +85,7 @@ def hacer_fragmentos(a):
     if not shards:
         sys.exit('%s no trae fragmentos' % a.shards)
     os.makedirs(a.o, exist_ok=True)
-    fuentes, puestas, vecinas, vistas = [], 0, 0, set()
+    fuentes, puestas, vecinas, vistas, mitades = [], 0, 0, set(), 0
     for ruta in shards:
         with open(ruta, encoding='utf-8', newline='') as f:
             texto = f.read()
@@ -114,7 +115,11 @@ def hacer_fragmentos(a):
             frontera = nuevas
         vecinas += len(extra)
         nombre = os.path.join(a.o, 'caliente_' + os.path.basename(ruta))
-        escribir(nombre, cabeza + ''.join(trozos[i] for i in sorted(elegidos | extra)) + '#undef MKW_STATIC_TRANSLATED_CALL\n')
+        cuerpo = ''.join(trozos[i] for i in sorted(elegidos | extra))
+        if a.decimales:   # biznaga_decimales.h: un stfs de media pareja no necesita comprobaciones
+            cuerpo, n = MITAD.subn(r'\1bz_dec::mitad(', cuerpo)
+            mitades += n
+        escribir(nombre, cabeza + cuerpo + '#undef MKW_STATIC_TRANSLATED_CALL\n')
         fuentes.append(nombre)
     if puestas < len(pedidas) * a.minimo:
         sys.exit('solo encontré %d de %d funciones: ese orden no es de este disco' % (puestas, len(pedidas)))
@@ -127,6 +132,8 @@ def hacer_fragmentos(a):
         ''.join('  "%s"\n' % f for f in fuentes), ''.join('  "%s"\n' % d for d in sorted({os.path.dirname(s) for s in shards})), lista)
     escribir(os.path.join(a.o, 'calientes.cmake'), cm)
     print('funciones más usadas: %d de %d, con %d pequeñas de al lado, en %d archivos' % (puestas, len(pedidas), vecinas, len(fuentes)))
+    if a.decimales:
+        print('guardados de decimales sin comprobaciones: %d' % mitades)
 
 
 def main():
@@ -143,6 +150,7 @@ def main():
     q.add_argument('--sin', nargs='*', default=[], help='direcciones que desvía el enlazador')
     q.add_argument('--chica', type=int, default=6000, help='caracteres de una función pequeña')
     q.add_argument('--minimo', type=float, default=.8)
+    q.add_argument('--decimales', action='store_true', help='para compilar con biznaga_decimales.h')
     a = p.parse_args()
     hacer_perfil(a) if a.que == 'perfil' else hacer_fragmentos(a)
 

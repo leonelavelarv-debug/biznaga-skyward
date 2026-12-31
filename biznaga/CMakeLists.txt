@@ -107,6 +107,13 @@ if(TARGET SDL2::SDL2 OR TARGET PkgConfig::BIZNAGA_SDL2)
       endif()
       list(APPEND defs BIZNAGA_PAGINA4K)
     endif()
+    # Coma flotante con los casos raros fuera de línea (include/biznaga_decimales.h): mismos bits,
+    # mucho menos código. Solo en las funciones más usadas.
+    option(BIZNAGA_DECIMALES "Casos raros de la coma flotante fuera de línea en las funciones más usadas" OFF)
+    set(BIZNAGA_DECIMALES_H "${CMAKE_CURRENT_SOURCE_DIR}/include/biznaga_decimales.h" CACHE INTERNAL "")
+    if(BIZNAGA_DECIMALES AND NOT BIZNAGA_CALIENTES)
+      message(FATAL_ERROR "BIZNAGA_DECIMALES necesita BIZNAGA_CALIENTES: sin esa lista no cambiaría nada")
+    endif()
     set_source_files_properties(src/puente_ss.cpp PROPERTIES COMPILE_DEFINITIONS "${defs}" COMPILE_OPTIONS -ffunction-sections)
     # Las funciones más usadas del juego, juntas (plataforma/orden.py). Los
     # objetivos del runtime se crean después de este archivo: se espera al final.
@@ -122,6 +129,9 @@ if(TARGET SDL2::SDL2 OR TARGET PkgConfig::BIZNAGA_SDL2)
         target_compile_options(biznaga_calientes PRIVATE -ffunction-sections ${BIZNAGA_CALIENTES_OPT})
         if(BIZNAGA_PAGINA4K)
           target_compile_definitions(biznaga_calientes PRIVATE MKW_GUEST_FLAT_FIXED_PAGE_SIZE=1)
+        endif()
+        if(BIZNAGA_DECIMALES)
+          target_compile_options(biznaga_calientes PRIVATE "SHELL:-include \"${BIZNAGA_DECIMALES_H}\"")
         endif()
         target_precompile_headers(biznaga_calientes PRIVATE "${MKW_TRANSLATED_PCH}")
         # Son archivos chicos: no hace falta el turno de los grandes.
