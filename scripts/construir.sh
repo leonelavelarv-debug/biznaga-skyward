@@ -10,6 +10,8 @@
 #             (muchas horas emulando ARM; si se corta, sigue donde iba).
 # CAMINO=rapido|completo lo fuerza. LIMPIAR=1 borra el volumen de Biznaga.
 # JOBS y SHARD_JOBS limitan las compilaciones a la vez.
+# PAGINA4K=0 quita la mejora de la 0.2.22 (docs/BIZNAGA.md): vuelve a mirar el tamaño de
+# página en cada acceso a memoria. Solo hace falta si algo falla: va más lento.
 set -euo pipefail
 source "$(dirname "$0")/comun.sh"
 command -v docker >/dev/null || falla "falta Docker Desktop con integración WSL"
@@ -17,6 +19,11 @@ command -v docker >/dev/null || falla "falta Docker Desktop con integración WSL
 WS="$(cd "$WS" && pwd)"
 RAIZ="$(cd "$WS/../.." && pwd)"
 hay_vol() { docker volume inspect "$1" >/dev/null 2>&1; }
+ORDEN="$REPO/plataforma/orden/$JUEGO.txt"
+PIDE4K="${PAGINA4K:-}"   # sin decir nada: puesta si hay lista de funciones más usadas
+if [ "${CALIENTES:-1}" != 0 ] && [ -f "$ORDEN" ]; then PAGINA4K="${PIDE4K:-1}"
+elif [ "$PIDE4K" = 1 ]; then falla "PAGINA4K=1 necesita juntar las funciones más usadas (CALIENTES=0, o $JUEGO sin lista)"
+else PAGINA4K=0; fi
 
 NUEVO="biznaga-$MIN"; VIEJO="skyward-$MIN"
 if [ -z "${CAMINO:-}" ]; then
@@ -48,58 +55,40 @@ if ! hay_vol "$VOL"; then
       || { docker volume rm -f "$VOL" >/dev/null; falla "no se pudo clonar el volumen (¿espacio en disco?)"; }
   fi
 fi
-# En el camino rápido Biznaga se monta encima de la carpeta de la GPU anterior,
-# solo dentro del contenedor: las rutas no cambian y el juego no se recompila.
-MONTA=()
-if [ "$CAMINO" = rapido ]; then
-  [ -d "$GX" ] || falla "falta $GX"
-  MONTA=(-v "$REPO/biznaga:$GX:ro")
-else
-  rm -rf "$GX" && cp -r "$REPO/biznaga" "$GX"
-fi
+# Biznaga y los cambios al runtime se montan encima, solo dentro del contenedor: las rutas no
+# cambian, el juego no se recompila y la carpeta de WiiCompiled no se toca.
+# Lo montado va en una carpeta nueva cada vez: Docker Desktop puede recordar el tamaño que
+# tenía un archivo de Windows y leer cortado el nuevo. Además se comprueba antes de compilar.
+MONTA=(); ESPERO=""
+monta() {  # archivo, ruta en el contenedor
+  touch "$1"   # más nuevo que el objeto ya compilado
+  MONTA+=(-v "$1:$2:ro"); ESPERO+="$(sha256sum < "$1" | cut -d' ' -f1)  $2"$'\n'
+}
+if [ "$CAMINO" = rapido ]; then [ -d "$GX" ] || falla "falta $GX"; else mkdir -p "$GX"; fi
+mkdir -p "$SALIDA"; rm -rf "$SALIDA"/montaje-*
+M="$SALIDA/montaje-$(date +%s)-$$"; mkdir "$M"
+cp -r "$REPO/biznaga" "$M/tuna_gx"
+MONTA+=(-v "$M/tuna_gx:$GX:ro")
+while IFS= read -r f; do ESPERO+="$(sha256sum < "$M/tuna_gx/$f" | cut -d' ' -f1)  $GX/$f"$'\n'; done \
+  < <(cd "$M/tuna_gx" && find CMakeLists.txt include src -type f | sort)
 SIMB="$CFG/symbols.txt"; [ -f "$SIMB" ] || SIMB="$ANTERIOR/config/$JUEGO/symbols.txt"
-# Listas de comandos que el juego fabrica (plataforma/runtime/listas.py). En el
-# camino rápido el archivo de tuna-skyward no se toca: se monta la copia encima.
-mkdir -p "$SALIDA"
-LISTAS="$WS/$RT/src/hle/gx_tuna/gx_tuna.cpp"
-if [ "$CAMINO" = rapido ]; then
-  if python3 "$REPO/plataforma/runtime/listas.py" "$LISTAS" --symbols "$SIMB" -o "$SALIDA/gx_tuna.cpp"; then
-    touch "$SALIDA/gx_tuna.cpp"   # más nuevo que el objeto clonado
-    MONTA+=(-v "$SALIDA/gx_tuna.cpp:$LISTAS:ro")
-  fi
-else
-  python3 "$REPO/plataforma/runtime/listas.py" "$LISTAS" --symbols "$SIMB" || echo "sigo sin ese cambio"
-fi
-# El eco del sonido, por tandas (plataforma/runtime/eco.py). Igual que arriba.
-ECO="$WS/$RT/src/hle/audio/ax_effects.cpp"
-if [ "$CAMINO" = rapido ]; then
-  if python3 "$REPO/plataforma/runtime/eco.py" "$ECO" -o "$SALIDA/ax_effects.cpp"; then
-    touch "$SALIDA/ax_effects.cpp"
-    MONTA+=(-v "$SALIDA/ax_effects.cpp:$ECO:ro")
-  fi
-else
-  python3 "$REPO/plataforma/runtime/eco.py" "$ECO" || echo "sigo sin ese cambio"
-fi
-# El mando (plataforma/runtime/mando.py). Igual que arriba, pero sin él no se sigue.
-MANDO="$WS/$RT/src/hle/os/tuna_ss_$ID.cpp"
-if [ "$CAMINO" = rapido ]; then
-  python3 "$REPO/plataforma/runtime/mando.py" "$MANDO" -o "$SALIDA/tuna_ss.cpp" --pad "$SALIDA/pad.cpp" \
-    || falla "no pude preparar los controles nuevos; el ejecutable saldría con los viejos"
-  touch "$SALIDA/tuna_ss.cpp" "$SALIDA/pad.cpp"
-  MONTA+=(-v "$SALIDA/tuna_ss.cpp:$MANDO:ro" -v "$SALIDA/pad.cpp:$WS/$RT/src/hle/input/pad.cpp:ro")
-else
-  python3 "$REPO/plataforma/runtime/mando.py" "$MANDO" || falla "no pude poner los controles nuevos en el runtime"
-fi
-# La pantalla de elegir partida (plataforma/runtime/selector.py). Igual que arriba.
-REL="$WS/$RT/src/hle/os/tuna_rel_$ID.inc"
-if [ "$CAMINO" = rapido ]; then
-  if python3 "$REPO/plataforma/runtime/selector.py" "$REL" -o "$SALIDA/tuna_rel.inc"; then
-    touch "$SALIDA/tuna_rel.inc"
-    MONTA+=(-v "$SALIDA/tuna_rel.inc:$REL:ro")
-  fi
-else
-  python3 "$REPO/plataforma/runtime/selector.py" "$REL" || echo "sigo sin ese cambio"
-fi
+PR="$REPO/plataforma/runtime"; HLE="$WS/$RT/src/hle"
+# Listas de comandos que el juego fabrica (plataforma/runtime/listas.py).
+if python3 "$PR/listas.py" "$HLE/gx_tuna/gx_tuna.cpp" --symbols "$SIMB" -o "$M/gx_tuna.cpp"; then
+  monta "$M/gx_tuna.cpp" "$HLE/gx_tuna/gx_tuna.cpp"
+else echo "sigo sin ese cambio"; fi
+# El eco del sonido, por tandas (plataforma/runtime/eco.py).
+if python3 "$PR/eco.py" "$HLE/audio/ax_effects.cpp" -o "$M/ax_effects.cpp"; then
+  monta "$M/ax_effects.cpp" "$HLE/audio/ax_effects.cpp"
+else echo "sigo sin ese cambio"; fi
+# La pantalla de elegir partida (plataforma/runtime/selector.py).
+if python3 "$PR/selector.py" "$HLE/os/tuna_rel_$ID.inc" -o "$M/tuna_rel.inc"; then
+  monta "$M/tuna_rel.inc" "$HLE/os/tuna_rel_$ID.inc"
+else echo "sigo sin ese cambio"; fi
+# El mando (plataforma/runtime/mando.py). Sin él no se sigue.
+python3 "$PR/mando.py" "$HLE/os/tuna_ss_$ID.cpp" -o "$M/tuna_ss.cpp" --pad "$M/pad.cpp" \
+  || falla "no pude preparar los controles nuevos; el ejecutable saldría con los viejos"
+monta "$M/tuna_ss.cpp" "$HLE/os/tuna_ss_$ID.cpp"; monta "$M/pad.cpp" "$HLE/input/pad.cpp"
 VERSION="$(sed -n 's/^#define BIZNAGA_VERSION "\([0-9.]*\)".*/\1/p' "$REPO/biznaga/src/anfitrion.cpp" | head -1)"
 # Dirección del decodificador de video en este disco, solo si está confirmada.
 THP=$([ -f "$SIMB" ] && grep -v "puerto:" "$SIMB" | sed -n 's/^THPVideoDecode = \.text:0x\([0-9A-Fa-f]\{8\}\);.*/\1/p' | tr a-f A-F | head -1 || true)
@@ -123,22 +112,31 @@ echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ | escena:
 # compactas (-Os): lo que frena es el tamaño del código, pero con las funciones
 # chicas integradas como en -O2. CALIENTES_OPT= quita eso.
 CAL=""
-ORDEN="$REPO/plataforma/orden/$JUEGO.txt"
 if [ "${CALIENTES:-1}" != 0 ] && [ -f "$ORDEN" ]; then
   if python3 "$REPO/plataforma/orden.py" fragmentos "$ORDEN" --shards "$WS/$GEN/build_shards/shards.cmake" -o "$SALIDA/calientes" \
        --sin "$THP" "$D_LISTA" "$D_BUCLE" "$D_MATRIZ" "$D_ESCENA" "$D_HUESOS" "$D_PUNTERO" "$D_TERRENO" "$D_VOCES"; then
     CAL="$SALIDA/calientes/calientes.cmake"
   else echo "sigo sin juntar las funciones más usadas"; fi
 fi
-find "$REPO/biznaga" -type f -exec touch {} +   # más nuevos que los objetos clonados
-mkdir -p "$SALIDA"
+if [ "$PAGINA4K" = 1 ] && [ -z "$CAL" ]; then
+  [ "$PIDE4K" != 1 ] || falla "PAGINA4K=1 sin la lista de funciones más usadas no haría nada"
+  echo "AVISO: sale sin la mejora de la 0.2.22; irá más lento"; PAGINA4K=0
+fi
+# Si la compilación falla, que desplegar.ps1 no suba el de antes como si fuera nuevo.
+[ ! -f "$SALIDA/biznagaskyward" ] || mv -f "$SALIDA/biznagaskyward" "$SALIDA/biznagaskyward.anterior"
 aviso "compilando"; date
 docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/build" -v "$SALIDA:/salida" -v "$SALIDA:$SALIDA" \
   -e CAL="$CAL" -e CALIENTES_OPT="${CALIENTES_OPT--Os;SHELL:-mllvm -inline-threshold=225}" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
   -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" -e D_SONIDO="$D_SONIDO" -e D_LINK="$D_LINK" -e D_MAPA="$D_MAPA" -e D_ETAPA="$D_ETAPA" -e D_DIBUJO="$D_DIBUJO" -e D_TERRENO="$D_TERRENO" -e D_VOCES="$D_VOCES" \
-  -e VERSION="$VERSION" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
+  -e ESPERO="$ESPERO" -e VERSION="$VERSION" -e PAGINA4K="$PAGINA4K" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
   set -eo pipefail
+  for i in 1 2 3 4 5; do
+    malos=$(printf "%s" "$ESPERO" | sha256sum -c --quiet 2>/dev/null) && break
+    [ $i -lt 5 ] || { echo "ERROR: Docker lee una copia vieja o cortada de estos archivos:"; echo "$malos" | head -5
+      echo "Cierra Docker Desktop del todo, ábrelo y repite. No se ha compilado nada."; exit 1; }
+    sleep 3
+  done
   J=${JOBS:-$(nproc)}
   GB=$(awk "/MemTotal/ {print int(\$2/1048576)}" /proc/meminfo)
   SJ=${SHARD_JOBS:-$(( GB / 3 ))}; [ "$SJ" -ge 1 ] || SJ=1
@@ -151,6 +149,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
         -DBIZNAGA_SONIDO_DIR="$D_SONIDO" -DBIZNAGA_LINK_DIR="$D_LINK" \
         -DBIZNAGA_MAPA_DIR="$D_MAPA" -DBIZNAGA_ETAPA_DIR="$D_ETAPA" -DBIZNAGA_DIBUJO_DIR="$D_DIBUJO" -DBIZNAGA_TERRENO_DIR="$D_TERRENO" -DBIZNAGA_VOCES_DIR="$D_VOCES" \
         -DBIZNAGA_CALIENTES="$CAL" -DBIZNAGA_CALIENTES_OPT="$CALIENTES_OPT" \
+        -DBIZNAGA_PAGINA4K="$([ "$PAGINA4K" = 1 ] && echo ON || echo OFF)" \
         -DMKW_ENABLE_OPENXR=OFF -DMKW_ENABLE_VOICECHAT=OFF -DMKW_TRANSLATED_COMPILE_JOBS=$SJ \
         -DMKW_GENERATED_DIR="$WS/$GEN" -DMKW_TRANSLATED_SHARD_MANIFEST="$WS/$GEN/build_shards/shards.cmake" > /salida/cmake.log 2>&1 \
         || { tail -25 /salida/cmake.log; exit 1; }
@@ -174,7 +173,9 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   grep -qa "biznaga" "$BIN" || { echo "el ejecutable no lleva Biznaga"; exit 1; }
   grep -qa "versión $VERSION" "$BIN" || { echo "el ejecutable no es de la $VERSION"; exit 1; }
   grep -qa "mando $VERSION" "$BIN" && grep -qa "controles=%s origen=%s" "$BIN" || { echo "el ejecutable no lleva los controles de la $VERSION"; exit 1; }
-  echo "ejecutable de la $VERSION"
+  if [ "$PAGINA4K" = 1 ]; then grep -qa "ginas de 4 KiB comprobadas" "$BIN" || { echo "el ejecutable no lleva la opción de páginas de 4 KiB"; exit 1; }
+  elif grep -qa "ginas de 4 KiB comprobadas" "$BIN"; then echo "el ejecutable lleva la opción de páginas de 4 KiB sin haberla pedido"; exit 1; fi
+  echo "ejecutable de la $VERSION, $([ "$PAGINA4K" = 1 ] && echo "con" || echo "SIN") la mejora de páginas de 4 KiB"
   cp "$BIN" /salida/biznagaskyward
   grep -qa "video THP nativo" "$BIN" && echo "video del juego: decodificador nativo" || echo "aviso: el video sigue con el decodificador traducido (lento)"
   # Nombres de las funciones para BIZNAGA_PERFIL=1

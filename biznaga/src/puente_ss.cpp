@@ -2,6 +2,10 @@
 // (--wrap) manda aquí las llamadas a la función traducida. Si algo no cuadra
 // se llama a la original, que sigue dentro del ejecutable.
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+
+#include <unistd.h>
 
 #include "guest_abi/cpu_context.h"
 #include "guest_abi/dispatch.h"
@@ -17,6 +21,22 @@
 #include "thp.h"
 
 using namespace bz;
+
+#ifdef BIZNAGA_PAGINA4K
+// Las funciones más usadas se compilaron dando por hecho que cada página mide 4 KiB. Con
+// páginas mayores perderían las protecciones del juego, así que ni se empieza. Va antes que
+// los constructores del runtime y que cualquier código del juego.
+__attribute__((constructor(101))) static void exigirPaginas4k() {
+    const long n = sysconf(_SC_PAGESIZE);
+    if (n == 4096) {
+        fprintf(stderr, "[biznaga] accesos directos a memoria: páginas de 4 KiB comprobadas\n");
+        return;
+    }
+    fprintf(stderr, "[biznaga] ERROR: este ejecutable es para páginas de 4 KiB y aquí miden %ld. Compila con PAGINA4K=0.\n", n);
+    fflush(stderr);
+    _Exit(4);
+}
+#endif
 
 #ifndef BIZNAGA_THP_DIR
 #define BIZNAGA_THP_DIR 00000000

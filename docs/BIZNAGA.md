@@ -307,6 +307,34 @@ fuera de línea las guardas de registros (`PpcNonvolatileFprGuard`), que pasaron
 1,4 % del hilo. La 0.2.14 mantiene `-Os` con `-inline-threshold=225`, el de `-O2`, para que
 vuelvan a ir integradas.
 
+## Páginas de 4 KiB fijas en esas funciones (0.2.22)
+
+En ARM64, WiiCompiled mira en cada acceso a la memoria del juego si las páginas del sistema
+pasan de 4 KiB, y lleva pegado a cada acceso el camino lento por si acaso. En la consola miden
+4 KiB siempre. `BIZNAGA_PAGINA4K` compila las funciones más usadas con
+`MKW_GUEST_FLAT_FIXED_PAGE_SIZE=1`, que quita esa pregunta y ese código. El ejecutable lo
+comprueba al arrancar y no sigue si las páginas miden otra cosa. Las escrituras a la GPU
+siguen por su camino de siempre.
+
+**Resultado en la consola:** seis partidas automáticas (A, B, B, A, A, B) con Link quieto en el
+mismo sitio y unos 980 dibujos por imagen:
+
+| | Antes | 0.2.22 |
+|---|---|---|
+| Pasos por segundo | 13,3 | 17,3 |
+| Imágenes por segundo | 6,7 | 8,7 |
+| Funciones más usadas | 8082 KiB | 4664 KiB |
+| Fallos de L1 de código por mil instrucciones | unos 40 | unos 28 |
+
+Los tres pares dieron +31,4, +29,6 y +29,5 %; lo de antes contra sí mismo varía hasta un 1,5 %.
+Luego, 14 minutos de juego normal: 20 pasos por segundo de mediana, sin errores en el registro.
+
+`construir.sh` lo pone solo donde hay lista de funciones (SOUE01). `PAGINA4K=0` lo quita.
+`scripts/probar_pagina4k.sh` lo prueba en la PC sin el juego.
+
+Desde esta versión `construir.sh` monta copias nuevas de lo que cambia y comprueba dentro del
+contenedor que llegan enteras: Docker Desktop llegó a leer cortado un archivo que había crecido.
+
 ## Llamadas por puntero con guardas (0.2.14)
 
 La memoria de destinos solo guardaba los que no hay que envolver. Los que conservan
