@@ -21,8 +21,8 @@ if (!$UsarSesion -and -not (Test-Path $Ports -ErrorAction SilentlyContinue) -and
 }
 if (-not (Test-Path $Ports)) { throw "No existe $Ports" }
 $dst = Join-Path $Ports "biznagaskyward-exp"
-$entradas = "Biznaga EXP A actual.sh", "Biznaga EXP B decimales.sh", "Biznaga EXP 1 grabar entrada.sh", "Biznaga EXP 2 prueba automatica.sh"
-$viejas = , "Biznaga EXP B paginas 4K.sh"   # de la prueba anterior
+$entradas = "Biznaga EXP A actual.sh", "Biznaga EXP B direcciones.sh", "Biznaga EXP 1 grabar entrada.sh", "Biznaga EXP 2 prueba automatica.sh"
+$viejas = "Biznaga EXP B paginas 4K.sh", "Biznaga EXP B decimales.sh"   # de pruebas anteriores
 if ($Traer) {
   if (-not (Test-Path "$dst\registros")) { throw "Todavia no hay registros en $dst" }
   New-Item -ItemType Directory -Force $Traer | Out-Null

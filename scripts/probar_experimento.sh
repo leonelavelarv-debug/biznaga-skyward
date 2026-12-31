@@ -38,7 +38,7 @@ case "$1 $2" in
   "volume rm") shift 3; for v; do rm -f "$DOCKER_VOL/$v"; done ;;
   "image inspect") ;;
   run*) for a; do case "$a" in *du\ -sm*) echo "1000 90000"; exit 0 ;; esac; done
-    s=""; v=""; p=""; for a; do case "$a" in *:/salida) s="${a%:/salida}" ;; VARIANTE=*) v="${a#*=}" ;; DECIMALES=*) p="${a#*=}" ;; esac; done
+    s=""; v=""; p=""; for a; do case "$a" in *:/salida) s="${a%:/salida}" ;; VARIANTE=*) v="${a#*=}" ;; DIRECCIONES=*) p="${a#*=}" ;; esac; done
     [ -n "$s" ] || exit 0
     [ ! -e "$DOCKER_FALLA" ] || { echo "falló"; exit 1; }
     declare -A en; for a; do case "$a" in *:ro) b="${a%:ro}"; en["${b#*:}"]="${b%%:*}" ;; ESPERO=*) e="${a#*=}" ;; esac; done
@@ -60,14 +60,14 @@ grep -q "biznaga-soue01-aarch64:/build" "$DOCKER_LOG" && fallo "compila en el vo
 [ "$(grep -c "biznaga-soue01-aarch64:/a:ro" "$DOCKER_LOG")" = 2 ] && bien "lo clona en solo lectura, una vez por variante" || fallo "clonado: $(grep -c ':/a:ro' "$DOCKER_LOG")"
 [ "$(grep "^comprobados" "$DOCKER_LOG" | awk '$2 > 30 && $3 ~ /montaje/' | sort -u | wc -l)" = 2 ] && bien "cada compilación monta una carpeta nueva y comprueba todos los archivos" || fallo "comprobación: $(grep ^comprobados "$DOCKER_LOG")"
 touch "$T/nocompila"; bash "$X/scripts/experimento.sh" SOUE01 B > "$T/x.txt" 2>&1 && fallo "no avisó del fallo" || { [ ! -e "$X/salida-exp/B/biznagaskyward" ] && grep -q "No despliegues" "$T/x.txt" && bien "si no compila, avisa y no deja el ejecutable viejo" || fallo "quedó el ejecutable viejo"; }; rm "$T/nocompila"
-grep -q "PAGINA4K=1 -e DECIMALES=0 -e VARIANTE=A-normal " "$DOCKER_LOG" && grep -q "PAGINA4K=1 -e DECIMALES=1 -e VARIANTE=B-decimales " "$DOCKER_LOG" && grep -q "bz_dec\|decimales" "$X/salida-exp/B/construir.txt" && bien "A como la normal, B con los decimales" || fallo "opciones de A y B"
+grep -q "PAGINA4K=1 -e DECIMALES=1 -e DIRECCIONES=0 -e VARIANTE=A-normal " "$DOCKER_LOG" && grep -q "PAGINA4K=1 -e DECIMALES=1 -e DIRECCIONES=1 -e VARIANTE=B-direcciones " "$DOCKER_LOG" && grep -q "accesos con la dirección compartida" "$X/salida-exp/B/construir.txt" && ! grep -q "accesos con la dirección compartida" "$X/salida-exp/A/construir.txt" && bien "A como la normal, B con las direcciones compartidas" || fallo "opciones de A y B"
 grep -q "B ocupa un 55 % menos" "$X/salida-exp/comparacion.txt" && bien "compara lo que ocupan" || { fallo "comparación"; cat "$X/salida-exp/comparacion.txt"; }
 WS="$W" bash "$X/scripts/experimento.sh" SOUP01 > "$T/x.txt" 2>&1 && fallo "aceptó SOUP01" || bien "SOUP01 se rechaza: $(tail -1 "$T/x.txt" | cut -c1-60)…"
 ( cd "$O" && mkdir -p scripts && cp "$X/scripts/experimento.sh" scripts/ && bash scripts/experimento.sh SOUE01 > "$T/x.txt" 2>&1 ) && fallo "corrió en la carpeta estable" || bien "en la carpeta estable se niega"
 bash "$X/scripts/experimento.sh" SOUE01 borrar >/dev/null && [ -f "$T/vol/biznaga-soue01-aarch64" ] && [ "$(ls "$T/vol" | wc -l)" = 1 ] && bien "borrar deja el volumen estable" || fallo "borrar"
 # Sin opciones nuevas, construir.sh pide lo mismo que antes.
 : > "$DOCKER_LOG"; ( cd "$X" && CFG="$O/config/SOUE01" bash scripts/construir.sh SOUE01 > "$T/n.txt" 2>&1 ) || true
-grep -q "PAGINA4K=1 -e DECIMALES=0 -e VARIANTE= " "$DOCKER_LOG" && grep -q "biznaga-soue01-aarch64:/build" "$DOCKER_LOG" && bien "construir.sh normal: opción apagada y volumen de siempre" || { fallo "construir.sh normal"; tail -5 "$T/n.txt"; }
+grep -q "PAGINA4K=1 -e DECIMALES=1 -e DIRECCIONES=0 -e VARIANTE= " "$DOCKER_LOG" && grep -q "biznaga-soue01-aarch64:/build" "$DOCKER_LOG" && bien "construir.sh normal: opción apagada y volumen de siempre" || { fallo "construir.sh normal"; tail -5 "$T/n.txt"; }
 # --- consola
 P="$T/ports"; N="$P/biznagaskyward"; E="$P/biznagaskyward-exp"
 mkdir -p "$N/UserData/nand" "$N/cache" "$N/data/"{sys,files} "$E/ayuda-mpls"
@@ -88,7 +88,7 @@ echo "cambiada por $v" > "\$TUNA_GAMEDIR/UserData/nand/partida"; echo nuevo > "\
 J
 done
 n1=$(suma "$N")
-for e in "A actual" "B decimales" "A actual"; do HOME="$T" bash "$P/Biznaga EXP $e.sh" >/dev/null 2>&1 || fallo "Biznaga EXP $e"; done
+for e in "A actual" "B direcciones" "A actual"; do HOME="$T" bash "$P/Biznaga EXP $e.sh" >/dev/null 2>&1 || fallo "Biznaga EXP $e"; done
 [ "$n1" = "$(suma "$N")" ] && bien "la instalación normal, su partida y su registro no cambian" || fallo "cambió la instalación normal"
 [ "$(ls "$E/registros" | cut -c1-4 | tr '\n' ' ')" = "01-A 02-B 03-A " ] && bien "un registro por partida, en orden" || fallo "registros: $(ls "$E/registros")"
 [ "$(cat "$E/registros/"*.log | grep -c 'escala=100 partida=original')" = 3 ] && bien "cada arranque empieza con la misma partida y opciones" || { fallo "partida u opciones"; tail -n 5 "$E/registros/"*.log; }

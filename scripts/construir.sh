@@ -15,7 +15,8 @@
 # DECIMALES=0 quita la de la 0.2.23: los casos raros de la coma flotante vuelven a ir dentro
 # de cada operación. Los resultados son los mismos; también va más lento.
 # Para experimentos (docs/EXPERIMENTO_H700.md): VARIANTE=nombre queda en el registro y
-# AISLADO=1 clona el volumen estable en vez de usarlo.
+# AISLADO=1 clona el volumen estable en vez de usarlo. DIRECCIONES=1 comparte la dirección de
+# cada objeto entre sus accesos (BIZNAGA_DIRECCIONES); apagado mientras no gane en la consola.
 set -euo pipefail
 source "$(dirname "$0")/comun.sh"
 command -v docker >/dev/null || falla "falta Docker Desktop con integración WSL"
@@ -30,6 +31,8 @@ elif [ "$PIDE4K" = 1 ]; then falla "PAGINA4K=1 necesita juntar las funciones má
 else PAGINA4K=0; fi
 PIDEDEC="${DECIMALES:-}"; DECIMALES="${PIDEDEC:-$PAGINA4K}"   # va encima de la anterior
 [ "$DECIMALES" != 1 ] || [ "$PAGINA4K" = 1 ] || falla "DECIMALES=1 necesita PAGINA4K=1"
+DIRECCIONES="${DIRECCIONES:-0}"
+[ "$DIRECCIONES" != 1 ] || [ "$DECIMALES" = 1 ] || falla "DIRECCIONES=1 va encima de DECIMALES=1"
 
 NUEVO="biznaga-$MIN"; VIEJO="skyward-$MIN"
 if [ -z "${CAMINO:-}" ]; then
@@ -74,11 +77,13 @@ if [ "$CAMINO" = rapido ]; then [ -d "$GX" ] || falla "falta $GX"; else mkdir -p
 mkdir -p "$SALIDA"; rm -rf "$SALIDA"/montaje-*
 M="$SALIDA/montaje-$(date +%s)-$$"; mkdir "$M"
 cp -r "$REPO/biznaga" "$M/tuna_gx"
-# De este encabezado dependen todas las funciones más usadas: conserva su fecha mientras no
-# cambie, para no recompilarlas en cada versión.
-DEC=include/biznaga_decimales.h
-cmp -s "$REPO/biznaga/$DEC" "$SALIDA/decimales.ref" || cp "$REPO/biznaga/$DEC" "$SALIDA/decimales.ref"
-touch -r "$SALIDA/decimales.ref" "$M/tuna_gx/$DEC"
+# De estos encabezados dependen todas las funciones más usadas: conservan su fecha mientras no
+# cambien, para no recompilarlas en cada versión.
+for h in decimales direcciones; do
+  f="include/biznaga_$h.h"
+  cmp -s "$REPO/biznaga/$f" "$SALIDA/$h.ref" || cp "$REPO/biznaga/$f" "$SALIDA/$h.ref"
+  touch -r "$SALIDA/$h.ref" "$M/tuna_gx/$f"
+done
 MONTA+=(-v "$M/tuna_gx:$GX:ro")
 while IFS= read -r f; do ESPERO+="$(sha256sum < "$M/tuna_gx/$f" | cut -d' ' -f1)  $GX/$f"$'\n'; done \
   < <(cd "$M/tuna_gx" && find CMakeLists.txt include src -type f | sort)
@@ -126,12 +131,13 @@ CAL=""
 if [ "${CALIENTES:-1}" != 0 ] && [ -f "$ORDEN" ]; then
   if python3 "$REPO/plataforma/orden.py" fragmentos "$ORDEN" --shards "$WS/$GEN/build_shards/shards.cmake" -o "$SALIDA/calientes" \
        --sin "$THP" "$D_LISTA" "$D_BUCLE" "$D_MATRIZ" "$D_ESCENA" "$D_HUESOS" "$D_PUNTERO" "$D_TERRENO" "$D_VOCES" \
-       $([ "$DECIMALES" != 1 ] || echo --decimales); then
+       $([ "$DECIMALES" != 1 ] || echo --decimales) $([ "$DIRECCIONES" != 1 ] || echo --direcciones); then
     CAL="$SALIDA/calientes/calientes.cmake"
   else echo "sigo sin juntar las funciones más usadas"; fi
 fi
 if [ "$PAGINA4K" = 1 ] && [ -z "$CAL" ]; then
   [ "$PIDE4K" != 1 ] || falla "PAGINA4K=1 sin la lista de funciones más usadas no haría nada"
+  [ "$DIRECCIONES" != 1 ] || falla "DIRECCIONES=1 sin la lista de funciones más usadas no haría nada"
   [ "$PIDEDEC" != 1 ] || falla "DECIMALES=1 sin la lista de funciones más usadas no haría nada"
   echo "AVISO: sale sin las mejoras de la 0.2.22 y la 0.2.23; irá más lento"; PAGINA4K=0; DECIMALES=0
 fi
@@ -142,7 +148,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   -e CAL="$CAL" -e CALIENTES_OPT="${CALIENTES_OPT--Os;SHELL:-mllvm -inline-threshold=225}" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
   -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" -e D_SONIDO="$D_SONIDO" -e D_LINK="$D_LINK" -e D_MAPA="$D_MAPA" -e D_ETAPA="$D_ETAPA" -e D_DIBUJO="$D_DIBUJO" -e D_TERRENO="$D_TERRENO" -e D_VOCES="$D_VOCES" \
-  -e ESPERO="$ESPERO" -e VERSION="$VERSION" -e PAGINA4K="$PAGINA4K" -e DECIMALES="$DECIMALES" -e VARIANTE="${VARIANTE:-}" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
+  -e ESPERO="$ESPERO" -e VERSION="$VERSION" -e PAGINA4K="$PAGINA4K" -e DECIMALES="$DECIMALES" -e DIRECCIONES="$DIRECCIONES" -e VARIANTE="${VARIANTE:-}" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
   set -eo pipefail
   for i in 1 2 3 4 5; do
     malos=$(printf "%s" "$ESPERO" | sha256sum -c --quiet 2>/dev/null) && break
@@ -162,7 +168,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
         -DBIZNAGA_SONIDO_DIR="$D_SONIDO" -DBIZNAGA_LINK_DIR="$D_LINK" \
         -DBIZNAGA_MAPA_DIR="$D_MAPA" -DBIZNAGA_ETAPA_DIR="$D_ETAPA" -DBIZNAGA_DIBUJO_DIR="$D_DIBUJO" -DBIZNAGA_TERRENO_DIR="$D_TERRENO" -DBIZNAGA_VOCES_DIR="$D_VOCES" \
         -DBIZNAGA_CALIENTES="$CAL" -DBIZNAGA_CALIENTES_OPT="$CALIENTES_OPT" \
-        -DBIZNAGA_PAGINA4K="$([ "$PAGINA4K" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_DECIMALES="$([ "$DECIMALES" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_VARIANTE="$VARIANTE" \
+        -DBIZNAGA_PAGINA4K="$([ "$PAGINA4K" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_DECIMALES="$([ "$DECIMALES" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_DIRECCIONES="$([ "$DIRECCIONES" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_VARIANTE="$VARIANTE" \
         -DMKW_ENABLE_OPENXR=OFF -DMKW_ENABLE_VOICECHAT=OFF -DMKW_TRANSLATED_COMPILE_JOBS=$SJ \
         -DMKW_GENERATED_DIR="$WS/$GEN" -DMKW_TRANSLATED_SHARD_MANIFEST="$WS/$GEN/build_shards/shards.cmake" > /salida/cmake.log 2>&1 \
         || { tail -25 /salida/cmake.log; exit 1; }
@@ -195,6 +201,9 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   n=$(grep -c "_ZN6bz_dec" /salida/simbolos.txt || true)
   if [ "$DECIMALES" = 1 ]; then [ "$n" -gt 0 ] || { echo "el ejecutable no lleva los decimales compactos"; exit 1; }
   elif [ "$n" -gt 0 ]; then echo "el ejecutable lleva los decimales compactos sin haberlos pedido"; exit 1; fi
+  n=$(grep -c "_ZN6bz_mem" /salida/simbolos.txt || true)
+  if [ "$DIRECCIONES" = 1 ]; then [ "$n" -gt 0 ] || { echo "el ejecutable no lleva las direcciones compartidas"; exit 1; }; echo "direcciones compartidas: puestas"
+  elif [ "$n" -gt 0 ]; then echo "el ejecutable lleva las direcciones compartidas sin haberlas pedido"; exit 1; fi
   echo "ejecutable de la $VERSION${VARIANTE:+, variante $VARIANTE}, $([ "$PAGINA4K" = 1 ] && echo "con" || echo "SIN") páginas de 4 KiB y $([ "$DECIMALES" = 1 ] && echo "con" || echo "SIN") decimales compactos"
   cp "$BIN" /salida/biznagaskyward
   grep -qa "video THP nativo" "$BIN" && echo "video del juego: decodificador nativo" || echo "aviso: el video sigue con el decodificador traducido (lento)"

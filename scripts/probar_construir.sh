@@ -46,7 +46,7 @@ D
 chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH" DOCKER_LOG="$T/log" DOCKER_VOL="$T/vol" DOCKER_FALLA="$T/nocompila" WS="$W" ANTERIOR="$T/no"
 unset PAGINA4K DECIMALES CALIENTES CAMINO SALIDA CFG VOL_EXP LIMPIAR 2>/dev/null || true
 corre() { : > "$T/log"; (cd "$X" && env "$@" > "$T/sal" 2>&1); }
-pide() { grep -q -- "-e PAGINA4K=$1 -e DECIMALES=$2 " "$T/log"; }
+pide() { grep -q -- "-e PAGINA4K=$1 -e DECIMALES=$2 -e DIRECCIONES=0 " "$T/log"; }
 fecha() { stat -c %y "$X"/salida/montaje-*/tuna_gx/include/biznaga_decimales.h; }
 W1=$(suma "$W")
 corre bash scripts/construir.sh SOUE01 && pide 1 1 && grep -rq "bz_dec\|decimales" "$T/sal" && [ "$(cat "$X/salida/biznagaskyward")" = nuevo ] && bien "SOUE01: las dos mejoras van puestas sin pedirlas" || { fallo "SOUE01"; tail -5 "$T/sal"; }

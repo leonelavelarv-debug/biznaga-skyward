@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compila las dos variantes del experimento de velocidad, sin tocar la instalación estable:
-#   bash scripts/experimento.sh SOUE01        A (como la versión normal) y B (decimales compactos)
+#   bash scripts/experimento.sh SOUE01        A (como la versión normal) y B (direcciones compartidas)
 #   bash scripts/experimento.sh SOUE01 B      solo una
 #   bash scripts/experimento.sh SOUE01 borrar quita los volúmenes y salidas del experimento
 # Cada variante tiene su volumen de Docker, clonado del estable, y su carpeta en salida-exp.
@@ -30,15 +30,15 @@ if [ $falta -gt 0 ]; then
   echo "cada variante ocupa unos $ocupa MB; hay $libre MB libres en Docker"
   [ "$libre" -gt $((ocupa * falta + 4096)) ] || falla "no hay sitio para $falta variantes. Prueba solo una: bash scripts/experimento.sh $JUEGO B"
 fi
-una() {  # letra nombre DECIMALES
+una() {  # letra nombre DIRECCIONES
   local s="$REPO/salida-exp/$1"; mkdir -p "$s"
   rm -f "$s/biznagaskyward"   # si la compilación falla, que no se despliegue el de antes
-  env CFG="$ORIGEN/config/$JUEGO" SALIDA="$s" VOL_EXP="$(vol "${1,,}")" AISLADO=1 PAGINA4K=1 DECIMALES="$3" VARIANTE="$2" \
+  env CFG="$ORIGEN/config/$JUEGO" SALIDA="$s" VOL_EXP="$(vol "${1,,}")" AISLADO=1 PAGINA4K=1 DECIMALES=1 DIRECCIONES="$3" VARIANTE="$2" \
     bash "$REPO/scripts/construir.sh" "$JUEGO" 2>&1 | tee "$s/construir.txt" || falla "la variante $1 no se compiló. No despliegues todavía."
   [ -s "$s/biznagaskyward" ] || falla "la variante $1 no dejó ejecutable. No despliegues todavía."
 }
 [[ $QUE != *A* ]] || una A A-normal 0
-[[ $QUE != *B* ]] || una B B-decimales 1
+[[ $QUE != *B* ]] || una B B-direcciones 1
 echo; echo "== lo que ocupan las 1000 funciones más usadas"
 kib() { sed -n 's/.*más usadas ocupan \([0-9]*\) KiB.*/\1/p' "$REPO/salida-exp/$1/construir.txt" 2>/dev/null | tail -1; }
 a="$(kib A)"; b="$(kib B)"
