@@ -12,6 +12,8 @@
 # JOBS y SHARD_JOBS limitan las compilaciones a la vez.
 # PAGINA4K=0 quita la mejora de la 0.2.22 (docs/BIZNAGA.md): vuelve a mirar el tamaño de
 # página en cada acceso a memoria. Solo hace falta si algo falla: va más lento.
+# DECIMALES=0 quita la de la 0.2.23: los casos raros de la coma flotante vuelven a ir dentro
+# de cada operación. Los resultados son los mismos; también va más lento.
 set -euo pipefail
 source "$(dirname "$0")/comun.sh"
 command -v docker >/dev/null || falla "falta Docker Desktop con integración WSL"
@@ -24,6 +26,8 @@ PIDE4K="${PAGINA4K:-}"   # sin decir nada: puesta si hay lista de funciones más
 if [ "${CALIENTES:-1}" != 0 ] && [ -f "$ORDEN" ]; then PAGINA4K="${PIDE4K:-1}"
 elif [ "$PIDE4K" = 1 ]; then falla "PAGINA4K=1 necesita juntar las funciones más usadas (CALIENTES=0, o $JUEGO sin lista)"
 else PAGINA4K=0; fi
+PIDEDEC="${DECIMALES:-}"; DECIMALES="${PIDEDEC:-$PAGINA4K}"   # va encima de la anterior
+[ "$DECIMALES" != 1 ] || [ "$PAGINA4K" = 1 ] || falla "DECIMALES=1 necesita PAGINA4K=1"
 
 NUEVO="biznaga-$MIN"; VIEJO="skyward-$MIN"
 if [ -z "${CAMINO:-}" ]; then
@@ -68,6 +72,11 @@ if [ "$CAMINO" = rapido ]; then [ -d "$GX" ] || falla "falta $GX"; else mkdir -p
 mkdir -p "$SALIDA"; rm -rf "$SALIDA"/montaje-*
 M="$SALIDA/montaje-$(date +%s)-$$"; mkdir "$M"
 cp -r "$REPO/biznaga" "$M/tuna_gx"
+# De este encabezado dependen todas las funciones más usadas: conserva su fecha mientras no
+# cambie, para no recompilarlas en cada versión.
+DEC=include/biznaga_decimales.h
+cmp -s "$REPO/biznaga/$DEC" "$SALIDA/decimales.ref" || cp "$REPO/biznaga/$DEC" "$SALIDA/decimales.ref"
+touch -r "$SALIDA/decimales.ref" "$M/tuna_gx/$DEC"
 MONTA+=(-v "$M/tuna_gx:$GX:ro")
 while IFS= read -r f; do ESPERO+="$(sha256sum < "$M/tuna_gx/$f" | cut -d' ' -f1)  $GX/$f"$'\n'; done \
   < <(cd "$M/tuna_gx" && find CMakeLists.txt include src -type f | sort)
@@ -114,13 +123,15 @@ echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ | escena:
 CAL=""
 if [ "${CALIENTES:-1}" != 0 ] && [ -f "$ORDEN" ]; then
   if python3 "$REPO/plataforma/orden.py" fragmentos "$ORDEN" --shards "$WS/$GEN/build_shards/shards.cmake" -o "$SALIDA/calientes" \
-       --sin "$THP" "$D_LISTA" "$D_BUCLE" "$D_MATRIZ" "$D_ESCENA" "$D_HUESOS" "$D_PUNTERO" "$D_TERRENO" "$D_VOCES"; then
+       --sin "$THP" "$D_LISTA" "$D_BUCLE" "$D_MATRIZ" "$D_ESCENA" "$D_HUESOS" "$D_PUNTERO" "$D_TERRENO" "$D_VOCES" \
+       $([ "$DECIMALES" != 1 ] || echo --decimales); then
     CAL="$SALIDA/calientes/calientes.cmake"
   else echo "sigo sin juntar las funciones más usadas"; fi
 fi
 if [ "$PAGINA4K" = 1 ] && [ -z "$CAL" ]; then
   [ "$PIDE4K" != 1 ] || falla "PAGINA4K=1 sin la lista de funciones más usadas no haría nada"
-  echo "AVISO: sale sin la mejora de la 0.2.22; irá más lento"; PAGINA4K=0
+  [ "$PIDEDEC" != 1 ] || falla "DECIMALES=1 sin la lista de funciones más usadas no haría nada"
+  echo "AVISO: sale sin las mejoras de la 0.2.22 y la 0.2.23; irá más lento"; PAGINA4K=0; DECIMALES=0
 fi
 # Si la compilación falla, que desplegar.ps1 no suba el de antes como si fuera nuevo.
 [ ! -f "$SALIDA/biznagaskyward" ] || mv -f "$SALIDA/biznagaskyward" "$SALIDA/biznagaskyward.anterior"
@@ -129,7 +140,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   -e CAL="$CAL" -e CALIENTES_OPT="${CALIENTES_OPT--Os;SHELL:-mllvm -inline-threshold=225}" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
   -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" -e D_SONIDO="$D_SONIDO" -e D_LINK="$D_LINK" -e D_MAPA="$D_MAPA" -e D_ETAPA="$D_ETAPA" -e D_DIBUJO="$D_DIBUJO" -e D_TERRENO="$D_TERRENO" -e D_VOCES="$D_VOCES" \
-  -e ESPERO="$ESPERO" -e VERSION="$VERSION" -e PAGINA4K="$PAGINA4K" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
+  -e ESPERO="$ESPERO" -e VERSION="$VERSION" -e PAGINA4K="$PAGINA4K" -e DECIMALES="$DECIMALES" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
   set -eo pipefail
   for i in 1 2 3 4 5; do
     malos=$(printf "%s" "$ESPERO" | sha256sum -c --quiet 2>/dev/null) && break
@@ -149,7 +160,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
         -DBIZNAGA_SONIDO_DIR="$D_SONIDO" -DBIZNAGA_LINK_DIR="$D_LINK" \
         -DBIZNAGA_MAPA_DIR="$D_MAPA" -DBIZNAGA_ETAPA_DIR="$D_ETAPA" -DBIZNAGA_DIBUJO_DIR="$D_DIBUJO" -DBIZNAGA_TERRENO_DIR="$D_TERRENO" -DBIZNAGA_VOCES_DIR="$D_VOCES" \
         -DBIZNAGA_CALIENTES="$CAL" -DBIZNAGA_CALIENTES_OPT="$CALIENTES_OPT" \
-        -DBIZNAGA_PAGINA4K="$([ "$PAGINA4K" = 1 ] && echo ON || echo OFF)" \
+        -DBIZNAGA_PAGINA4K="$([ "$PAGINA4K" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_DECIMALES="$([ "$DECIMALES" = 1 ] && echo ON || echo OFF)" \
         -DMKW_ENABLE_OPENXR=OFF -DMKW_ENABLE_VOICECHAT=OFF -DMKW_TRANSLATED_COMPILE_JOBS=$SJ \
         -DMKW_GENERATED_DIR="$WS/$GEN" -DMKW_TRANSLATED_SHARD_MANIFEST="$WS/$GEN/build_shards/shards.cmake" > /salida/cmake.log 2>&1 \
         || { tail -25 /salida/cmake.log; exit 1; }
@@ -175,11 +186,14 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   grep -qa "mando $VERSION" "$BIN" && grep -qa "controles=%s origen=%s" "$BIN" || { echo "el ejecutable no lleva los controles de la $VERSION"; exit 1; }
   if [ "$PAGINA4K" = 1 ]; then grep -qa "ginas de 4 KiB comprobadas" "$BIN" || { echo "el ejecutable no lleva la opción de páginas de 4 KiB"; exit 1; }
   elif grep -qa "ginas de 4 KiB comprobadas" "$BIN"; then echo "el ejecutable lleva la opción de páginas de 4 KiB sin haberla pedido"; exit 1; fi
-  echo "ejecutable de la $VERSION, $([ "$PAGINA4K" = 1 ] && echo "con" || echo "SIN") la mejora de páginas de 4 KiB"
-  cp "$BIN" /salida/biznagaskyward
-  grep -qa "video THP nativo" "$BIN" && echo "video del juego: decodificador nativo" || echo "aviso: el video sigue con el decodificador traducido (lento)"
   # Nombres de las funciones para BIZNAGA_PERFIL=1
   llvm-nm-18 -n --defined-only "$BIN" | sed -n "s/^0*\([0-9a-f]\{1,16\}\) [tTwWvV] \([^$].*\)/\1 \2/p" > /salida/simbolos.txt || true
+  n=$(grep -c "_ZN6bz_dec" /salida/simbolos.txt || true)
+  if [ "$DECIMALES" = 1 ]; then [ "$n" -gt 0 ] || { echo "el ejecutable no lleva los decimales compactos"; exit 1; }
+  elif [ "$n" -gt 0 ]; then echo "el ejecutable lleva los decimales compactos sin haberlos pedido"; exit 1; fi
+  echo "ejecutable de la $VERSION, $([ "$PAGINA4K" = 1 ] && echo "con" || echo "SIN") páginas de 4 KiB y $([ "$DECIMALES" = 1 ] && echo "con" || echo "SIN") decimales compactos"
+  cp "$BIN" /salida/biznagaskyward
+  grep -qa "video THP nativo" "$BIN" && echo "video del juego: decodificador nativo" || echo "aviso: el video sigue con el decodificador traducido (lento)"
   # Cuánto ocupa ahora, de punta a punta, lo que hace casi todo el trabajo.
   if [ -n "$CAL" ]; then
     awk "NR==FNR {if (FNR <= 1000) q[\$1]; next} \$2 in q {print \$1}" "$(dirname "$CAL")/orden.txt" /salida/simbolos.txt | sort | sed -n "1p;\$p" | {

@@ -307,6 +307,39 @@ fuera de línea las guardas de registros (`PpcNonvolatileFprGuard`), que pasaron
 1,4 % del hilo. La 0.2.14 mantiene `-Os` con `-inline-threshold=225`, el de `-O2`, para que
 vuelvan a ir integradas.
 
+## Decimales compactos en esas funciones (0.2.23)
+
+Para dar el mismo resultado que la Wii, WiiCompiled mete dentro de cada operación decimal lo que
+hace falta en casos que casi nunca se dan. `biznaga/include/biznaga_decimales.h`
+(`BIZNAGA_DECIMALES`) lo cambia solo en las funciones más usadas:
+
+- Multiplicadores de más de 24 bits, empates de redondeo y NaN: se detectan y se llama a la
+  función de siempre, que ahora va aparte. Un `fmadds` ocupaba 260 bytes y ahora unos 50.
+- Subnormales: la comprobación sobra en ARM64, que con `FPCR.FZ` los descarta antes de
+  redondear, igual que la Wii. El runtime ya pone y quita ese modo cuando el juego lo pide.
+- Guardar media pareja o una pareja sin conversión: se guarda directamente.
+
+Los resultados son los mismos bit a bit. `scripts/probar_decimales.sh` compara cada operación con
+la original en ARM64 emulado: 164 millones de comparaciones iguales. Única salvedad: con dos
+operandos NaN a la vez, qué NaN sale depende del compilador, también en WiiCompiled.
+
+**Resultado en la consola:** seis partidas automáticas (A, B, B, A, A, B) en el mismo sitio, con
+unos 980 dibujos por imagen:
+
+| | 0.2.22 | 0.2.23 |
+|---|---|---|
+| Pasos por segundo | 17,3 | 19,6 |
+| Imágenes por segundo | 8,6 | 9,8 |
+| p95 entre pasos | 80 ms | 72 ms |
+| Funciones más usadas | 4664 KiB | 3577 KiB |
+
+Los tres pares dieron +13,9, +11,1 y +14,6 %; la 0.2.22 contra sí misma varía hasta un 2,3 %. Los
+seis registros, sin errores. Jugado después: imagen y controles, bien.
+
+El hilo del juego sigue al 95 %. De su tiempo, un 31 % espera código y un 23 % espera datos.
+
+`construir.sh` lo pone donde pone las páginas de 4 KiB. `DECIMALES=0` lo quita.
+
 ## Páginas de 4 KiB fijas en esas funciones (0.2.22)
 
 En ARM64, WiiCompiled mira en cada acceso a la memoria del juego si las páginas del sistema

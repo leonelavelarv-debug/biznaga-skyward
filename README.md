@@ -7,7 +7,7 @@ cero para su Mali-G31.
 No contiene código, datos ni imágenes de Nintendo. Todo sale de tu propio
 disco, en tu PC, y ahí se queda.
 
-## Estado (0.2.22)
+## Estado (0.2.23)
 
 | Parte | Estado |
 |---|---|
@@ -17,7 +17,7 @@ disco, en tu PC, y ahí se queda.
 | Juego completo con Biznaga | SOUE01 se puede jugar; el hilo del juego es el freno. con el salto de dibujo (L3+R3), 20,6 pasos por segundo de mediana (0.2.0) |
 | Congelamiento al fijar con L1 | Un cuadro de animación NaN en un bucle que no acaba. Con la 0.2.7, una sesión entera en la consola sin colgarse, con L1 y la espada (docs/BIZNAGA.md) |
 | Código del juego repartido por todo el ejecutable | Juntarlo (0.2.11) no dio más velocidad: con los mismos dibujos, los mismos ms por paso. Compilarlo más compacto (0.2.13) tampoco se nota por paso |
-| Velocidad | 0.2.22: un 30 % más de pasos por segundo en la misma escena de la consola, de 13,3 a 17,3 con unos 980 dibujos (docs/BIZNAGA.md). En una partida de 14 minutos, 20 de mediana. Aún lejos de los 30 en las zonas cargadas |
+| Velocidad | En la misma escena de la consola, con unos 980 dibujos: 13,3 pasos por segundo hasta la 0.2.21, 17,3 en la 0.2.22 y 19,6 en la 0.2.23 (docs/BIZNAGA.md). Aún lejos de los 30 en las zonas cargadas |
 | Sonido | A la mitad de ritmo (0.2.13): sus funciones bajaron a la mitad en el perfil de la consola |
 | Espada de la piedra | Sale y se queda en alto; la partida siguió después (0.2.13) |
 | Rayo celestial | R2 sostenido, o el stick derecho sostenido arriba, y un golpe al brillar (0.2.15). Simulado en PC; falta la consola |

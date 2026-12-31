@@ -44,22 +44,27 @@ case "$1 $2" in
 esac
 D
 chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH" DOCKER_LOG="$T/log" DOCKER_VOL="$T/vol" DOCKER_FALLA="$T/nocompila" WS="$W" ANTERIOR="$T/no"
-unset PAGINA4K CALIENTES CAMINO SALIDA CFG VOL_EXP LIMPIAR 2>/dev/null || true
+unset PAGINA4K DECIMALES CALIENTES CAMINO SALIDA CFG VOL_EXP LIMPIAR 2>/dev/null || true
 corre() { : > "$T/log"; (cd "$X" && env "$@" > "$T/sal" 2>&1); }
-pide() { grep -q -- "-e PAGINA4K=$1 " "$T/log"; }
+pide() { grep -q -- "-e PAGINA4K=$1 -e DECIMALES=$2 " "$T/log"; }
+fecha() { stat -c %y "$X"/salida/montaje-*/tuna_gx/include/biznaga_decimales.h; }
 W1=$(suma "$W")
-corre bash scripts/construir.sh SOUE01 && pide 1 && [ "$(cat "$X/salida/biznagaskyward")" = nuevo ] && bien "SOUE01: la mejora va puesta sin pedirla" || { fallo "SOUE01"; tail -5 "$T/sal"; }
+corre bash scripts/construir.sh SOUE01 && pide 1 1 && grep -rq "bz_dec\|decimales" "$T/sal" && [ "$(cat "$X/salida/biznagaskyward")" = nuevo ] && bien "SOUE01: las dos mejoras van puestas sin pedirlas" || { fallo "SOUE01"; tail -5 "$T/sal"; }
 n=$(cd "$REPO/biznaga" && find CMakeLists.txt include src -type f | wc -l)
 grep -q "^comprobados $((n + 5)) 6$" "$T/log" && bien "monta copias nuevas y comprueba los $((n + 5)) archivos" || fallo "montaje: $(grep ^comprobados "$T/log")"
 [ "$W1" = "$(suma "$W")" ] && bien "la carpeta de WiiCompiled no cambia" || fallo "cambió WiiCompiled"
-m1=$(ls -d "$X"/salida/montaje-*); sleep 1; corre PAGINA4K=0 bash scripts/construir.sh SOUE01 && pide 0 && bien "PAGINA4K=0 la quita" || fallo "PAGINA4K=0"
+m1=$(ls -d "$X"/salida/montaje-*); f1=$(fecha); sleep 1; corre DECIMALES=0 bash scripts/construir.sh SOUE01 && pide 1 0 && bien "DECIMALES=0 quita solo la de la 0.2.23" || fallo "DECIMALES=0"
+[ "$f1" = "$(fecha)" ] && bien "su encabezado conserva la fecha: no recompila de más" || fallo "fecha: $f1 y $(fecha)"
+echo "// cambio" >> "$X/biznaga/include/biznaga_decimales.h"; corre bash scripts/construir.sh SOUE01 && [ "$f1" != "$(fecha)" ] && bien "si el encabezado cambia, la fecha también" || fallo "fecha sin cambiar"
+corre PAGINA4K=0 bash scripts/construir.sh SOUE01 && pide 0 0 && bien "PAGINA4K=0 quita las dos" || fallo "PAGINA4K=0"
+corre PAGINA4K=0 DECIMALES=1 bash scripts/construir.sh SOUE01 && fallo "aceptó decimales sin páginas" || bien "decimales sin páginas se rechaza"
 m2=$(ls -d "$X"/salida/montaje-*); [ "$m1" != "$m2" ] && [ "$(echo "$m2" | wc -l)" = 1 ] && bien "cada vez una carpeta nueva, sin acumularlas" || fallo "carpetas: $m2"
-corre CALIENTES=0 bash scripts/construir.sh SOUE01 && pide 0 && bien "sin juntar funciones, tampoco va la mejora" || fallo "CALIENTES=0"
+corre CALIENTES=0 bash scripts/construir.sh SOUE01 && pide 0 0 && bien "sin juntar funciones, tampoco va la mejora" || fallo "CALIENTES=0"
 corre CALIENTES=0 PAGINA4K=1 bash scripts/construir.sh SOUE01 && fallo "aceptó una mezcla imposible" || bien "pedir la mejora sin juntar funciones se rechaza"
-mv "$X/plataforma/orden.py" "$T/orden.py"; corre bash scripts/construir.sh SOUE01 && pide 0 && grep -q "AVISO: sale sin la mejora" "$T/sal" && bien "si no puede juntarlas, avisa y sigue" || { fallo "sin orden.py"; tail -3 "$T/sal"; }
+mv "$X/plataforma/orden.py" "$T/orden.py"; corre bash scripts/construir.sh SOUE01 && pide 0 0 && grep -q "AVISO: sale sin las mejoras" "$T/sal" && bien "si no puede juntarlas, avisa y sigue" || { fallo "sin orden.py"; tail -3 "$T/sal"; }
 corre PAGINA4K=1 bash scripts/construir.sh SOUE01 && fallo "PAGINA4K=1 sin lista" || bien "si la pediste a propósito, se detiene"; mv "$T/orden.py" "$X/plataforma/orden.py"
 touch "$T/nocompila"; corre bash scripts/construir.sh SOUE01 && fallo "no avisó" || { [ ! -e "$X/salida/biznagaskyward" ] && [ -s "$X/salida/biznagaskyward.anterior" ] && bien "si no compila, desplegar no encuentra el ejecutable viejo" || fallo "quedó el viejo"; }; rm "$T/nocompila"
-touch "$T/vol/tuna-skyward-aarch64"; corre bash scripts/construir.sh SOUP01 && pide 0 && grep -q "tuna-skyward-aarch64:/a:ro" "$T/log" && bien "SOUP01: camino rápido, como antes" || { fallo "SOUP01"; tail -5 "$T/sal"; }
+touch "$T/vol/tuna-skyward-aarch64"; corre bash scripts/construir.sh SOUP01 && pide 0 0 && grep -q "tuna-skyward-aarch64:/a:ro" "$T/log" && bien "SOUP01: camino rápido, como antes" || { fallo "SOUP01"; tail -5 "$T/sal"; }
 [ "$W1" = "$(suma "$W")" ] && bien "WiiCompiled sigue igual" || fallo "cambió WiiCompiled"
 # La comprobación de verdad, la que corre dentro del contenedor.
 python3 - "$X/scripts/construir.sh" "$T/trozo.sh" <<'P'
