@@ -52,25 +52,26 @@ static void matrices() {
     }
 }
 
-// Reloj simulado: `mover` cada paso, `imagen` solo si se dibuja; el juego no
-// pasa de 30 pasos por segundo.
+// El hilo del juego, simulado: manda la imagen anterior, decide, mueve, y espera a que hayan
+// pasado dos refrescos desde que arrancó. Si llega tarde no espera, y el refresco que pierde no
+// lo recupera. `tropiezo`: un atasco de esos ms en el segundo 2.
 struct Marca { double pasos, imagenes; int seguidas; };
-static Marca simular(double mover, double imagen, bool activo) {
+static Marca simular(double mover, double imagen, bool activo, double tropiezo = 0) {
+    constexpr double refresco = 16.666;
     Salto s;
-    double t = 0;
+    double t = 0, parado = 0;
+    long ultimo = 0;
     int pasos = 0, imagenes = 0, racha = 0, peor = 0;
-    bool hay = false;      // el paso anterior dejó una imagen por mandar
-    double pantalla = 0;   // el juego espera a su refresco; si va tarde, lo recupera
+    bool hay = false;  // el paso anterior dejó una imagen por mandar
     while (t < 20000) {
-        // Como en el juego: primero manda la imagen anterior y luego decide y mueve.
         const double dibujo = hay ? imagen : 0;
-        t += dibujo;
-        const bool sobra = s.decidir(t, activo, dibujo);
+        const bool sobra = s.decidir(t + dibujo, activo, dibujo, 0, parado);
         hay = !sobra;
-        t += mover + (pasos % 7) * .3;
-        pantalla += 1000 / 29.97;
-        if (t < pantalla) t = pantalla;
-        else if (t > pantalla + 150) pantalla = t;
+        double fin = t + dibujo + mover + (pasos % 7) * .3;
+        if (tropiezo && t > 2000) fin += tropiezo, tropiezo = 0;
+        const long k = long(fin / refresco);
+        if (k - ultimo >= 2) ultimo = k, parado = 0, t = fin;
+        else ultimo += 2, parado = ultimo * refresco - fin, t = ultimo * refresco;
         pasos++, imagenes += !sobra;
         racha = sobra ? racha + 1 : 0, peor = racha > peor ? racha : peor;
     }
@@ -87,10 +88,20 @@ static void salto() {
     }
     const Marca bien = simular(10, 15, true);
     VER(bien.pasos == bien.imagenes, "si llega a 30 no salta: %.1f de %.1f", bien.imagenes, bien.pasos);
-    // Lo medido en la consola: con imagen no llega por 2 ms, sin ella le sobran 9. Hay que
-    // saltar unas pocas, no una de cada dos.
-    const Marca justo = simular(23.5, 11.7, true);
-    VER(justo.pasos > 29.8 && justo.imagenes > 23, "justo: %.1f pasos y %.1f imágenes", justo.pasos, justo.imagenes);
+    // Lo medido en la consola: con imagen no llega por poco, sin ella le sobra. Hay que saltar
+    // unas pocas, no una de cada dos.
+    const Marca justo = simular(23.5, 12.5, true);
+    VER(justo.pasos > 29.8 && justo.imagenes > 20, "justo: %.1f pasos y %.1f imágenes", justo.pasos, justo.imagenes);
+    // Aunque la imagen cueste mucho, si saltando una de cada dos se llega, se llega a 30 pasos.
+    for (const auto& c : {std::pair{20., 20.}, {24., 14.}, {22., 20.}}) {
+        const Marca m = simular(c.first, c.second, true);
+        VER(m.pasos > 29.7, "mover %.0f, imagen %.0f: %.1f pasos", c.first, c.second, m.pasos);
+    }
+    // Un atasco no deja el salto encendido (en la 0.1.5 duraba minuto y medio).
+    for (double ms : {20., 60., 90., 250.}) {
+        const Marca tras = simular(18, 10.3, true, ms);
+        VER(tras.pasos - tras.imagenes < .2, "tras un atasco de %.0f ms: %.1f imágenes de %.1f", ms, tras.imagenes, tras.pasos);
+    }
     // El vaivén de dibujar un paso sí y otro no, sin atraso, no es atraso.
     {
         Salto v;

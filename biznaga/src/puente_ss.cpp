@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 
 #include <unistd.h>
 
@@ -203,6 +204,11 @@ extern "C" void DESVIO(BIZNAGA_VOCES_DIR)(CpuContext* c) {
 extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_LISTA_DIR);
 extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_BUCLE_DIR);
 static bool imagenSobra = false;  // solo el hilo del juego
+static long long cpuHiloNs() {  // solo avanza mientras este hilo corre
+    timespec t;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return t.tv_sec * 1000000000ll + t.tv_nsec;
+}
 static long long nsImagen = 0;    // lo que este paso lleva gastado en mandar su imagen
 // El cuadro que se está mandando no se enseña: sigue la imagen anterior.
 static void descartarImagen() {
@@ -258,9 +264,15 @@ extern "C" void DESVIO(BIZNAGA_BUCLE_DIR)(CpuContext* c) {
     static_assert(offsetof(CpuContext, lr) == 33 * 4 && offsetof(CpuContext, fpr) == 38 * 4 && sizeof(PPC_FPR) == 8);
     registrosJuego.store(reinterpret_cast<const u32*>(c), std::memory_order_relaxed);
     const long long t0 = ahoraNs();
-    static long long anterior = 0;
-    if (anterior) cuentaPasos.apuntarPaso(t0 - anterior);
-    anterior = t0;
+    const long long cpu = cpuHiloNs();
+    static long long anterior = 0, cpuAntes = 0;
+    long long parado = 0;
+    if (anterior) {
+        cuentaPasos.apuntarPaso(t0 - anterior);
+        parado = std::max(0ll, (t0 - anterior) - (cpu - cpuAntes));
+        cuentaPasos.nsParado += parado, cuentaPasos.conEspera += parado > 3000000;
+    }
+    anterior = t0, cpuAntes = cpu;
     u8* p = const_cast<u8*>(memoria.ver(BIZNAGA_PARO, 4));
     // El compilador pudo meter drawBefore() dentro de quien la llama, y entonces
     // no pasa por el desvío: dibujó una lista vacía en este mismo cuadro, que
@@ -270,7 +282,8 @@ extern "C" void DESVIO(BIZNAGA_BUCLE_DIR)(CpuContext* c) {
         if (!dicho) dicho = true, registro("salto de dibujo: se descarta desde el bucle");
         descartarImagen();
     }
-    const bool sobra = salto.decidir(double(t0) * 1e-6, saltoEncendido() && p, double(nsImagen) * 1e-6, port_tuna_renderer_lag());
+    const bool sobra = salto.decidir(double(t0) * 1e-6, saltoEncendido() && p, double(nsImagen) * 1e-6, port_tuna_renderer_lag(), double(parado) * 1e-6);
+    cuentaPasos.porAtraso.store(salto.porAtraso), cuentaPasos.porCola.store(salto.porCola);
     nsImagen = 0;
     if (sobra) p[3] |= kDibujo;
     const EnFase f(sobra ? F_MOVER : F_APUNTAR);

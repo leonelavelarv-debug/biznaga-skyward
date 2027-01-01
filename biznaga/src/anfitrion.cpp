@@ -724,6 +724,11 @@ int tuna_host_run(volatile int* done) {
                 registro("lo demás del paso: escena %.1f ms (sin imagen %.1f), HUD %.1f, huesos %.1f, resto %.1f",
                          dib ? esc / dib : 0., sal ? vacia / sal : 0., dib ? hud / dib : 0., huesos / pasos,
                          (dt * 1000 - con - sin - hud - esc - vacia - huesos) / pasos);
+                static u32 atrasoAntes = 0, colaAntes = 0;
+                const u32 at = cuentaPasos.porAtraso.load(), co = cuentaPasos.porCola.load();
+                registro("salto: %u por atraso y %u por cola llena | al hilo del juego le sobran %.1f ms por paso (esperó en el %.0f %% de los pasos)",
+                         at - atrasoAntes, co - colaAntes, ms(cuentaPasos.nsParado) / pasos, cuentaPasos.conEspera.exchange(0) * 100. / pasos);
+                atrasoAntes = at, colaAntes = co;
             }
             if (const u32 v = thpCuadros.exchange(0)) registro("video: %.1f cuadros/s, %.1f ms cada uno", v / dt, double(thpNs.exchange(0)) * 1e-6 / v);
             registro("%s", usoCpu(dt).c_str());

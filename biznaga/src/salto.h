@@ -12,30 +12,43 @@
 namespace bz {
 // Decide con el reloj. Aparte del runtime para poder probarlo.
 //
-// `deuda` es lo atrasado que va el juego de verdad: los pasos cortos la devuelven. Antes se
-// miraba al empezar la lógica, que en un paso con imagen llega después de dibujarla, y se
-// olvidaba solo la mitad: ese vaivén (45 y 21 ms) pasaba por atraso, y una vez que saltaba
-// una imagen ya saltaba una de cada dos para siempre. Por eso se quita `dibujo`.
+// `deuda` es lo que el juego va atrasado respecto a la pantalla. Dos cuidados, porque con una
+// cuenta mal llevada salta una imagen de cada dos sin necesidad:
+// - El reloj se mira al empezar la lógica, que en un paso con imagen llega después de mandarla:
+//   se quita `dibujo`, o ese vaivén pasa por atraso.
+// - El juego no recupera un refresco perdido: sigue a su ritmo desde ahí. Si el paso llegó a
+//   tiempo y el hilo aún tuvo que esperar, ya no debe nada. Sin esto, tras una carga los pasos
+//   normales (33,33 ms contra 33,37) devolvían la deuda a 1 ms por segundo: minuto y medio así.
+// Un atraso mayor que un refresco (16,7 ms) se pierde: cámara lenta. Por eso el margen baja
+// cuanto más cuesta un paso con imagen (`gasto`, medido sobre la marcha).
 struct Salto {
-    double deuda = 0, ultimo = -1;
-    bool saltado = false;
+    double deuda = 0, ultimo = -1, gasto = 33;
+    bool saltado = false, mando = false;
+    u32 porAtraso = 0, porCola = 0;
     // Al empezar la lógica de un paso (ahora, en ms): ¿sobra su imagen? `dibujo`: lo que
     // este paso tardó en mandar la imagen anterior. `cola`: imágenes que esperan a la GPU.
-    bool decidir(double ahora, bool activo, double dibujo = 0, int cola = 0) {
-        constexpr double paso = 1000 / 29.97, umbral = 12;
+    // `parado`: lo que el hilo durmió desde la vez anterior.
+    bool decidir(double ahora, bool activo, double dibujo = 0, int cola = 0, double parado = 0) {
+        constexpr double paso = 1000 / 29.97, espera = 3;
         const double inicio = ahora - dibujo, dt = ultimo < 0 ? paso : inicio - ultimo;
         ultimo = inicio;
-        // Una carga no es lentitud: no se recupera.
-        deuda = dt > 400 ? 0 : deuda + dt - paso;
-        deuda = deuda < 0 ? 0 : deuda > 120 ? 120 : deuda;
-        // Nunca dos seguidas. Con tres en la cola el runtime frena al juego un retrazo entero.
-        saltado = activo && !saltado && (deuda > umbral || cola >= 3);
+        if (mando && dt < 100) gasto += (dt - parado - gasto) * .1;
+        mando = dibujo > 0;
+        const double sobrecosto = gasto > paso ? gasto - paso : 0;
+        const double margen = 11 - 2 * sobrecosto, umbral = margen > 6 ? 6 : margen;  // negativo: dos seguidas no caben
+        if (dt > 400 || (dt < paso + 1 && parado > espera)) deuda = 0;
+        else deuda += dt - paso, deuda = deuda < 0 ? 0 : deuda > 60 ? 60 : deuda;
+        const bool atraso = deuda > umbral, llena = cola >= 3;  // con tres, el runtime frena al juego
+        saltado = activo && !saltado && (atraso || llena);      // nunca dos seguidas
+        if (saltado) (atraso ? porAtraso : porCola)++;
         return saltado;
     }
 };
 // Lo que hace el hilo del juego en cada paso, para el registro.
 struct CuentaPasos {
     std::atomic<u32> pasos{0}, saltos{0}, dibujados{0};
+    std::atomic<u32> porAtraso{0}, porCola{0}, conEspera{0};  // por qué se saltó; pasos que esperaron
+    std::atomic<long long> nsParado{0};
     std::atomic<long long> nsConLista{0}, nsSinLista{0}, nsDibujo{0};
     // La escena 3D (con y sin nada que dibujar) y el cálculo de huesos.
     std::atomic<long long> nsEscena{0}, nsEscenaVacia{0}, nsHuesos{0};

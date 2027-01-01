@@ -60,13 +60,20 @@ Con `BIZNAGA_BANCO=2` mide además, al arrancar, lo que cuesta cada orden en el 
 
 ## Por qué seguía en 15 imágenes exactas
 
-La regla que salta imágenes cuando el juego se atrasa (`salto.h`) se trababa sola. Miraba el reloj después de mandar la
-imagen, unos 12 ms más tarde en los pasos que dibujan que en los que no, y ese vaivén (45 y 21 ms) le parecía atraso.
-Saltada la primera, saltaba una de cada dos aunque sobrara tiempo. Desde la 0.1.5:
+La regla que salta imágenes cuando el juego se atrasa (`salto.h`) se trababa sola, por dos errores:
 
-- El paso se mide desde su principio, sin lo que tardó en mandar la imagen, y un paso corto devuelve el atraso.
-- También salta si hay tres imágenes esperando a la GPU: con tres, el motor frena al juego entero.
-- Unir los dibujos y entregar el cuadro lo hace el hilo que interpreta (`Cola::entregar`), no el del juego.
+1. Miraba el reloj después de mandar la imagen, unos 12 ms más tarde en los pasos que dibujan que en los que no, y ese
+   vaivén le parecía atraso. Corregido en la 0.1.5.
+2. Contaba con que los pasos cortos devolvieran el atraso, y el juego no acorta pasos: un refresco perdido no lo
+   recupera, sigue desde ahí. Después de una carga, la deuda bajaba 1 ms por segundo y la pantalla pasaba hasta minuto y
+   medio en 15. Se ve en el registro de la 0.1.5 (15,0 durante unos 100 s tras cada bajón) y una simulación lo repite.
 
-Un paso con imagen le cuesta al hilo del juego algo más de los 33 ms que tiene, así que alguna hay que saltar. Una
-simulación con los tiempos medidos da entre 19 y 26 imágenes por segundo según la escena; en la consola está sin medir.
+Desde la 0.1.6, si un paso llega a tiempo y al hilo le sobró tiempo para esperar a la pantalla, no debe nada. El margen
+para saltar depende de lo que cuesta un paso con imagen, para no perder refrescos. El registro dice por qué se salta y
+cuánto le sobra al hilo del juego: `salto: N por atraso y N por cola llena | al hilo del juego le sobran X ms por paso`.
+
+También salta si hay tres imágenes esperando a la GPU: con tres, el motor frena al juego entero. Unir los dibujos y
+entregar el cuadro lo hace el hilo que interpreta (`Cola::entregar`), no el del juego.
+
+El límite siguiente es el hilo del juego. En la 0.1.5, con 18,6 imágenes ya iba al 95 %: los hilos se estorban en la
+memoria y todo cuesta más cuando se dibuja seguido.
