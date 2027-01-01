@@ -1,6 +1,7 @@
 #include "pintor.h"
 
 #include "glitch.h"
+#include "banco.h"
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -311,6 +312,8 @@ struct Superficie {
     // en una GPU por tiles evita releerla.
     bool borraC = false, borraZ = false;
     float c[4] = {0, 0, 0, 1}, cz = 1;
+    // Solo al pintar un trozo de la franja directamente en su textura: dónde empieza.
+    int ox = 0, oy = 0;
 };
 struct TexCopia {
     GLuint tex = 0, fbo = 0;
@@ -377,6 +380,8 @@ struct Gl {
         e = {};
         memset(e.tex, 255, sizeof e.tex), memset(e.muestra, 255, sizeof e.muestra), memset(e.ubo, 255, sizeof e.ubo);
     }
+    u32 ajustes = 0;
+    bool abrioPase = false;
     BiznagaCuenta* n = nullptr;
     Ejecucion* ej = nullptr;  // solo con el diagnóstico
     void suerte(const Cuadro& c, const Dibujo& d, Suerte s) {
@@ -387,6 +392,7 @@ struct Gl {
         if (e.fbo == f) return;
         glBindFramebuffer(GL_FRAMEBUFFER, f);
         e.fbo = f;
+        abrioPase = true;
         if (n) n->pases++;
     }
     void vista(int x, int y, int w, int h) {
@@ -566,6 +572,7 @@ struct Gl {
             textura(0, temporal, 0);
             glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
         }
+        if (&s == &taller) limpias.clear();
         vista(0, 0, w, h);
         plano(progFmt[a6], 0, 0, u * float(s.w), v * float(s.h), -1, -1, 1, 1);
         s.pf = pf;
@@ -621,7 +628,8 @@ struct Gl {
     }
 
     void dibujar(const Cuadro& c, const Dibujo& d, Superficie& s, int sonda) {
-        const bool enTaller = &s == &taller;
+        const bool enTaller = s.y0 == taller.y0;
+        if (&s == &taller) manchar(d.toca);
         // Un dibujo 2D o de la franja no se salta: puede ser una textura que
         // el juego hace una sola vez.
         static const bool espera = opcion("BIZNAGA_SHADERS_ESPERA", 0);
@@ -636,14 +644,17 @@ struct Gl {
         const float k = s.s;
         auto R = [k](float v) { return int(std::lround(v * k)); };
         const int x0 = R(float(d.recorte.x0)), x1 = R(float(d.recorte.x1));
-        const int y0 = std::max(0, R(float(d.recorte.y0 - s.y0))), y1 = std::min(s.h, R(float(d.recorte.y1 - s.y0)));
+        const int y0 = std::max(0, R(float(d.recorte.y0 - s.y0))), y1 = std::min(s.h + s.oy, R(float(d.recorte.y1 - s.y0)));
         if (x1 <= x0 || y1 <= y0) return suerte(c, d, SU_SIN_AREA);
+        cronos.hasta(T_PREPARAR);
         aplicarGl(d.gl);
         const int vx = R(d.vp[0]), vy = R(d.vp[1] - float(s.y0));
-        vista(vx, vy, std::max(1, R(d.vp[0] + d.vp[2]) - vx), std::max(1, R(d.vp[1] + d.vp[3] - float(s.y0)) - vy));
+        vista(vx - s.ox, vy - s.oy, std::max(1, R(d.vp[0] + d.vp[2]) - vx), std::max(1, R(d.vp[1] + d.vp[3] - float(s.y0)) - vy));
         if ((sonda == SO_SIN_PIXELES || sonda == SO_SIN_GEOMETRIA) && !enTaller) tijera(true, x0, y0, 1, 1);
-        else tijera(true, x0, y0, x1 - x0, y1 - y0);
+        else tijera(true, x0 - s.ox, y0 - s.oy, x1 - x0, y1 - y0);
+        cronos.hasta(T_ESTADO);
         usar(p);
+        cronos.hasta(T_PROGRAMA);
         // Subir usa la unidad 0: primero todas las nuevas, después los enlaces.
         // Mezclarlo dejaba la unidad 0 con la última textura subida.
         for (int t = 0; t < 8; t++)
@@ -666,6 +677,7 @@ struct Gl {
             }
             textura(t, tex, m);
         }
+        cronos.hasta(T_TEXTURA);
         const GLuint ub = juego[turno].b[2];
         auto bloque = [&](int i, u32 pos, u32 tam) {
             if (pos == ~0u || (e.ubo[i] == pos && e.uboBuf == ub)) return;
@@ -676,20 +688,33 @@ struct Gl {
         bloque(0, d.geo, u32(disposicion(c, d.clave)) * 16);
         bloque(1, d.pix, sizeof(BloquePix));
         bloque(2, d.luz, sizeof(BloqueLuz));
+        cronos.hasta(T_CONSTANTES);
         const u64 vf = d.malla ? d.malla->fmt.clave() : d.vfmt;
         const GLuint va = vao(vf);
         if (e.vao != va) glBindVertexArray(va), e.vao = va, e.ibo = e.vbo = ~0u;
         GLuint vb = juego[turno].b[0], ib = juego[turno].b[1];
         u32 desp = d.vtxByte, idx = d.idxPrimero;
+        GLint base = 0;
         if (d.malla) {
             if (!d.malla->vbo) subirMalla(*d.malla);
             vb = d.malla->vbo, ib = d.malla->ibo, desp = 0, idx = 0;
+        } else if (ajustes & Pintor::AJ_BASE) {
+            // Los sueltos van en un solo búfer, cada uno en un múltiplo de su tamaño: basta con
+            // decir en qué vértice empieza.
+            base = GLint(desp / tamFmt(vf)), desp = 0;
         }
         if (e.vbo != vb || e.vboDesp != desp) glBindVertexBuffer(0, vb, desp, GLsizei(tamFmt(vf))), e.vbo = vb, e.vboDesp = desp;
         if (e.ibo != ib) glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ib), e.ibo = ib;
         const GLenum pr = d.primitiva == 0 ? GL_TRIANGLES : d.primitiva == 1 ? GL_LINES : GL_POINTS;
         const u32 cuenta = sonda == SO_SIN_GEOMETRIA && !enTaller ? std::min<u32>(3, d.idxCuenta) : d.idxCuenta;
-        glDrawElements(pr, GLsizei(cuenta), GL_UNSIGNED_SHORT, reinterpret_cast<const void*>(uintptr_t(idx) * 2));
+        cronos.hasta(T_VERTICES);
+        const void* donde = reinterpret_cast<const void*>(uintptr_t(idx) * 2);
+        // Sin el rango, el driver recorre los índices para saber qué vértices usan.
+        const GLuint ultimo = GLuint(std::max<u32>(d.vtxCuenta, 1) - 1);
+        if (ajustes & Pintor::AJ_RANGO) base ? desdeVertice.rango(pr, 0, ultimo, GLsizei(cuenta), GL_UNSIGNED_SHORT, donde, base) : glDrawRangeElements(pr, 0, ultimo, GLsizei(cuenta), GL_UNSIGNED_SHORT, donde);
+        else base ? desdeVertice.dibujar(pr, GLsizei(cuenta), GL_UNSIGNED_SHORT, donde, base) : glDrawElements(pr, GLsizei(cuenta), GL_UNSIGNED_SHORT, donde);
+        cronos.hasta(abrioPase ? T_PRIMERO : d.malla ? T_MALLA : T_SUELTO);
+        abrioPase = false;
         if (n) n->dibujos++, n->triangulos += cuenta / 3;
         suerte(c, d, SU_HECHO);
         if (sonda) suerte(c, d, SU_SONDA);
@@ -831,6 +856,12 @@ struct Gl {
             const bool c = q.borraColor, a = q.borraAlfa && q.pf == 1, z = q.borraZ && s->z;
             if (!c && !a && !z) continue;
             const float alfa = q.pf == 1 ? q.color[3] : 1.f;
+            // Después de pedirFormato, que puede convertir la franja y olvidar lo sabido.
+            auto anotar = [&] {
+                if (s != &taller) return;
+                if (c && (a || q.pf != 1)) limpia({r, {q.color[0], q.color[1], q.color[2], alfa}, q.pf == 1, z, q.zBorrado});
+                else manchar(r);
+            };
             // El juego no siempre usa los 640 de ancho (Skyward Sword: 608). Lo
             // que queda fuera de la copia a pantalla no se ve.
             const bool cubre = r.x0 == 0 && r.x1 >= anchoVivo && r.y0 == zona.y0 && (r.y1 == zona.y1 || (q.xfb && r.y1 >= 440));
@@ -841,6 +872,7 @@ struct Gl {
                     s->c[3] = alfa;
                 }
                 if (z) s->borraZ = true, s->cz = q.zBorrado;
+                anotar();
                 continue;
             }
             pedirFormato(*s, q.pf);
@@ -854,7 +886,123 @@ struct Gl {
             glClearColor(q.color[0], q.color[1], q.color[2], alfa);
             glClearDepthf(q.zBorrado);
             glClear((c || a ? GL_COLOR_BUFFER_BIT : 0) | (z ? GL_DEPTH_BUFFER_BIT : 0));
+            anotar();
         }
+    }
+
+    // -------------------------------------------------------- menos pases --
+    // El juego pinta cada mapa de luz en la franja, lo copia a su textura y borra el trozo:
+    // dos pases de GPU por mapa. Si se sabe que el trozo estaba borrado y nadie más lo mira,
+    // pintar en la textura misma da los mismos píxeles con uno (AJ_PASES, docs/DIBUJO.md).
+    struct Limpia {  // trozo de la franja que está de un solo color
+        Rect r;
+        float c[4];
+        bool a6, conZ;
+        float z;
+        bool igual(const Limpia& o) const { return !memcmp(c, o.c, sizeof c) && a6 == o.a6 && conZ == o.conZ && (!conZ || z == o.z); }
+    };
+    std::vector<Limpia> limpias, partida;
+    Superficie directa;
+    void manchar(const Rect& r) {
+        for (size_t i = 0; i < limpias.size();)
+            if (limpias[i].r.toca(r)) limpias[i] = limpias.back(), limpias.pop_back();
+            else i++;
+    }
+    void limpia(const Limpia& l) {
+        for (const Limpia& o : limpias)
+            if (o.r.contiene(l.r) && o.igual(l)) return;
+        for (size_t i = 0; i < limpias.size();)
+            if (limpias[i].r.toca(l.r) && (!limpias[i].igual(l) || l.r.contiene(limpias[i].r))) limpias[i] = limpias.back(), limpias.pop_back();
+            else i++;
+        if (limpias.size() < 128) limpias.push_back(l);
+    }
+    const Limpia* estaLimpia(const Copia& q) const {
+        for (const Limpia& l : limpias)
+            if (l.r.contiene(q.origen) && l.a6 == (q.pf == 1)) return &l;
+        return nullptr;
+    }
+    // Borrados de la franja que esperan: juntos caben en un pase.
+    std::vector<Copia> esperan;
+    void soltarBorrados() {
+        for (const Copia& q : esperan) borrar(q);
+        esperan.clear();
+    }
+    void borrarFranja(const Copia& q) {
+        if (q.borra) esperan.push_back(q);
+    }
+    bool chocaConBorrados(const Copia& q) const {
+        for (const Copia& o : esperan)
+            if (o.origen.toca(q.origen) || (o.pf == 1) != (q.pf == 1)) return true;
+        return false;
+    }
+    // ¿Puede pintarse esta copia en su textura? (lo que depende de ella sola)
+    bool copiaDirecta(const Copia& q) const {
+        const int m = modoCopia(q);
+        return !q.z && !q.mitad && q.borra && q.borraColor && (q.pf != 1 || q.borraAlfa) && (m == 0 || (m == 1 && q.pf != 1)) && !q.filtro[0] && !q.filtro[2] && q.filtro[1] == 64 &&
+               q.origen.y0 >= kEscenaAlto && q.origen.y1 <= kEfbAlto && q.origen.x0 >= 0 && q.origen.x1 <= kEfbAncho && !q.origen.vacio() && taller.s == 1 && (taller.pf == 1) == (q.pf == 1) && estaLimpia(q);
+    }
+    // ¿Y este dibujo?
+    bool dibujoDirecto(const Dibujo& d, const Copia& q) const {
+        if (!q.origen.contiene(d.toca) || (d.gl.pf == 1) != (q.pf == 1)) return false;
+        if (!d.gl.zPrueba) return true;
+        if (d.gl.zFunc != 7) return false;  // mira la profundidad de la franja
+        if (!d.gl.zEscribe) return true;
+        const Limpia* l = estaLimpia(q);    // la escribe: tiene que quedar como estaba
+        return l && l->conZ && q.borraZ && l->z == q.zBorrado;
+    }
+    // Reparte los dibujos de un paso de la franja entre las copias que lo siguen:
+    // `de[i]` es la copia en la que se pinta el dibujo i, o -1 si va a la franja.
+    void repartir(const Cuadro& c, const std::vector<u32>& dib, const std::vector<u32>& cop, std::vector<int>& de, std::vector<char>& vale) {
+        vale.assign(cop.size(), 0), de.assign(dib.size(), -1);
+        // Un cambio de formato a mitad reescribe toda la franja, también lo que está borrado.
+        for (u32 k : cop)
+            if ((c.copias[k].pf == 1) != (taller.pf == 1)) return;
+        for (u32 i : dib)
+            if ((c.dibujos[i].gl.pf == 1) != (taller.pf == 1)) return;
+        for (size_t k = 0; k < cop.size(); k++) vale[k] = copiaDirecta(c.copias[cop[k]]);
+        for (size_t i = 0; i < dib.size(); i++) {
+            const Dibujo& d = c.dibujos[dib[i]];
+            for (int t = 0; t < 8; t++)
+                if ((d.texUsadas >> t & 1) && d.tex[t] != ~0u && c.refs[d.tex[t]].copia)
+                    for (u32 k : cop)
+                        if (c.copias[k].destino == (c.refs[d.tex[t]].copia & 0xFFFFFF)) return vale.assign(cop.size(), 0), de.assign(dib.size(), -1);
+            int toca = -1, cuantas = 0;
+            for (size_t k = 0; k < cop.size(); k++)
+                if (c.copias[cop[k]].origen.toca(d.toca)) toca = int(k), cuantas++;
+            if (cuantas == 1 && vale[size_t(toca)] && dibujoDirecto(d, c.copias[cop[size_t(toca)]])) {
+                de[i] = toca;
+                continue;
+            }
+            for (size_t k = 0; k < cop.size(); k++)
+                if (c.copias[cop[k]].origen.toca(d.toca)) vale[k] = 0;
+        }
+        std::vector<char> alguno(cop.size(), 0);
+        for (int& k : de) {
+            if (k >= 0 && !vale[size_t(k)]) k = -1;
+            if (k >= 0) alguno[size_t(k)] = 1;
+        }
+        for (size_t k = 0; k < cop.size(); k++) vale[k] &= alguno[k];
+        // El color de partida se apunta ya, antes de tocar nada.
+        partida.assign(cop.size(), {});
+        for (size_t k = 0; k < cop.size(); k++)
+            if (vale[k]) partida[k] = *estaLimpia(c.copias[cop[k]]);
+    }
+    void pintarDirecta(const Cuadro& c, const Copia& q, const std::vector<u32>& dib, const std::vector<int>& de, int k, int sonda) {
+        const Limpia l = partida[size_t(k)];
+        const int w = q.origen.x1 - q.origen.x0, h = q.origen.y1 - q.origen.y0;
+        TexCopia& t = destino(q.destino, w, h, formatoCopia(modoCopia(q)));
+        t.version = ++versionCopia, t.usada = c.numero;
+        directa.fbo = t.fbo, directa.color = t.tex, directa.z = 0, directa.w = w, directa.h = h, directa.y0 = taller.y0, directa.s = 1;
+        directa.ox = q.origen.x0, directa.oy = q.origen.y0 - taller.y0, directa.pf = q.pf;
+        memcpy(directa.c, l.c, sizeof l.c), directa.borraC = true, directa.borraZ = false;
+        abrir(directa);
+        cronos.hasta(T_PASE, abrioPase);
+        for (size_t i = 0; i < dib.size(); i++)
+            if (de[i] == k) dibujar(c, c.dibujos[dib[i]], directa, sonda);
+        if (n) n->directas++;
+        // La franja sigue como estaba; el borrado solo hace falta si pide otra cosa.
+        const Limpia pide{q.origen, {q.color[0], q.color[1], q.color[2], q.pf == 1 ? q.color[3] : 1.f}, q.pf == 1, q.borraZ, q.zBorrado};
+        if (!estaLimpia(q) || memcmp(pide.c, l.c, sizeof l.c) || (q.borraZ && (!l.conZ || l.z != q.zBorrado))) borrarFranja(q);
     }
 
     // ------------------------------------------------------- franja repetida --
@@ -988,10 +1136,15 @@ bool Pintor::iniciar(const char* carpeta) {
         if (g.hayReloj) glGenQueries(4, g.reloj);
     }
     g.prog.iniciar(carpeta);
+    ajustes = ajustesPedidos();
+    desdeVertice.buscar();
+    if (!desdeVertice.hay()) ajustes &= ~u32(AJ_BASE);
     static const char* ld[3] = {"no (se copia)", "EXT", "ARM"};
     registro("GPU %s | %s", glGetString(GL_RENDERER), glGetString(GL_VERSION));
     registro("lectura del destino: %s, reloj de GPU: %s, shaders en hilo: %s, alineación UBO %u, bloque máx. %d", ld[lecturaDst],
              g.hayReloj ? "sí" : "no", g.prog.asincrono ? "sí" : "no", alineaUbo, mb);
+    registro("envío de dibujos: rango de vértices %s, sin reenlazar %s, menos pases %s (BIZNAGA_DIBUJO=%u)", ajustes & AJ_RANGO ? "sí" : "no", ajustes & AJ_BASE ? "sí" : "no",
+             ajustes & AJ_PASES ? "sí" : "no", ajustes);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     g.olvidarEstado();
     g.listo = glGetError() == GL_NO_ERROR;
@@ -1020,6 +1173,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     cuenta = {};
     g.n = &cuenta;
     g.ej = ejecucion;
+    g.ajustes = ajustes;
     if (g.ej) g.ej->empezar(c.dibujos.size(), c.copias.size());
     auto suerteCopia = [&](u32 i, Suerte q) {
         if (g.ej) g.ej->copia[i] |= q;
@@ -1030,6 +1184,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     // Los shaders que faltan se piden de una vez, antes de dibujar.
     for (const ClaveTev& k : c.claves) g.prog.pedir(k, false);
 
+    cronos.hasta(T_PREPARAR);
     // Datos del cuadro: el juego de búferes que la GPU soltó hace más tiempo.
     g.turno = (g.turno + 1) % Gl::kJuegos;
     Gl::Juego& j = g.juego[g.turno];
@@ -1066,6 +1221,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
         cuenta.bytesSubidos += u32(tam[i]);
     }
 
+    cronos.hasta(T_SUBIR);
     bool midiendo = false;
     if (g.hayReloj) {
         GLint corte = 0;
@@ -1093,19 +1249,34 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     const float pedida = modoSonda == SO_MEDIA ? .5f : std::clamp(escalaPedida, .25f, 1.f);
     if (g.escena.borraC && g.escena.borraZ) g.escena.s = pedida;
 
+    cronos.hasta(T_FIN);
     const PlanCuadro p = planificar(c);
     const bool saltaTaller = g.tallerIntacto(c, p);
+    cronos.hasta(T_PLAN);
     cuenta.taller = p.dibujosTaller;
     cuenta.copiasOmitidas = p.omitidas;
     if (!saltaTaller) g.tallerDst.clear();
     int pfVisto = g.escena.pf;
     bool conHud = false;
     static const bool hudNitido = opcion("BIZNAGA_HUD_NITIDO", 1);
+    const bool menosPases = ajustes & Pintor::AJ_PASES;
+    std::vector<u32> cop;    // copias que siguen al último paso de la franja
+    std::vector<int> de;     // en cuál se pinta cada dibujo suyo
+    std::vector<char> vale;  // cuáles se pintan directamente
+    size_t pasoFranja = 0;
     for (size_t i = 0; i < p.pasos.size(); i++) {
         const Paso& s = p.pasos[i];
+        // Aplazado: los borrados de varias copias seguidas van en un solo pase.
+        if (!g.esperan.empty() && (s.tipo != Paso::COPIA || c.copias[s.copia].origen.y0 < kEscenaAlto || g.chocaConBorrados(c.copias[s.copia]))) g.soltarBorrados(), cronos.hasta(T_COPIA);
         if (s.tipo == Paso::COPIA) {
             const Copia& q = c.copias[s.copia];
             const bool franja = q.origen.y0 >= kEscenaAlto;
+            if (franja && !saltaTaller && i > pasoFranja && i - pasoFranja <= vale.size() && vale[i - pasoFranja - 1]) {
+                g.pintarDirecta(c, q, p.pasos[pasoFranja].dibujos, de, int(i - pasoFranja - 1), modoSonda);
+                suerteCopia(s.copia, SU_HECHO);
+                g.tallerDst.emplace_back(q.destino, g.copias[q.destino].version);
+                continue;
+            }
             if (franja && saltaTaller) {
                 cuenta.copiasOmitidas++;
                 suerteCopia(s.copia, SU_FRANJA_IGUAL);
@@ -1137,7 +1308,9 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
                 suerteCopia(s.copia, SU_HECHO);
                 if (franja) g.tallerDst.emplace_back(q.destino, g.copias[q.destino].version);
             } else suerteCopia(s.copia, s.omitida ? SU_SOBRA : SU_SONDA);
-            g.borrar(q);
+            if (franja && menosPases) g.borrarFranja(q);
+            else g.borrar(q);
+            cronos.hasta(T_COPIA);
             continue;
         }
         Superficie* sup = s.tipo == Paso::TALLER ? &g.taller : &g.escena;
@@ -1145,6 +1318,20 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
             if (g.ej)
                 for (u32 i : s.dibujos) g.ej->dibujo[i] |= SU_FRANJA_IGUAL;
             continue;
+        }
+        const bool enFranja = s.tipo == Paso::TALLER;
+        if (enFranja) {
+            vale.clear(), de.clear();
+            if (menosPases) {
+                cop.clear(), pasoFranja = i;
+                for (size_t j2 = i + 1; j2 < p.pasos.size() && p.pasos[j2].tipo == Paso::COPIA && c.copias[p.pasos[j2].copia].origen.y0 >= kEscenaAlto; j2++) cop.push_back(p.pasos[j2].copia);
+                g.repartir(c, s.dibujos, cop, de, vale);
+                for (size_t k = 0; k < cop.size(); k++)
+                    if (p.pasos[i + 1 + k].omitida && vale[k]) {  // nadie la lee: por el camino de siempre
+                        vale[k] = 0;
+                        for (int& x : de) x = x == int(k) ? -1 : x;
+                    }
+            }
         }
         const bool corta = int(i) == p.pasoHud && hudNitido && g.escena.s < .999f;
         for (u32 k = 0; k < s.dibujos.size(); k++) {
@@ -1167,13 +1354,16 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
                 sup = &g.nativa;
                 conHud = true;
             }
+            if (enFranja && !de.empty() && de[k] >= 0) continue;  // va en su textura
             const Dibujo& d = c.dibujos[s.dibujos[k]];
             if (sup == &g.escena && (d.gl.pf == 1) != (pfVisto == 1)) pfVisto = d.gl.pf;
             g.pedirFormato(*sup, d.gl.pf);
             g.abrir(*sup);
+            cronos.hasta(T_PASE, g.abrioPase);
             g.dibujar(c, d, *sup, modoSonda);
         }
     }
+    g.soltarBorrados();
     // Cambios de formato que el juego pidió y no hicieron falta.
     int cambios = 0, ant = -1;
     for (const Dibujo& d : c.dibujos) {
@@ -1196,6 +1386,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     glColorMask(1, 1, 1, 1), glDepthMask(GL_TRUE);
     glActiveTexture(GL_TEXTURE0);
     g.olvidarEstado();
+    cronos.hasta(T_FIN);
     g.n = nullptr, g.ej = nullptr;
 }
 
@@ -1231,6 +1422,7 @@ void Pintor::olvidar() {
         s->c[0] = s->c[1] = s->c[2] = 0, s->c[3] = 1;
     }
     g.hTaller = 0;
+    g.limpias.clear(), g.esperan.clear();
     g.tallerDst.clear();
     g.hayTras = false, g.anchoVivo = kEfbAncho;
 }

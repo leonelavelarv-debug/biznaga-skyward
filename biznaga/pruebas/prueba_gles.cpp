@@ -7,6 +7,7 @@
 #include <string>
 
 #include "contexto.h"
+#include "../src/banco.h"
 #include "gxe.h"
 #include "../src/efectos.h"
 using namespace prueba;
@@ -1110,6 +1111,160 @@ static void cuadrosAtrasados() {
     }
 }
 
+// Las formas de mandar los dibujos a GL (Pintor::Ajuste) no cambian ni un píxel: cuadros al
+// azar que pintan en la franja, copian, borran y leen lo copiado, con cada combinación.
+static void leerCopia(u32 dir, std::vector<u8>& px) {
+    int w = 0, h = 0;
+    const GLuint t = pintor().texturaCopia(dir, &w, &h);
+    if (!t) return;
+    GLuint f;
+    glGenFramebuffers(1, &f), glBindFramebuffer(GL_FRAMEBUFFER, f);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
+    const size_t a = px.size();
+    px.resize(a + size_t(w) * size_t(h) * 4 + 8);
+    memcpy(&px[a], &w, 4), memcpy(&px[a + 4], &h, 4);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, &px[a + 8]);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0), glDeleteFramebuffers(1, &f);
+}
+// Con `exacto`, una textura cae siempre texel a píxel: sin interpolar, la posición en la que
+// se pinta no puede cambiar ni un redondeo.
+static void cuadroFranja(std::mt19937& r, bool caotico, bool exacto) {
+    auto al = [&](int n) { return int(r() % u32(n)); };
+    auto estado = [&](int pf) {
+        bp(0x43, u32(pf));
+        const bool mezcla = al(3) == 0;
+        bp(0x41, 0x18 | (mezcla ? 1u | u32(al(8)) << 5 | u32(al(8)) << 8 : 0) | (al(8) == 0 ? 1u << 11 : 0));
+        bp(0x40, al(3) == 0 ? 1u | u32(caotico ? al(8) : 7) << 1 | u32(al(2)) << 4 : 0);
+        bp(0x42, al(9) == 0 ? 0x100u | u32(al(256)) : 0);
+    };
+    auto pinta = [&](float x, float y, float w, float h) {
+        if (al(2)) uvSi(), tex(0, 0x40000 + u32(al(12)) * 0x4000, 32, 32, 6, exacto ? 0 : 1 << 4 | 4 << 5), exacto ? quadUv(x, y, w, h, r() | 0x40, 0, 0) : quadUv(x, y, w, h, r() | 0x40);
+        else xf(0x1018, {0, 0}), xf(0x103F, {0}), cp(0x60, 0), bp(0x00, 1 << 4), bp(0x28, 7 << 7), bp(0xC0, tevC({15, 15, 15, 10})), bp(0xC1, tevA({7, 7, 7, 5})), quad(x, y, w, h, r(), -float(al(100)) / 100);
+    };
+    base();
+    int pf = caotico ? al(2) : al(5) == 0;
+    vista(0, 456, 640, 72), recorte(0, 456, 640, 72), orto(640, 72);
+    const int grupos = 6 + al(6);
+    u32 dir = 0;
+    for (int g = 0; g < grupos; g++) {
+        // Todos en el mismo trozo, o cada uno en el suyo y las copias seguidas.
+        const bool mismo = al(2);
+        const int n = 1 + al(5), lado = 8 << al(3);
+        std::vector<int> px;
+        if (caotico && al(4) == 0) pf = al(2);
+        auto copia = [&](int x) {
+            const u32 fmt = al(4) ? 6u : (const u32[]){4, 5, 0, 3, 1}[al(5)];
+            const bool filtro = al(15) == 0;
+            if (caotico && al(3) == 0) colorBorrado(r(), r() & 0xFFFFFF);
+            else if (!caotico) colorBorrado(0x000000FF);
+            bp(0x41, 0x18), bp(0x40, al(6) ? 0x10 : 0), bp(0x43, u32(pf));
+            bp(0x53, filtro ? 8 | 8 << 6 | 10 << 12 | 12 << 18 : 21 << 12 | 22 << 18), bp(0x54, filtro ? 10 | 8 << 6 | 8 << 12 : 21);
+            copiaTex(x, 456, lado, lado, 0x40000 + (caotico ? u32(al(12)) : dir++ % 12) * 0x4000, fmt, al(8) != 0, al(12) == 0);
+        };
+        for (int i = 0; i < n; i++) {
+            const int x = mismo ? 0 : i * lado;
+            const int dib = 1 + al(3);
+            for (int k = 0; k < dib; k++) {
+                estado(pf);
+                if (caotico && al(10) == 0) pinta(float(al(200)), float(al(40)), float(al(100) + 1), float(al(30) + 1));
+                else if (al(2)) pinta(float(x), 0, float(lado), float(lado));
+                else recorte(x, 456, lado, lado), pinta(float(x - al(5)), float(-al(5)), float(lado + al(9)), float(lado + al(9))), recorte(0, 456, 640, 72);
+            }
+            mismo ? copia(x) : px.push_back(x);
+        }
+        for (int x : px) copia(x);
+        if (al(4) == 0) {  // la escena lee lo que hay hasta ahora
+            estado(pf), vista(0, 0, 640, 456), recorte(0, 0, 640, 456), orto(640, 456);
+            pinta(float(al(600)), float(al(400)), 40, 40);
+            if (caotico && al(3) == 0) recorte(0, 0, 640, 528), pinta(float(al(600)), 440, 40, 30);
+            if (al(3) == 0) copiaTex(al(100), al(100), 32, 32, 0x40000 + u32(al(12)) * 0x4000, 6, al(2));
+            vista(0, 456, 640, 72), recorte(0, 456, 640, 72), orto(640, 72);
+        }
+    }
+    bp(0x53, 21 << 12 | 22 << 18), bp(0x54, 21), bp(0x43, u32(pf)), bp(0x40, 0), bp(0x41, 0x18), bp(0x42, 0);
+    vista(0, 0, 640, 456), recorte(0, 0, 640, 456), orto(640, 456), uvSi();
+    for (int i = 0; i < 12; i++) tex(0, 0x40000 + u32(i) * 0x4000, 32, 32, 6), quadUv(float(i % 4) * 150, float(i / 4) * 140, 130, 130);
+    copiaXfb();
+}
+static void mismaImagen(int casos, bool exacto) {
+    printf("formas de mandar los dibujos: %d partidas al azar, %s\n", casos, exacto ? "sin interpolar (iguales byte a byte)" : "con texturas estiradas");
+    const u32 antes = pintor().ajustes;
+    u32 directas = 0, pases[2] = {}, distintos = 0, bytes = 0;
+    int peor = 0;
+    pintor().escala(1);
+    for (int caso = 0; caso < casos; caso++) {
+        std::vector<u8> ref;
+        for (u32 aj : {0u, u32(Pintor::AJ_RANGO), u32(Pintor::AJ_BASE), u32(Pintor::AJ_PASES), u32(Pintor::AJ_TODO)}) {
+            pintor().ajustes = aj;
+            limpiar();
+            std::vector<u8> v;
+            for (int c = 0; c < 4; c++) {
+                // El segundo y el tercero, iguales: ahí actúa la franja repetida.
+                std::mt19937 r(u32(caso * 16 + (c == 2 ? 1 : c)));
+                cuadroFranja(r, caso % 3 == 2, exacto);
+                auto im = cuadroListo();
+                v.insert(v.end(), im.px.begin(), im.px.end());
+                for (u32 k = 0; k < 12; k++) leerCopia(0x40000 + k * 0x4000, v);
+                if (aj == Pintor::AJ_PASES) directas += pintor().cuenta.directas, pases[1] += pintor().cuenta.pases;
+                if (!aj) pases[0] += pintor().cuenta.pases;
+            }
+            if (!aj) ref = std::move(v);
+            else if (v != ref) {
+                int mas = v.size() == ref.size() ? 0 : 255;
+                for (size_t i = 0; i < v.size() && mas < 255; i++)
+                    if (v[i] != ref[i]) mas = std::max(mas, abs(v[i] - ref[i])), bytes++;
+                peor = std::max(peor, mas);
+                if (distintos++ < 5) printf("  partida %d, ajuste %u: hasta %d de diferencia\n", caso, aj, mas);
+            }
+        }
+    }
+    printf("  %u copias pintadas directamente; pases %u -> %u; %u distintas (%u bytes, hasta %d)\n", directas, pases[0], pases[1], distintos, bytes, peor);
+    VER(!glGetError(), "error de GL");
+    // Interpolar en otra posición de pantalla redondea distinto: un par de niveles como mucho.
+    VER(exacto ? !distintos : peor <= 4, "%u partidas distintas, hasta %d", distintos, peor);
+    VER(directas > u32(casos) * 4, "casi ninguna copia fue directa: la prueba no prueba nada");
+    pintor().ajustes = antes;
+}
+
+// BIZNAGA_BANCO=1: medir no deja nada cambiado en GL ni en la imagen.
+static void bancoNoEstorba() {
+    puts("medir el hilo de dibujo no cambia la imagen");
+    const u32 antes = pintor().ajustes;
+    auto uno = [&](int c) {
+        std::mt19937 r(u32(c % 5) + 900);
+        base();
+        for (int i = 0; i < 320; i++) bp(0x42, i & 1 ? 0x100 : 0), quad(float(i % 64) * 10, float(i / 64) * 10, 8, 8, r());
+        cuadroFranja(r, false, true);
+        return cuadroListo();
+    };
+    limpiar();
+    std::vector<Imagen2> ref;
+    for (int c = 0; c < 10; c++) ref.push_back(uno(c));
+    setenv("BIZNAGA_BANCO", "1", 1), setenv("TUNA_GAMEDIR", "/tmp", 1);
+    banco.iniciar();
+    VER(banco.activo && !glGetError(), "el ensayo del driver dejó un error");
+    limpiar();
+    int mal = 0;
+    for (int c = 0; c < 260; c++) {
+        std::mt19937 r(u32(c % 5) + 900);
+        base();
+        for (int i = 0; i < 320; i++) bp(0x42, i & 1 ? 0x100 : 0), quad(float(i % 64) * 10, float(i / 64) * 10, 8, 8, r());
+        cuadroFranja(r, false, true);
+        tuna_gx_flush();
+        auto q = cola.tomar();
+        banco.antesDePintar(*q);
+        pintor().pintar(q);
+        banco.despuesDePintar(*q, pintor().cuenta);
+        Imagen2 im;
+        pintor().leer(im.px, im.w, im.h);
+        if (c >= 5) mal += im.px != ref[size_t(5 + c % 5)].px;
+    }
+    banco.informe();
+    banco.activo = false, cronos.mide = false, unsetenv("BIZNAGA_BANCO");
+    VER(!mal && !glGetError(), "%d cuadros distintos", mal);
+    pintor().ajustes = antes;
+}
+
 int main(int argc, char** argv) {
     setenv("BIZNAGA_SHADERS_ESPERA", "1", 1);
     setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -1117,6 +1272,7 @@ int main(int argc, char** argv) {
     tuna_gx_set_memory(ram.data(), u32(ram.size()), nullptr, 0);
     tuna_gx_init();
     if (!pintor().iniciar(getenv("CACHE"))) return puts("no arrancó"), 1;
+    if (getenv("SOLO_AJUSTES")) return mismaImagen(atoi(getenv("SOLO_AJUSTES")), true), mismaImagen(atoi(getenv("SOLO_AJUSTES")), false), bancoNoEstorba(), pintor().cerrar(), fallos ? 1 : 0;
     orientacion();
     texturasGx();
     alfaYNiebla();
@@ -1146,6 +1302,8 @@ int main(int argc, char** argv) {
     esperasDeGpu();
     for (float e : {1.f, .9f}) profundidadEnAlfa(e);
     videoThp();
+    mismaImagen(60, true), mismaImagen(60, false);
+    bancoNoEstorba();
     const int casos = argc > 1 ? atoi(argv[1]) : 480;
     tevAzar(casos);
     puts("lo mismo, redondeando a media precisión como la Mali");

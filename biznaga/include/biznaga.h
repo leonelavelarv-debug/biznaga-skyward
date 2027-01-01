@@ -20,6 +20,7 @@ typedef struct BiznagaCuenta {
     uint32_t mallasFijas, mallasNuevas;
     uint32_t sinPrograma;      // dibujos saltados: su shader aún se compila
     uint32_t bytesSubidos;
+    uint32_t directas;         // copias pintadas de una vez en su textura
 } BiznagaCuenta;
 void biznaga_cuenta(BiznagaCuenta* out);
 

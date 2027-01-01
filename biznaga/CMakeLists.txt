@@ -19,7 +19,7 @@ if(NOT BIZNAGA_GLES OR NOT BIZNAGA_EGL)
 endif()
 
 add_library(biznaga STATIC src/tev.cpp src/grabador.cpp src/texturas.cpp src/fifo.cpp src/efectos.cpp src/plan.cpp src/volcado.cpp src/pintor.cpp src/thp.cpp src/perfil.cpp src/salto.cpp src/cordura.cpp src/mapa.cpp
-            src/glitch.cpp src/glitch_traza.cpp src/glitch_paquete.cpp src/glitch_gl.cpp)
+            src/glitch.cpp src/glitch_traza.cpp src/glitch_paquete.cpp src/glitch_gl.cpp src/banco.cpp)
 target_include_directories(biznaga PUBLIC include PRIVATE src)
 if(BIZNAGA_GLES_INCLUDE)
   target_include_directories(biznaga SYSTEM PUBLIC "${BIZNAGA_GLES_INCLUDE}")

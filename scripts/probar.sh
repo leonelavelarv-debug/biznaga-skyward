@@ -10,5 +10,5 @@ cmake --build "$B" --target prueba_gles costo -j "$(nproc)"
 export EGL_PLATFORM="${EGL_PLATFORM:-surfaceless}"
 "$B/prueba_gles" 480
 echo "-- otra vez, sin lectura directa del framebuffer"
-BIZNAGA_LEER_DST=0 "$B/prueba_gles" 120 | tail -1
+LP_NUM_THREADS=0 BIZNAGA_LEER_DST=0 "$B/prueba_gles" 120 | tail -1
 "$B/costo" | tail -2

@@ -6,7 +6,10 @@ lo demás es lo mismo: gráficos, sonido, mando, escenas y cámara.
 
 **Estado: se juega.** Con Pitaya 0.2.3, unos 25 minutos en la consola con combates, diálogos, menús y cámara libre,
 sin errores en el registro. Iba entre 18 y 32 pasos por segundo, 27 de mediana, de los 30 del juego. No está comparado
-con «Biznaga Switch» en la misma escena. La 0.3.0 quita rodeos que gastaban una parte del tiempo del juego; falta medirla.
+con «Biznaga Switch» en la misma escena. La 0.3.0 quita rodeos que gastaban una parte del tiempo del juego.
+
+Con la 0.3.0 el juego llega a sus 30 pasos por segundo en las zonas probadas, pero la pantalla se queda en 15 imágenes:
+ahora el límite es el hilo que dibuja. De eso va [DIBUJO.md](DIBUJO.md).
 
 ## Qué cambia
 

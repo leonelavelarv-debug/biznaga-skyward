@@ -62,6 +62,15 @@ public:
     u32 sinSoltar = 0;
     // Diagnóstico: dónde apuntar qué pasó con cada orden; nullptr no apunta nada.
     Ejecucion* ejecucion = nullptr;
+    // Cómo se mandan los dibujos a GL. La imagen es la misma con todos.
+    enum Ajuste : u32 {
+        AJ_RANGO = 1,  // decir qué vértices usa cada dibujo
+        AJ_BASE = 2,   // no volver a enlazar el búfer de vértices por dibujo
+        AJ_PASES = 4,  // mapas de luz directos en su textura, y borrados juntos
+        AJ_TODO = 7,
+    };
+    u32 ajustes = 0;
+    static u32 ajustesPedidos() { return u32(opcion("BIZNAGA_DIBUJO", AJ_RANGO | AJ_PASES)) & AJ_TODO; }
     // Para pruebas: sustituye a glClientWaitSync.
     u32 (*esperarGpu)(void* valla, u64 ns) = nullptr;
     // Lee la escena (pruebas y capturas): RGBA8, fila 0 arriba.
