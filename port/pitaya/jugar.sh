@@ -12,5 +12,6 @@ copia() {  # nombre: a uno temporal, y solo si entero
 copia UserData || { echo "no pude copiar la partida (¿tarjeta llena?)" > ERROR.txt; exit 1; }
 copia env.txt; copia cache
 rm -f ERROR.txt
-export PITAYA_CUENTA="${PITAYA_CUENTA:-1}"   # al salir, qué funciones del motor se usan más
+# BIZNAGA_PITAYA_CUENTA=1 en env.txt: en el registro, en qué se va el tiempo del juego (gasta un poco).
+! grep -qs "^BIZNAGA_PITAYA_CUENTA=1" env.txt || export PITAYA_CUENTA=1
 BIZNAGA_PORTSDIR="$PORTS" BIZNAGA_GAMEDIR="$AQUI" exec bash "$AQUI/lanzador.sh"

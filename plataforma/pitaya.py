@@ -6,7 +6,8 @@
   pitaya.py revisar simbolos.txt
 
 «ajustes» escribe las funciones que tienen dueño fuera del código traducido: las nativas del runtime y
-las que Biznaga desvía al enlazar. Pitaya las llama a través del motor. Con simbolos.txt de una compilación
+las que Biznaga desvía al enlazar. Pitaya las llama a través del motor («fuera»), salvo las de DIRECTAS, que
+casi no hacen nada y se llaman miles de veces por cuadro: esas van a una rutina de rt/wiicompiled.S. Con simbolos.txt de una compilación
 anterior se descartan las nativas que están en las fuentes pero no se enlazan; si sobra o falta alguna,
 el juego lo dice al arrancar («[pitaya] AVISO»).
 """
@@ -17,6 +18,16 @@ import sys
 
 NATIVA = re.compile(r'(?:PPC_NATIVE_OVERRIDE(?:_VOID)?\(\s*|REGISTER_NATIVE_(?:FUNCTION(?:_AS)?|WRAPPER_AS|REPLACEMENT_AS)\(\s*0x)'
                     r'([0-9A-Fa-f]{8})\s*,\s*(\w+)')
+# Nativa del runtime -> rutina de Pitaya que hace lo mismo sin salir al motor.
+DIRECTAS = {
+    'OS__DisableInterrupts_801a65ac': 'pit_m_cortar',
+    'OS__EnableInterrupts_801a65c0': 'pit_m_permitir',
+    'OS__RestoreInterrupts_801a65d4': 'pit_m_reponer',
+    'LCQueueLength_HLE_801a197c': 'pit_m_cero',
+    'LCQueueWait_HLE_801a1988': 'pit_m_nada',
+    'PPCSync_8012e59c': 'pit_m_nada',
+    'Cache_Maintenance_Stub': 'pit_m_nada',
+}
 COMENTARIO = re.compile(r'/\*.*?\*/|//[^\n]*|^[ \t]*#[ \t]*define[^\n]*', re.S | re.M)
 
 
@@ -49,10 +60,16 @@ def ajustes(a):
         f.write('# Hecho por plataforma/pitaya.py. Funciones que Pitaya llama a través del motor.\n')
         for d in desvios:
             f.write('fuera %08X  # desvío de Biznaga\n' % d)
+        directas = 0
         for d, n in sorted(nativas.items()):
-            if d not in desvios:
+            if d in desvios:
+                continue
+            if n in DIRECTAS and not a.sin_directas:
+                directas += 1
+                f.write('directa %08X %s  # %s\n' % (d, DIRECTAS[n], n))
+            else:
                 f.write('fuera %08X  # %s\n' % (d, n))
-    print('a través del motor: %d nativas y %d desvíos%s' % (len(nativas), len(desvios), '; %d de las fuentes no se enlazan' % sin_enlazar if nombres is not None else ''))
+    print('a través del motor: %d nativas y %d desvíos; %d sin salir%s' % (len([d for d in nativas if d not in desvios]) - directas, len(desvios), directas, '; %d de las fuentes no se enlazan' % sin_enlazar if nombres is not None else ''))
 
 
 def listas(a):
@@ -94,6 +111,7 @@ def main():
     x.add_argument('--encima', nargs='*', default=[], metavar='ARCHIVO=RUTA')
     x.add_argument('--simbolos')
     x.add_argument('--fuera', nargs='*', default=[], metavar='DIR')
+    x.add_argument('--sin-directas', action='store_true', help='todas las nativas por el motor, para comparar')
     x.add_argument('-o', required=True)
     s.add_parser('listas').add_argument('fuente')
     s.add_parser('revisar').add_argument('simbolos')

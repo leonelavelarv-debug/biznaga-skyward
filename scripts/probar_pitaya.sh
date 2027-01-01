@@ -12,12 +12,12 @@ python3 - "$W" "$I" "$T/pre/main_rels.dol" <<'P'
 import os,struct,sys
 W,i,dol=sys.argv[1:]; R='%s/runtime-%s/src/hle'%(W,i); G='%s/generated-%s/build_shards'%(W,i)
 t={'audio/ax_effects.cpp':'','os/tuna_ss_%s.cpp'%i:'PPC_NATIVE_OVERRIDE_VOID(80004010, Vieja, (), ());','os/tuna_rel_%s.inc'%i:'','input/pad.cpp':'','gx_tuna/gx_tuna.cpp':'',
-   'os/os_x.cpp':'PPC_NATIVE_OVERRIDE(8000400C, Enlazada, uint32_t, (), ());\n// PPC_NATIVE_OVERRIDE(80004014, Comentada, x, (), ());\nPPC_NATIVE_OVERRIDE(80004018, SinEnlazar, x, (), ());',
+   'os/os_x.cpp':'PPC_NATIVE_OVERRIDE(8000400C, Enlazada, uint32_t, (), ());\n// PPC_NATIVE_OVERRIDE(80004014, Comentada, x, (), ());\nPPC_NATIVE_OVERRIDE(80004018, SinEnlazar, x, (), ());\nPPC_NATIVE_OVERRIDE(8000401C, OS__DisableInterrupts_801a65ac, int32_t, (), ());',
    'gx/gx.cpp':'PPC_NATIVE_OVERRIDE(80004014, Enlazada, x, (), ());'}
 for f,s in t.items(): os.makedirs(os.path.dirname(R+'/'+f),exist_ok=True); open(R+'/'+f,'w').write(s+'\n')
 os.makedirs(G); open(G+'/shards.cmake','w').write('set(MKW_BASE_COMMON_SHARDS\n)\n')
-os.makedirs('%s/projects/%s'%(W,i)); open('%s/projects/%s/MAP.txt'%(W,i),'w').write('# x\n80004000 inicio\n80004008 fn_80004008\n8000400c a\n80004010 b\n80004014 c\n80004018 d\n')
-c=[0x48000009,0x4E800020]+[0x4E800020]*5
+os.makedirs('%s/projects/%s'%(W,i)); open('%s/projects/%s/MAP.txt'%(W,i),'w').write('# x\n80004000 inicio\n80004008 fn_80004008\n8000400c a\n80004010 b\n80004014 c\n80004018 d\n8000401c e\n')
+c=[0x48000009,0x4E800020]+[0x4E800020]*6
 h=bytearray(0x100); struct.pack_into('>I',h,0,0x100); struct.pack_into('>I',h,0x48,0x80004000); struct.pack_into('>I',h,0x90,4*len(c)); struct.pack_into('>I',h,0xE0,0x80004000)
 open(dol,'wb').write(bytes(h)+struct.pack('>%dI'%len(c),*c))
 P
@@ -29,7 +29,7 @@ if '--pad' in a: open(a[a.index('--pad')+1],'w').write('')
 P
 done
 echo "drawBefore__3d2dFv = .text:0x80004008; // type:function" > "$B/config/SOUE01/symbols.txt"
-printf '1000 Enlazada\n2000 _Z5Nuevav\n' > "$B-switch/salida-switch/simbolos.txt"
+printf '1000 Enlazada\n1800 OS__DisableInterrupts_801a65ac\n2000 _Z5Nuevav\n' > "$B-switch/salida-switch/simbolos.txt"
 cat > "$T/bin/docker" <<'D'
 #!/bin/bash
 echo "docker $*" >> "$DOCKER_LOG"
@@ -51,8 +51,9 @@ touch "$T/vol/biznaga-switch-soue01"
 bash "$X/scripts/construir_pitaya.sh" SOUE01 > "$T/sal" 2>&1 && bien "compila hasta el final" || { fallo "construir_pitaya.sh"; tail -15 "$T/sal"; exit 1; }
 A="$X/salida-pitaya/pitaya/ajustes.txt"
 [ "$(grep -o '^fuera [0-9A-F]*' "$A" | sort | tr '\n' ' ')" = "fuera 80004008 fuera 8000400C fuera 80004010 " ] && bien "pasan por el motor el desvío y las nativas enlazadas; ni comentadas, ni sin enlazar, ni las de Aurora" || { fallo "ajustes:"; cat "$A"; }
+grep -q "^directa 8000401C pit_m_cortar" "$A" && bien "las interrupciones no salen al motor" || fallo "directas"
 grep -q "Nueva" "$A" && bien "lee la versión nueva de lo que se monta encima" || fallo "leyó la vieja"
-[ -s "$T/visto/juego.o" ] && [ -f "$T/visto/rt/puente.S" ] && [ -f "$T/visto/src/ppc.hpp" ] && bien "el contenedor recibe el código traducido y lo que lo rodea" || fallo "falta algo en /pitaya"
+[ -s "$T/visto/juego.o" ] && [ -f "$T/visto/rt/puente.S" ] && [ -f "$T/visto/rt/wiicompiled.S" ] && [ -f "$T/visto/rt/macros.inc" ] && [ -f "$T/visto/src/ppc.hpp" ] && bien "el contenedor recibe el código traducido y lo que lo rodea" || fallo "falta algo en /pitaya"
 grep -q "e PITDIR=/pitaya " "$T/log" && grep -q -- "-e CAL= " "$T/log" && grep -q "D_MATRIZ=00000000" "$T/log" && grep -q "biznaga-switch-soue01:/build" "$T/log" && bien "usa el volumen de la rama de los controles, sin las funciones juntas" || fallo "opciones: $(grep -o 'PITDIR=[^ ]*' "$T/log")"
 grep -q "2 funciones de Pitaya.*1 siguen siendo de WiiCompiled" "$T/sal" && bien "cuenta lo que queda de WiiCompiled" || fallo "revisar"
 [ "$(grep -c 'pit_w_lista(sDl.active)' "$X"/salida-pitaya/montaje-*/gx_tuna.cpp)" = 2 ] && bien "la cola se aparta al grabar listas" || fallo "listas"

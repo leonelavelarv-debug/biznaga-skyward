@@ -182,7 +182,7 @@ if(TARGET SDL2::SDL2 OR TARGET PkgConfig::BIZNAGA_SDL2)
       endif()
       enable_language(ASM)
       add_library(biznaga_pitaya OBJECT "${BIZNAGA_PITAYA}/rt/wiicompiled.cpp" "${BIZNAGA_PITAYA}/rt/interprete.cpp" "${BIZNAGA_PITAYA}/src/ppc.cpp"
-                  "${BIZNAGA_PITAYA}/rt/puente.S" "${BIZNAGA_PITAYA}/rt/cola.S")
+                  "${BIZNAGA_PITAYA}/rt/puente.S" "${BIZNAGA_PITAYA}/rt/wiicompiled.S" "${BIZNAGA_PITAYA}/rt/cola.S")
       target_include_directories(biznaga_pitaya PRIVATE "${CMAKE_SOURCE_DIR}/include")
       target_compile_features(biznaga_pitaya PRIVATE cxx_std_20)
       target_compile_options(biznaga_pitaya PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-O2;-ffp-contract=off>")

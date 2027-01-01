@@ -19,7 +19,7 @@ case "$QUE" in
   *) falla "no conozco '$QUE'; solo borrar" ;;
 esac
 command -v docker >/dev/null || falla "falta Docker Desktop con integración WSL"
-[ -f "$PITAYA/rt/wiicompiled.cpp" ] || falla "no encuentro Pitaya 0.2 en $PITAYA: git -C \"$PITAYA\" pull"
+[ -f "$PITAYA/rt/wiicompiled.S" ] || falla "no encuentro Pitaya 0.3 en $PITAYA: git -C \"$PITAYA\" pull"
 [ -f "$ORIGEN/config/$JUEGO/symbols.txt" ] || falla "no encuentro $ORIGEN/config/$JUEGO/symbols.txt"
 ESTABLE="biznaga-soue01-aarch64"; EXP="biznaga-switch-soue01"
 if ! docker volume inspect "$EXP" >/dev/null 2>&1; then

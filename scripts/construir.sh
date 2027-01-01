@@ -45,7 +45,7 @@ RT="runtime-$ID"; GEN="generated-$ID"; GX="$WS/$RT/tuna_gx"
 aviso "camino $CAMINO ($RT)"
 if [ -n "$PITAYA" ]; then
   [ "$CAMINO" = completo ] || falla "Pitaya necesita el runtime propio de $JUEGO: bash scripts/preparar.sh $JUEGO"
-  [ -f "$PITAYA/rt/wiicompiled.cpp" ] || falla "no encuentro Pitaya 0.2 o posterior en $PITAYA"
+  [ -f "$PITAYA/rt/wiicompiled.S" ] || falla "no encuentro Pitaya 0.3 o posterior en $PITAYA"
   DOL="$PRE/main_rels.dol"; [ -f "$DOL" ] || DOL="$WS/Assets/skyward/$JUEGO/main_rels.dol"
   [ -f "$DOL" ] || falla "no encuentro main_rels.dol en $PRE"
 fi

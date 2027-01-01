@@ -4,9 +4,9 @@ Rama `experimental/pitaya`, sobre `experimental/switch-controls-camera` (control
 [Pitaya](https://github.com/leonelavelarv-debug/pitaya) traduce el juego de PowerPC a ARM64 sin pasar por C++. Todo
 lo demás es lo mismo: gráficos, sonido, mando, escenas y cámara.
 
-**Estado: con Pitaya 0.2.0 compiló y arrancó en la consola, y se cerró al iniciar los gráficos; la 0.2.1 corrige esa
-causa y falta probarla.** En el banco de Pitaya ese código corre 1,36
-veces más rápido que el actual; en el juego habrá que medirlo.
+**Estado: se juega.** Con Pitaya 0.2.3, unos 25 minutos en la consola con combates, diálogos, menús y cámara libre,
+sin errores en el registro. Iba entre 18 y 32 pasos por segundo, 27 de mediana, de los 30 del juego. No está comparado
+con «Biznaga Switch» en la misma escena. La 0.3.0 quita rodeos que gastaban una parte del tiempo del juego; falta medirla.
 
 ## Qué cambia
 
@@ -36,10 +36,11 @@ Después de jugar: `... desplegar_pitaya.ps1 -Registro`. Para quitarlo: `-Quitar
 
 ## Qué mirar en el registro
 
-- `[pitaya] 0.2.1: N funciones; M pasan por el motor; faltan 0`. Si faltan, las nombra: esas corren la versión del
+- `[pitaya] 0.3.0: N funciones; M pasan por el motor; faltan 0`. Si faltan, las nombra: esas corren la versión del
   juego en vez de la nativa y pueden ser la causa de un fallo.
 - `[pitaya] ERROR`: la función que falló, del juego o del motor, sus registros y la cadena de llamadas.
-- `[pitaya] salidas hacia el motor`: al cerrar, cuáles se usan más. Cada salida cuesta; son las siguientes a mejorar.
+- Con `BIZNAGA_PITAYA_CUENTA=1` en `env.txt` de `biznagaskyward-pitaya`: `[pitaya] salidas hacia el motor`, cuáles se
+  usan más. Gasta un poco, así que para comparar velocidad va sin esa línea.
 
 ## Pruebas en la PC
 
