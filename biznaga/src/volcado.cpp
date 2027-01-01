@@ -42,7 +42,7 @@ void volcar(const Cuadro& c, FILE* f) {
         }
         const Dibujo& d = c.dibujos[o.i];
         // Las mallas 3D seguidas con el mismo estado se cuentan juntas.
-        if (a && !d.orto && a->clave == d.clave && a->gl == d.gl && !memcmp(a->vp, d.vp, sizeof d.vp) && !memcmp(&a->recorte, &d.recorte, sizeof(Rect))) {
+        if (a && !d.orto && !d.lote && !a->lote && a->clave == d.clave && a->gl == d.gl && !memcmp(a->vp, d.vp, sizeof d.vp) && !memcmp(&a->recorte, &d.recorte, sizeof(Rect))) {
             iguales++;
             continue;
         }
@@ -50,6 +50,7 @@ void volcar(const Cuadro& c, FILE* f) {
         a = &d;
         const ClaveTev& k = c.claves[d.clave];
         const EstadoGl& g = d.gl;
+        if (d.lote) fprintf(f, "L%u: %u dibujos unidos%s\n", o.i, d.lote, d.instancias > 1 ? " (la misma malla)" : "");
         fprintf(f, "D%u %s tri %u toca (%d,%d)-(%d,%d) vp %.0f,%.0f,%.0f,%.0f pf %d mezcla %d %d/%d%s masc %d z %d%d%d cara %d alfa %d:%d%s\n", o.i, d.orto ? "2D" : "3D",
                 d.idxCuenta / 3, d.toca.x0, d.toca.y0, d.toca.x1, d.toca.y1, double(d.vp[0]), double(d.vp[1]), double(d.vp[2]), double(d.vp[3]), g.pf, g.mezcla, g.src, g.dst,
                 g.resta ? " resta" : "", g.mascara, g.zPrueba, g.zFunc, g.zEscribe, g.cara, g.dstAlfa, g.dstAlfaValor, g.logica ? " OR" : "");

@@ -2,6 +2,7 @@
 
 #include "glitch.h"
 #include "banco.h"
+#include "lotes.h"
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -533,6 +534,7 @@ struct Gl {
         glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(m.idx.size() * 2), m.idx.data(), GL_STATIC_DRAW);
         if (n) n->bytesSubidos += u32(m.vtx.size() + m.idx.size() * 2);
         m.vbo = b[0], m.ibo = b[1];
+        if (m.numVtx <= Malla::kChica) return;  // la lee el hilo que une dibujos
         std::vector<u8>().swap(m.vtx);
         std::vector<u16>().swap(m.idx);
     }
@@ -685,7 +687,7 @@ struct Gl {
             e.ubo[i] = pos;
         };
         if (e.uboBuf != ub) memset(e.ubo, 255, sizeof e.ubo), e.uboBuf = ub;
-        bloque(0, d.geo, u32(disposicion(c, d.clave)) * 16);
+        bloque(0, d.geo, d.lote ? kBytesLote : u32(disposicion(c, d.clave)) * 16);
         bloque(1, d.pix, sizeof(BloquePix));
         bloque(2, d.luz, sizeof(BloqueLuz));
         cronos.hasta(T_CONSTANTES);
@@ -711,11 +713,12 @@ struct Gl {
         const void* donde = reinterpret_cast<const void*>(uintptr_t(idx) * 2);
         // Sin el rango, el driver recorre los índices para saber qué vértices usan.
         const GLuint ultimo = GLuint(std::max<u32>(d.vtxCuenta, 1) - 1);
-        if (ajustes & Pintor::AJ_RANGO) base ? desdeVertice.rango(pr, 0, ultimo, GLsizei(cuenta), GL_UNSIGNED_SHORT, donde, base) : glDrawRangeElements(pr, 0, ultimo, GLsizei(cuenta), GL_UNSIGNED_SHORT, donde);
+        if (d.instancias > 1) glDrawElementsInstanced(pr, GLsizei(cuenta), GL_UNSIGNED_SHORT, donde, GLsizei(d.instancias));
+        else if (ajustes & Pintor::AJ_RANGO) base ? desdeVertice.rango(pr, 0, ultimo, GLsizei(cuenta), GL_UNSIGNED_SHORT, donde, base) : glDrawRangeElements(pr, 0, ultimo, GLsizei(cuenta), GL_UNSIGNED_SHORT, donde);
         else base ? desdeVertice.dibujar(pr, GLsizei(cuenta), GL_UNSIGNED_SHORT, donde, base) : glDrawElements(pr, GLsizei(cuenta), GL_UNSIGNED_SHORT, donde);
         cronos.hasta(abrioPase ? T_PRIMERO : d.malla ? T_MALLA : T_SUELTO);
         abrioPase = false;
-        if (n) n->dibujos++, n->triangulos += cuenta / 3;
+        if (n) n->dibujos++, n->triangulos += cuenta / 3 * d.instancias;
         suerte(c, d, SU_HECHO);
         if (sonda) suerte(c, d, SU_SONDA);
     }
@@ -1139,12 +1142,13 @@ bool Pintor::iniciar(const char* carpeta) {
     ajustes = ajustesPedidos();
     desdeVertice.buscar();
     if (!desdeVertice.hay()) ajustes &= ~u32(AJ_BASE);
+    unirActivo = ajustes & AJ_UNIR;
     static const char* ld[3] = {"no (se copia)", "EXT", "ARM"};
     registro("GPU %s | %s", glGetString(GL_RENDERER), glGetString(GL_VERSION));
     registro("lectura del destino: %s, reloj de GPU: %s, shaders en hilo: %s, alineación UBO %u, bloque máx. %d", ld[lecturaDst],
              g.hayReloj ? "sí" : "no", g.prog.asincrono ? "sí" : "no", alineaUbo, mb);
-    registro("envío de dibujos: rango de vértices %s, sin reenlazar %s, menos pases %s (BIZNAGA_DIBUJO=%u)", ajustes & AJ_RANGO ? "sí" : "no", ajustes & AJ_BASE ? "sí" : "no",
-             ajustes & AJ_PASES ? "sí" : "no", ajustes);
+    registro("envío de dibujos: rango de vértices %s, sin reenlazar %s, menos pases %s, unir %s (BIZNAGA_DIBUJO=%u)", ajustes & AJ_RANGO ? "sí" : "no", ajustes & AJ_BASE ? "sí" : "no",
+             ajustes & AJ_PASES ? "sí" : "no", ajustes & AJ_UNIR ? "sí" : "no", ajustes);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     g.olvidarEstado();
     g.listo = glGetError() == GL_NO_ERROR;
@@ -1156,6 +1160,35 @@ void Pintor::shaders(u32& listos, u32& esperan, u32& preparados) {
     listos = u32(g.prog.listo.size());
     esperan = u32(g.prog.cola.size() + g.prog.atraso.size());
     preparados = g.prog.preparados;
+}
+
+// Compila los shaders de lote que pidió el otro hilo y avisa de los que ya están.
+static void atenderLotes() {
+    static std::vector<ClaveTev> espera;
+    {
+        std::lock_guard<std::mutex> l(lotes.c);
+        espera.insert(espera.end(), lotes.pedidos.begin(), lotes.pedidos.end());
+        lotes.pedidos.clear();
+    }
+    static const bool ya = opcion("BIZNAGA_SHADERS_ESPERA", 0);
+    for (size_t i = 0; i < espera.size();) {
+        const ClaveTev& k = espera[i];
+        const u64 h = huella(&k, sizeof k);
+        GLuint p = g.prog.pedir(k, ya);
+        if (!p) {
+            std::lock_guard<std::mutex> l(g.prog.c);
+            p = g.prog.listo[h];  // FALLO o aún en cola
+        }
+        if (!p) {
+            i++;
+            continue;
+        }
+        {
+            std::lock_guard<std::mutex> l(lotes.c);
+            lotes.estado[h] = p == Programas::FALLO ? Lotes::FALLO : Lotes::LISTO;
+        }
+        espera[i] = espera.back(), espera.pop_back();
+    }
 }
 
 void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
@@ -1183,6 +1216,8 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     g.progCache.assign(c.claves.size(), 0);
     // Los shaders que faltan se piden de una vez, antes de dibujar.
     for (const ClaveTev& k : c.claves) g.prog.pedir(k, false);
+    atenderLotes();
+    cuenta.unidos = c.unidos;
 
     cronos.hasta(T_PREPARAR);
     // Datos del cuadro: el juego de búferes que la GPU soltó hace más tiempo.
@@ -1205,7 +1240,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     for (int i = 0; i < 3; i++) {
         const GLenum b = i == 2 ? GL_UNIFORM_BUFFER : GL_ARRAY_BUFFER;
         glBindBuffer(b, j.b[i]);
-        const size_t pide = tam[i] + 8192;
+        const size_t pide = tam[i] + kBytesLote + 256;
         // Sin saber si la GPU terminó, un almacén nuevo: el viejo lo conserva el driver
         // hasta que ella acabe con él.
         if (j.cap[i] < pide) j.cap[i] = pide + pide / 2, glBufferData(b, GLsizeiptr(j.cap[i]), nullptr, GL_DYNAMIC_DRAW);
@@ -1413,6 +1448,7 @@ void Pintor::olvidarProgramas() {
     for (auto& [h, p] : g.prog.listo)
         if (p && p != Programas::FALLO) glDeleteProgram(p);
     g.prog.listo.clear();
+    lotes.olvidar();
 }
 void Pintor::olvidar() {
     for (auto& [k, t] : g.copias) g.soltarTex(t);

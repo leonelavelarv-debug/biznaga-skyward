@@ -1,5 +1,7 @@
 #include "banco.h"
 
+#include "lotes.h"
+
 #include <EGL/egl.h>
 #include <GLES3/gl32.h>
 #include <string.h>
@@ -249,23 +251,27 @@ Parecidos parecidos(const Cuadro& c, const PlanCuadro& p) {
     return r;
 }
 
-static constexpr u32 kAjuste[] = {0, Pintor::AJ_RANGO, Pintor::AJ_BASE, Pintor::AJ_PASES, Pintor::AJ_TODO};
+static constexpr u32 kAjuste[] = {0, Pintor::AJ_TODO & ~u32(Pintor::AJ_UNIR), Pintor::AJ_TODO};
 
 void Banco::iniciar() {
     activo = opcion("BIZNAGA_BANCO", 0) != 0;
     if (!activo) return;
-    registro("[banco] midiendo el driver: la pantalla tarda unos segundos en seguir");
-    bancoDriver();
+    if (opcion("BIZNAGA_BANCO", 0) > 1) {
+        registro("[banco] midiendo el driver: la pantalla tarda unos segundos en seguir");
+        bancoDriver();
+    }
     usoHilo(usr0, sis0);
 }
 void Banco::antesDePintar(const Cuadro& c) {
     if (!activo) return;
     if (++enTurno > 20) enTurno = 1, ajuste = (ajuste + 1) % kTurnos;
     pintor().ajustes = desdeVertice.hay() ? kAjuste[ajuste] : kAjuste[ajuste] & ~u32(Pintor::AJ_BASE);
+    unirActivo = kAjuste[ajuste] & Pintor::AJ_UNIR;  // se nota unos cuadros después
     cronos.mide = false;
-    if (c.numero % 8 == 0) {
+    // Por vistos y no por número: con el salto de dibujo solo llegan los pares o los impares.
+    if (++vistos % 8 == 0) {
         cronos.empezar();
-        if (c.numero % 64 == 0) {
+        if (vistos % 64 == 0) {
             const Parecidos q = parecidos(c, planificar(c));
             for (size_t i = 0; i < sizeof q / 4; i++) reinterpret_cast<u32*>(&p)[i] += reinterpret_cast<const u32*>(&q)[i];
             nParecidos++;
@@ -281,16 +287,17 @@ void Banco::antesDePintar(const Cuadro& c) {
     }
     cpu0 = msCpuHilo();
 }
-void Banco::despuesDePintar(const Cuadro&, const BiznagaCuenta& q) {
+void Banco::despuesDePintar(const Cuadro& c, const BiznagaCuenta& q) {
     if (!activo) return;
     const double ms = msCpuHilo() - cpu0;
     // Los primeros de cada turno aún cargan con el anterior, y los cronometrados gastan de más.
-    if (enTurno > 3 && !cronos.mide && q.dibujos > 300) suma[ajuste].ms += ms, suma[ajuste].dibujos += q.dibujos, suma[ajuste].n++;
+    const bool suyo = c.conLotes == bool(kAjuste[ajuste] & Pintor::AJ_UNIR);
+    if (enTurno > 3 && suyo && !cronos.mide && q.dibujos + q.unidos > 300) suma[ajuste].ms += ms, suma[ajuste].dibujos += q.dibujos + q.unidos, suma[ajuste].n++;
     cronos.mide = false;
 }
 void Banco::informe() {
     if (!activo) return;
-    static const char* n[kTurnos] = {"como antes", "rango", "sin reenlazar", "menos pases", "todo"};
+    static const char* n[kTurnos] = {"como antes", "sin unir", "todo"};
     std::string l;
     char b[200];
     for (int i = 0; i < kTurnos; i++) {

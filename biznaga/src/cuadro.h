@@ -43,6 +43,9 @@ struct Malla {
     std::vector<u8> vtx;
     std::vector<u16> idx;
     u32 numVtx = 0, numIdx = 0;
+    // Las pequeñas guardan su copia en memoria para poder unirlas con otras (lotes.h). Nadie la
+    // toca después de crearla: la leen dos hilos.
+    static constexpr u32 kChica = 128;
     // Hilo de dibujo
     u32 vbo = 0, ibo = 0;
     // Diagnóstico (glitch.h): de qué contenido salió, y si trae un vértice no finito.
@@ -99,6 +102,7 @@ struct Dibujo {
     u8 texUsadas = 0;
     u8 orto = 0;
     u8 primitiva = 0;                 // 0 triángulos, 1 líneas, 2 puntos
+    u32 lote = 0, instancias = 1;     // dibujos unidos (lotes.h): cuántos, y si es repitiendo la malla
 };
 
 struct Copia {
@@ -130,6 +134,8 @@ struct Cuadro {
     u32 copiasTex = 0;
     bool tieneXfb = false;
     u32 mallasFijas = 0, mallasNuevas = 0;
+    u32 unidos = 0;          // dibujos ahorrados al unirlos
+    bool conLotes = false;
     // Interpretar los comandos: en total, y de eso lo que hizo el hilo del juego.
     long long nsGx = 0, nsGxJuego = 0;
     void limpiar();

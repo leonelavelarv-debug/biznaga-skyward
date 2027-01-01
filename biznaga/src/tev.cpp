@@ -309,7 +309,7 @@ Disposicion disponer(const ClaveTev& k) {
 }
 
 // ----------------------------------------------------------------- vértices --
-std::string fuenteVertices(const ClaveTev& k) {
+static std::string verticesSuelto(const ClaveTev& k) {
     const Disposicion d = disponer(k);
     Texto o;
     o("#version 320 es\nprecision highp float;\nprecision highp int;\n");
@@ -581,13 +581,13 @@ std::string pruebaAlfa(int fn, const char* ref) {
 }
 }  // namespace
 
-std::string fuentePixeles(const ClaveTev& k) {
+static std::string pixelesSuelto(const ClaveTev& k) {
     const Plan p = planear(k);
     Generador G{k, {}, {}, {}};
     Texto& o = G.o;
     o("#version 320 es\n");
-    if (k.logicaOr && lecturaDst == LD_EXT) o("#extension GL_EXT_shader_framebuffer_fetch : require\n");
-    if (k.logicaOr && lecturaDst == LD_ARM) o("#extension GL_ARM_shader_framebuffer_fetch : require\n");
+    if ((k.logicaOr & 1) && lecturaDst == LD_EXT) o("#extension GL_EXT_shader_framebuffer_fetch : require\n");
+    if ((k.logicaOr & 1) && lecturaDst == LD_ARM) o("#extension GL_ARM_shader_framebuffer_fetch : require\n");
     if (!k.zTex && k.alfaPrueba == 0x3F) o("layout(early_fragment_tests) in;\n");
     o("precision mediump float;\nprecision mediump int;\nprecision mediump sampler2D;\n");
     o("layout(std140, binding = 1) uniform Pix {\n"
@@ -599,7 +599,7 @@ std::string fuentePixeles(const ClaveTev& k) {
         if (k.canCtrl[c] || k.canCtrl[2 + c]) o("in vec4 v_clr%d;\n", c);
     for (int i = 0; i < k.generadores; i++)
         if (k.gen[i]) o("in highp %s v_uv%d;\n", k.proyectada >> i & 1 ? "vec3" : "vec2", i);
-    if (k.logicaOr && lecturaDst == LD_EXT) o("inout vec4 o_c;\n");
+    if ((k.logicaOr & 1) && lecturaDst == LD_EXT) o("inout vec4 o_c;\n");
     else o("out vec4 o_c;\n");
     // Las entradas A, B y C del TEV son los 8 bits bajos del registro.
     o("vec3 env3(highp vec3 x) { return x - floor(x * 0.99609375 + 0.00195) * 1.00392157; }\n"
@@ -777,11 +777,63 @@ std::string fuentePixeles(const ClaveTev& k) {
         }
         o("  col = mix(col, nieblaColor.rgb, nb);\n");
     }
-    if (k.logicaOr && lecturaDst != LD_NADA) {
+    if ((k.logicaOr & 1) && lecturaDst != LD_NADA) {
         const char* dst = lecturaDst == LD_EXT ? "o_c.rgb" : "gl_LastFragColorARM.rgb";
         o("  col = vec3(uvec3(col * 255.0 + 0.5) | uvec3(%s * 255.0 + 0.5)) * 0.00392157;\n", dst);
     }
     o("  o_c = vec4(col, alf);\n}\n");
     return o.s;
+}
+// -------------------------------------------------------------------- lotes --
+// Se parte del shader normal y se cambia de dónde salen las constantes: las mismas cuentas
+// en el mismo orden dan los mismos números.
+namespace {
+void cambiar(std::string& s, const std::string& a, const std::string& b, size_t desde = 0) {
+    for (size_t p = desde; (p = s.find(a, p)) != std::string::npos; p += b.size()) s.replace(p, a.size(), b);
+}
+std::string nombrePix(int r) { return r < 4 ? f("reg[%d]", r) : f("k[%d]", r - 4); }
+int variables(const ClaveTev& k) {
+    int n = 0;
+    for (int c = 0; c < 2; c++) n += k.canCtrl[c] || k.canCtrl[2 + c];
+    for (int i = 0; i < k.generadores; i++) n += k.gen[i] != 0;
+    return n;
+}
+}  // namespace
+u32 registrosLote(const ClaveTev& k) {
+    const std::string s = pixelesSuelto(k);
+    u32 m = 0;
+    for (int r = 0; r < 8; r++)
+        if (s.find(nombrePix(r)) != std::string::npos) m |= 1u << r;
+    return m;
+}
+bool loteable(const ClaveTev& k) {
+    if (k.paleta || k.tmi || (k.logicaOr & 1)) return false;
+    return variables(k) + __builtin_popcount(registrosLote(k)) <= 15;  // lo mínimo que da GLES 3
+}
+std::string fuenteVertices(const ClaveTev& k) {
+    if (!k.lote()) return verticesSuelto(k);
+    const int total = disponer(k).total;
+    const u32 regs = registrosLote(k);
+    std::string s = verticesSuelto(k);
+    const std::string decl = f("uniform Geo { vec4 g[%d]; };\n", total);
+    const size_t p = s.find(decl), fin = p + decl.size();
+    cambiar(s, "g[", "g[base + ", fin);
+    std::string extra = "int base;\n", cuerpo = f("void main() {\n  base = (int(a_pos.w) + gl_InstanceID) * %d;\n", total + __builtin_popcount(regs));
+    int n = total;
+    for (int r = 0; r < 8; r++)
+        if (regs >> r & 1) extra += f("flat out mediump vec4 v_pix%d;\n", r), cuerpo += f("  v_pix%d = g[base + %d];\n", r, n++);
+    cambiar(s, "void main() {\n", cuerpo);
+    s.replace(p, decl.size(), "uniform Geo { vec4 g[1024]; };\n" + extra);
+    return s;
+}
+std::string fuentePixeles(const ClaveTev& k) {
+    std::string s = pixelesSuelto(k);
+    if (!k.lote()) return s;
+    std::string decl;
+    for (int r = 0; r < 8; r++)
+        if (s.find(nombrePix(r)) != std::string::npos) cambiar(s, nombrePix(r), f("v_pix%d", r)), decl += f("flat in mediump vec4 v_pix%d;\n", r);
+    const std::string aqui = "layout(std140, binding = 1)";
+    s.insert(s.find(aqui), decl);
+    return s;
 }
 }  // namespace bz

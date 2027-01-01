@@ -702,9 +702,9 @@ int tuna_host_run(volatile int* done) {
             const float p95 = lapsos.empty() ? 0 : lapsos[lapsos.size() * 95 / 100];
             registro("%.1f fps (juego %.1f/s) | escala %.0f %% | dibujo %.1f ms, swap %.1f, peor %.0f, p95 entre cuadros %.0f | GPU %.1f ms a %d MHz | GX %.1f ms (el juego espera %.1f)",
                      nuevos / dt, double(g - grab0) / dt, double(pintor().escala()) * 100, sPinta / n, sSwap / n, sPeor, double(p95), nGpu ? sGpu / nGpu : -1.0, mhzGpu(), sGx / n, double(esperaGx.exchange(0)) * 1e-6 / n);
-            registro("por cuadro: %.0f dibujos, %.0f triángulos, %.1f pases, %.1f copias (%.1f evitadas), formatos %.1f (%.1f evitados), mallas %.0f fijas y %.1f nuevas, %.0f KiB, sin shader %.1f, directas %.1f",
+            registro("por cuadro: %.0f dibujos, %.0f triángulos, %.1f pases, %.1f copias (%.1f evitadas), formatos %.1f (%.1f evitados), mallas %.0f fijas y %.1f nuevas, %.0f KiB, sin shader %.1f, directas %.1f, unidos %.0f",
                      acum.dibujos / n, acum.triangulos / n, acum.pases / n, acum.copias / n, acum.copiasOmitidas / n, acum.formatosHechos / n, acum.formatosEvitados / n,
-                     acum.mallasFijas / n, acum.mallasNuevas / n, acum.bytesSubidos / n / 1024, acum.sinPrograma / n, acum.directas / n);
+                     acum.mallasFijas / n, acum.mallasNuevas / n, acum.bytesSubidos / n / 1024, acum.sinPrograma / n, acum.directas / n, acum.unidos / n);
             const auto msEspera = [&](std::atomic<long long>& ns) { return double(ns.exchange(0)) * 1e-6 / n; };
             const double eTurno = msEspera(esperaTurno), eLeer = msEspera(esperaLeer), eComp = msEspera(esperaCompactar);
             registro("GX por cuadro: %.1f ms en su hilo y %.1f en el del juego | el juego espera al hilo %.1f, lee %.1f, recoloca %.1f | sin imagen %.1f | %u medidas de GPU, %u esperas fallidas",

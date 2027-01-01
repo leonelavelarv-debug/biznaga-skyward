@@ -43,6 +43,10 @@ struct ClaveTev {
     u16 gen[8] = {};        // XF 0x40+n (12 bits) | normaliza << 15
 
     bool operator==(const ClaveTev& o) const { return !memcmp(this, &o, sizeof *this); }
+    // Variante para dibujos unidos (lotes.h). Va en un bit libre: así la clave mide lo mismo y
+    // los shaders ya guardados siguen valiendo.
+    bool lote() const { return logicaOr & 2; }
+    void marcarLote() { logicaOr |= 2; }
 };
 static_assert(sizeof(ClaveTev) % 4 == 0, "sin relleno");
 
@@ -89,6 +93,11 @@ extern LecturaDst lecturaDst;
 // Pruebas: redondea a fp16 tras cada paso. Mesa calcula "mediump" en 32 bits;
 // así se ve en la PC el error que tendrá la Mali.
 extern bool emularFp16;
+
+// Lotes: ¿esta clave admite la variante?, y qué registros (bits 0-3) y constantes (4-7) del
+// bloque Pix lee su shader de píxeles: esos viajan en la ranura de cada dibujo.
+bool loteable(const ClaveTev& k);
+u32 registrosLote(const ClaveTev& k);
 
 std::string fuenteVertices(const ClaveTev& k);
 std::string fuentePixeles(const ClaveTev& k);

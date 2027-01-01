@@ -11,6 +11,7 @@
 
 #include "cuadro.h"
 #include "gx.h"
+#include "lotes.h"
 #include "mapa.h"
 #include "texturas.h"
 
@@ -49,6 +50,7 @@ void Cuadro::limpiar() {
     copiasTex = mallasFijas = mallasNuevas = 0;
     tieneXfb = false;
     nsGx = nsGxJuego = 0;
+    unidos = 0, conLotes = false;
 }
 
 // --------------------------------------------------------------- entrega --
@@ -572,6 +574,8 @@ struct Mat34 { float m[3][4]; };
 struct Resuelto {
     ClaveTev clave;
     UsoTev uso;
+    u32 regsPix = 255;
+    u32 regs = 255;        // registros y constantes que lee el shader (registrosLote)
     u32 iClave = 0, pix = 0, luz = ~0u, geo = 0, ranuras = 1;
     bool pideLuz = false;
     EstadoGl gl;
@@ -623,6 +627,9 @@ u32 bloquePix() {
     // Solo lo que esta clave lee: los restos de otros dibujos impedirían
     // reconocer bloques iguales (y mapas de luz sin cambios).
     const ClaveTev& k = act.clave;
+    if (unirActivo.load(std::memory_order_relaxed))
+        for (int r = 0; r < 8; r++)
+            if (!(act.regs >> r & 1)) memset(r < 4 ? b.reg[r] : b.konst[r - 4], 0, 16);
     if (k.alfaPrueba != 0x3F) b.ref[0] = float(gx.bp[0xF3] & 255), b.ref[1] = float(gx.bp[0xF3] >> 8 & 255);
     if (k.zTex) b.ref[2] = float(gx.bp[0xF4] & 0xFFFFFF) / 16777215.f;
     if (k.niebla) {
@@ -717,7 +724,7 @@ float escalaDe(const Atributo& a) { return a.fmt >= 4 ? 1.f : std::ldexp(1.f, -i
 std::unordered_map<u64, u32> clavesCuadro;
 // Simplificar una clave cuesta varios microsegundos y se repite en casi todos
 // los dibujos: se guarda el resultado por clave sin simplificar.
-struct Simplificada { ClaveTev k; UsoTev uso; u64 h; };
+struct Simplificada { ClaveTev k; UsoTev uso; u64 h; u32 regs; };
 std::unordered_map<u64, Simplificada> simplificadas;
 
 void resolverGl() {
@@ -820,9 +827,10 @@ void resolverClave(const Lectura& L) {
         x.uso = simplificar(k);
         x.k = k;
         x.h = huella(&k, sizeof k);
+        x.regs = registrosLote(k);
         si = simplificadas.emplace(hk, x).first;
     }
-    act.uso = si->second.uso;
+    act.uso = si->second.uso, act.regs = si->second.regs;
     act.clave = si->second.k;
     const u64 h = si->second.h;
     auto [it, nuevo] = clavesCuadro.try_emplace(h, u32(cuadro->claves.size()));
@@ -1093,7 +1101,8 @@ void cerrarCorrida() {
     if (sucio & S_GL) resolverGl(), sucio |= S_CLAVE;
     if (sucio & (S_CLAVE | S_GEO)) resolverClave(L), sucio |= S_GEO | S_TEX;
     if (act.pideLuz && ((sucio & S_LUZ) || act.luz == ~0u)) act.luz = bloqueLuz(), sucio &= ~u32(S_LUZ);
-    if (sucio & (S_PIX | S_TEX)) act.pix = bloquePix();
+    // Otro shader puede leer registros que el bloque anterior dejó a cero.
+    if ((sucio & (S_PIX | S_TEX)) || act.regs != act.regsPix) act.pix = bloquePix(), act.regsPix = act.regs;
     if (sucio & S_TEX) resolverTex();
     if (sucio & S_GEO) resolverGeo(L);
     sucio &= S_LUZ;
@@ -1249,6 +1258,7 @@ void finDeCuadro() {
     if (cuadro->ops.empty()) return;
     cuadro->numero = numero;
     numero++;
+    if (!descartar && unirActivo.load(std::memory_order_relaxed)) unirDibujos(*cuadro);
     cortarTramo();  // antes de entregarlo: después ya es de otro hilo
     dibujosAntes += cuadro->dibujos.size();
     if (descartar) {

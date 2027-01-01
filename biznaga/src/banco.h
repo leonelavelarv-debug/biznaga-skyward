@@ -77,11 +77,12 @@ struct Banco {
     void despuesDePintar(const Cuadro& c, const BiznagaCuenta& q);
     void informe();
 private:
-    static constexpr int kTurnos = 5;
+    static constexpr int kTurnos = 3;
     int ajuste = 0, enTurno = 0;
     double cpu0 = 0;
     struct Suma { double ms = 0, dibujos = 0; u32 n = 0; } suma[kTurnos], total[kTurnos];
     Parecidos p;
+    u32 vistos = 0;
     u32 nParecidos = 0, maxDibujos = 0;
     long usr0 = 0, sis0 = 0;
 };

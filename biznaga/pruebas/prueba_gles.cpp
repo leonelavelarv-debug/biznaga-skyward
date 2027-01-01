@@ -8,6 +8,7 @@
 
 #include "contexto.h"
 #include "../src/banco.h"
+#include "../src/lotes.h"
 #include "gxe.h"
 #include "../src/efectos.h"
 using namespace prueba;
@@ -1226,6 +1227,126 @@ static void mismaImagen(int casos, bool exacto) {
     pintor().ajustes = antes;
 }
 
+// Escenas con cientos de dibujos repetidos (hierba, partículas, un minimapa) entre otros que
+// no se dejan unir. Unidos o no, la imagen es la misma.
+static void cuadroRepetido(std::mt19937& r) {
+    auto al = [&](int n) { return int(r() % u32(n)); };
+    auto fl = [&](float a, float b) { return a + (b - a) * float(r() % 1000) / 999; };
+    base();
+    for (int i = 0; i < 64 * 64 * 2; i++) ram[0x80000 + i] = u8(r());
+    // Mallas de varios tamaños: índices de 16 bits a un arreglo de posiciones.
+    std::vector<std::vector<std::vector<float>>> formas;
+    for (int m = 0; m < 6; m++) {
+        std::vector<std::vector<float>> q;
+        const int n = (const int[]){4, 12, 48, 60, 144, 240}[m];
+        for (int i = 0; i < n; i += 4) {
+            const float x = fl(-1, 1), y = fl(-1, 1), z = fl(-1, 1), w = fl(.2f, 1);
+            q.push_back({x, y, z}), q.push_back({x + w, y, z}), q.push_back({x + w, y + w, z}), q.push_back({x, y + w, z});
+        }
+        formas.push_back(q);
+    }
+    for (int i = 0; i < 2; i++) {  // dos luces
+        xff(0x600 + 16 * i, {0, 0, 0, 0, 1, 0, 0, 1, 0, .0f, fl(-5, 5), fl(-5, 5), fl(-5, 5), 0, 0, 1});
+        xf(0x603 + 16 * i, {u32(r()) | 0xFF});
+    }
+    const int tandas = 6 + al(8);
+    for (int t = 0; t < tandas; t++) {
+        const bool tres = al(4) != 0, luz = tres && al(3) == 0, conTex = al(2), mallas = al(2), variada = al(4) == 0;
+        const int pf = al(6) ? 1 : 0;
+        bp(0x43, u32(pf));
+        vista(0, 0, 640, 456), recorte(0, 0, 640, 456);
+        if (tres) persp(1, 1.4f, 1, 1000);
+        else orto(640, 456);
+        // Vértice: posición float, normal con luz, color, y textura a veces.
+        cp(0x50, 1u << 9 | (luz ? 1u << 11 : 0) | 1u << 13), cp(0x60, conTex);
+        cp(0x70, 1 | 4 << 1 | 4 << 10 | 1 << 13 | 5 << 14 | 1 << 21 | 4 << 22 | 1u << 30);
+        xf(0x103F, {u32(conTex)}), xf(0x1040, {5 << 7}), xf(0x1018, {60u << 6, 0}), identidad(60);
+        xf(0x100A, {0x202020FF, 0x202020FF, 0xFFFFFFFF, 0xFFFFFFFF});
+        const u32 canal = luz ? 1u | 2 | 3u << 2 | 2u << 7 | 1u << 9 | 1u << 10 : 1u;
+        xf(0x100E, {canal, 1, 1, 1});
+        // Dos etapas: textura o color por constante, y un registro sumado.
+        const int etapas = 1 + al(2);
+        bp(0x00, u32(conTex) | 1 << 4 | u32(etapas - 1) << 10);
+        bp(0x28, (conTex ? 0u | 0 << 3 | 1 << 6 | 0 << 7 : 7u | 0 << 7) | (7u | 0 << 7) << 12);
+        const u32 b = al(3) == 0 ? 14u : 10u;
+        bp(0xC0, tevC({15, conTex ? 8u : 12u, b, 15})), bp(0xC1, tevA({7, conTex ? 4u : 5u, al(2) ? 6u : 5u, 7}));
+        bp(0xC2, tevC({0, al(2) ? 2u : 4u, al(2) ? 14u : 10u, 15})), bp(0xC3, tevA({7, 7, 7, 0}));
+        bp(0xF6, 0x4 | 12u << 4 | 28u << 9 | u32(12 + al(4)) << 14 | 28u << 19);
+        const bool mezcla = al(2);
+        bp(0x41, 0x18 | (mezcla ? 1u | u32(4 + al(2)) << 8 | u32(1 + al(5)) << 5 : 0));
+        bp(0x40, tres ? 1u | 3 << 1 | u32(!mezcla) << 4 : 0);
+        const bool recorta = al(3) == 0;
+        bp(0xF3, recorta ? 0x260000u | 100 : 0x3F0000);
+        if (conTex) tex(0, 0x80000 + u32(al(2)) * 0x800, 32, 32, 4, 1 << 4 | 4 << 5);
+        const int veces = 1 + al(mallas ? 90 : 150), forma = mallas ? 2 + al(4) : al(2);
+        for (int i = 0; i < veces; i++) {
+            const float a = fl(0, 6.28f), s = tres ? fl(.3f, 1.5f) : fl(5, 30);
+            matriz(0, {s * cosf(a), -s * sinf(a), 0, tres ? fl(-8, 8) : fl(0, 640), s * sinf(a), s * cosf(a), 0, tres ? fl(-6, 6) : fl(0, 456), 0, 0, s, tres ? fl(-25, -8) : 0});
+            if (luz) xff(0x400, {cosf(a), -sinf(a), 0, sinf(a), cosf(a), 0, 0, 0, 1});
+            if (al(3) == 0) regTev(1, al(256), al(256), al(256), al(256));
+            if (al(3) == 0) regTev(al(4), al(256), al(256), al(256), al(256), true);
+            // Cambios a mitad de la tanda que obligan a cortarla.
+            if (recorta && al(12) == 0) bp(0xF3, 0x260000u | u32(al(200)));
+            if (luz && al(12) == 0) xf(0x603 + 16 * u32(al(2)), {u32(r()) | 0xFF});
+            if (al(25) == 0) bp(0xC2, tevC({0, al(2) ? 2u : 4u, al(2) ? 14u : 10u, 15}));
+            if (al(40) == 0) bp(0x42, al(2) ? 0x100u | 77 : 0);
+            if (al(30) == 0 && conTex) tex(0, 0x80000 + u32(al(2)) * 0x800, 32, 32, 4, 1 << 4 | 4 << 5);
+            const auto& f = formas[size_t(variada ? al(6) : forma)];
+            b8(0x80), b16(u16(f.size()));
+            u32 tono = 0x80FF40C0;
+            for (size_t v = 0; v < f.size(); v++) {
+                for (float x : f[v]) bf(x);
+                if (luz) bf(0), bf(.6f), bf(.8f);
+                b32(tono = tono * 1103515245u + 12345u);
+                if (conTex) bf(float(v % 4 == 1 || v % 4 == 2)), bf(float(v % 4 > 1));
+            }
+        }
+        bp(0x42, 0);
+        if (al(5) == 0) copiaTex(al(300), al(200), 64, 64, 0x90000, 6, al(2));
+    }
+    bp(0x43, 1), copiaXfb();
+}
+static void unirNoCambia(int casos) {
+    printf("unir dibujos repetidos: %d partidas al azar\n", casos);
+    const u32 antes = pintor().ajustes;
+    u32 sin = 0, con = 0, distintas = 0, unidos = 0, rep = 0;
+    int peor = 0;
+    for (int caso = 0; caso < casos; caso++) {
+        pintor().escala(caso & 1 ? .9f : 1.f);
+        std::vector<u8> ref;
+        for (u32 aj : {0u, u32(Pintor::AJ_UNIR), u32(Pintor::AJ_TODO)}) {
+            pintor().ajustes = aj, unirActivo = aj & Pintor::AJ_UNIR;
+            limpiar();
+            std::vector<u8> v;
+            for (int c = 0; c < 3; c++) {
+                // El mismo dos veces: la primera pide los shaders y la segunda ya une.
+                std::mt19937 r(u32(caso * 8 + c / 2));
+                cuadroRepetido(r);
+                auto im = cuadroListo();
+                v.insert(v.end(), im.px.begin(), im.px.end());
+                leerCopia(0x90000, v);
+                if (!aj) sin += pintor().cuenta.dibujos;
+                else if (aj == Pintor::AJ_UNIR) {
+                    con += pintor().cuenta.dibujos, unidos += pintor().cuenta.unidos;
+                    for (const Dibujo& d : ultimoCuadro->dibujos) rep += d.instancias > 1;
+                }
+            }
+            if (!aj) ref = std::move(v);
+            else if (v != ref) {
+                int mas = v.size() == ref.size() ? 0 : 255, nb = 0;
+                for (size_t i = 0; i < v.size() && i < ref.size(); i++) mas = std::max(mas, abs(v[i] - ref[i])), nb += v[i] != ref[i];
+                peor = std::max(peor, mas);
+                if (distintas++ < 6) printf("  partida %d, ajuste %u: %d bytes, hasta %d\n", caso, aj, nb, mas);
+            }
+        }
+    }
+    printf("  %u dibujos -> %u (%u unidos, %u mallas repetidas); %u distintas, hasta %d\n", sin, con, unidos, rep, distintas, peor);
+    VER(!distintas && !glGetError(), "%u partidas distintas", distintas);
+    VER(con * 2 < sin && rep > u32(casos), "casi no une: la prueba no prueba nada");
+    pintor().ajustes = antes, unirActivo = antes & Pintor::AJ_UNIR;
+    pintor().escala(1);
+}
+
 // BIZNAGA_BANCO=1: medir no deja nada cambiado en GL ni en la imagen.
 static void bancoNoEstorba() {
     puts("medir el hilo de dibujo no cambia la imagen");
@@ -1240,7 +1361,7 @@ static void bancoNoEstorba() {
     limpiar();
     std::vector<Imagen2> ref;
     for (int c = 0; c < 10; c++) ref.push_back(uno(c));
-    setenv("BIZNAGA_BANCO", "1", 1), setenv("TUNA_GAMEDIR", "/tmp", 1);
+    setenv("BIZNAGA_BANCO", "2", 1), setenv("TUNA_GAMEDIR", "/tmp", 1);
     banco.iniciar();
     VER(banco.activo && !glGetError(), "el ensayo del driver dejó un error");
     limpiar();
@@ -1262,6 +1383,7 @@ static void bancoNoEstorba() {
     banco.informe();
     banco.activo = false, cronos.mide = false, unsetenv("BIZNAGA_BANCO");
     VER(!mal && !glGetError(), "%d cuadros distintos", mal);
+    unirActivo = antes & Pintor::AJ_UNIR;
     pintor().ajustes = antes;
 }
 
@@ -1272,7 +1394,7 @@ int main(int argc, char** argv) {
     tuna_gx_set_memory(ram.data(), u32(ram.size()), nullptr, 0);
     tuna_gx_init();
     if (!pintor().iniciar(getenv("CACHE"))) return puts("no arrancó"), 1;
-    if (getenv("SOLO_AJUSTES")) return mismaImagen(atoi(getenv("SOLO_AJUSTES")), true), mismaImagen(atoi(getenv("SOLO_AJUSTES")), false), bancoNoEstorba(), pintor().cerrar(), fallos ? 1 : 0;
+    if (getenv("SOLO_AJUSTES")) return mismaImagen(atoi(getenv("SOLO_AJUSTES")), true), mismaImagen(atoi(getenv("SOLO_AJUSTES")), false), unirNoCambia(atoi(getenv("SOLO_AJUSTES"))), bancoNoEstorba(), pintor().cerrar(), fallos ? 1 : 0;
     orientacion();
     texturasGx();
     alfaYNiebla();
@@ -1303,6 +1425,7 @@ int main(int argc, char** argv) {
     for (float e : {1.f, .9f}) profundidadEnAlfa(e);
     videoThp();
     mismaImagen(60, true), mismaImagen(60, false);
+    unirNoCambia(40);
     bancoNoEstorba();
     const int casos = argc > 1 ? atoi(argv[1]) : 480;
     tevAzar(casos);

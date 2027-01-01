@@ -67,10 +67,11 @@ public:
         AJ_RANGO = 1,  // decir qué vértices usa cada dibujo
         AJ_BASE = 2,   // no volver a enlazar el búfer de vértices por dibujo
         AJ_PASES = 4,  // mapas de luz directos en su textura, y borrados juntos
-        AJ_TODO = 7,
+        AJ_UNIR = 8,   // juntar dibujos que solo cambian de matriz y color (lotes.h)
+        AJ_TODO = 15,
     };
     u32 ajustes = 0;
-    static u32 ajustesPedidos() { return u32(opcion("BIZNAGA_DIBUJO", AJ_RANGO | AJ_PASES)) & AJ_TODO; }
+    static u32 ajustesPedidos() { return u32(opcion("BIZNAGA_DIBUJO", AJ_TODO)) & AJ_TODO; }
     // Para pruebas: sustituye a glClientWaitSync.
     u32 (*esperarGpu)(void* valla, u64 ns) = nullptr;
     // Lee la escena (pruebas y capturas): RGBA8, fila 0 arriba.
