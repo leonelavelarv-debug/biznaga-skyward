@@ -69,8 +69,9 @@ Qué prueba y qué no:
 | Contexto por los rótulos del juego | Sí, con un marcador que los borra como el de verdad | Los rótulos llegan (registro del 31 dic, 14:56) |
 | Start y Select | Sí | Abren y cierran inventario y mapa (mismo registro). En una escena el juego no los deja |
 | Diálogos con A | Sí | Pedían Start antes de A (31 dic); corregido, sin confirmar |
-| Balancearse y saltar en enredaderas | Sí, el gesto sale; no se sabe si el juego lo acepta | No |
-| Equilibrio y zarandear en la cuerda floja | Sí, la postura y la sacudida salen; no se sabe si el juego las acepta ni el lado | No |
+| Balancearse y saltar en enredaderas | Sí | Sí, responden bien (1 ene) |
+| Equilibrio en la cuerda floja | Sí | Sí, responde bien y al lado correcto (1 ene) |
+| Zarandear la cuerda floja | Sí, la sacudida sale | Se usó; falta confirmar que tira lo que hay en la cuerda |
 | Escena con Fay parada en el Bosque de Farone (1 ene, 0:27) | No se reproduce aquí; causa sin conocer. Registro y salida con → probados con una escena de mentira | No |
 | Rastreo (↑) | Sí | Dejaba a Link sin andar, y al mover el stick se cerraba la rueda (video del 31 dic); corregido, sin confirmar |
 | Cámara: cuentas, paredes, transiciones | Sí | No |
