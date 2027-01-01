@@ -14,6 +14,7 @@
 #include "camara.h"
 #include "cordura.h"
 #include "escena.h"
+#include "giro.h"
 #include "marcador.h"
 #include "gx.h"
 #include "mapa.h"
@@ -164,6 +165,20 @@ extern "C" void DESVIO(BIZNAGA_ORDEN_DIR)(CpuContext* c) {
     REAL(BIZNAGA_ORDEN_DIR)(c);
     if (escena.orden(este, c->gpr[3])) avisarPor(c, este);
 }
+#ifdef BIZNAGA_SUELTA_DIR
+// Deja de mirar a quien miraba. A medio giro de una charla, no: nunca acabaría (giro.h).
+extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_SUELTA_DIR);
+extern "C" void DESVIO(BIZNAGA_SUELTA_DIR)(CpuContext* c) {
+    static const bool arreglo = opcion("BIZNAGA_GIRO", 1);
+    const u32 este = c->gpr[3];
+    if (arreglo && giroPendiente([](u32 d, u32 n) { return memoria.ver(d, n); }, este, BIZNAGA_EVENTOS)) {
+        static int dichos = 0;
+        if (dichos++ < 50) fprintf(stderr, "[escena] %08x gira sin ver a Link: sigue hasta acabar\n", este);
+        return;
+    }
+    REAL(BIZNAGA_SUELTA_DIR)(c);
+}
+#endif
 extern "C" void BiznagaSeguir() { escena.pide(stderr); }
 #else
 extern "C" void BiznagaSeguir() {}

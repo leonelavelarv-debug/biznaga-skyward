@@ -84,9 +84,12 @@ extern "C" void func_802CF550(CpuContext* c) {
 // ActorEventRelated: la orden sale de +40 y advanceNext() deja su marca en +44.
 extern "C" void func_8009CF10(CpuContext* c) { const u32 r = leeU(c->gpr[3] + 0x40); ensucia(c); c->gpr[3] = r; }
 extern "C" void func_8009D060(CpuContext* c) { ponU(c->gpr[3] + 0x44, leeU(c->gpr[3] + 0x44) + 1); ensucia(c); }
+// fn_80047780: deja de mirar a quien miraba.
+extern "C" void func_80047780(CpuContext* c) { ponU(c->gpr[3] + 0x608, 0); ensucia(c); }
 #else          // ---------------------------------------- la prueba
 extern "C" void func_8009CF10(CpuContext*);
 extern "C" void func_8009D060(CpuContext*);
+extern "C" void func_80047780(CpuContext*);
 extern "C" void BiznagaSeguir();
 extern "C" void func_8007EAD0(CpuContext*);
 extern "C" void func_802CF550(CpuContext*);
@@ -163,6 +166,31 @@ int main() {
         OK(!cuanto(0x746B746E, true)); OK(!cuanto(0x4D4F5645, false)); OK(!leeU(puerta + 0x44));
         ponU(0x81013C10 + 0x728, 0x80905000), ponU(0x81013C10 + 0x730, 0x80905000); for (int i = 0; i < 400; i++) { ponU(0x80901004, 16); OK(!marcador()->parada); }   // leyendo un texto no está parada
         ponU(0x81013C10 + 0x728, 0), ponU(0x81013C10 + 0x730, 0), ponU(ev + 0x184, 0); for (int i = 0; i < 400; i++) { ponU(0x80901004, 16); OK(!marcador()->parada); }  // ni jugando
+    }
+    // El giro del kikwi, con las reglas y los números de su código y del registro del 1 de enero (4:22):
+    // de Link (94,31°) a Fay (-86,2°), 10° por paso, y a más de 120° de Link (94,6° desde su cabeza) suelta lo que miraba.
+    {
+        const u32 ev = 0x80A00000, kikwi = 0x80A10000;
+        auto gira = [&](u32 estado, u32 modo, u32 marcas, float destino, double& rumbo) {
+            ponU(ev + 0x184, estado), ponU(kikwi + 0xA34, 1), ponU(kikwi + 0x608, modo), ponU(kikwi + 0x67C, marcas);
+            auto corto = [](double a) { return std::remainder(a, 360.); };
+            bool aVista = true; int pasos = 0;
+            auto avanza = [&] { if (leeU(kikwi + 0xA34) != 1) return; const double f = corto(destino - rumbo); pasos++; if (std::fabs(f) <= 1820 * 180 / 32768.) rumbo = destino, ponU(kikwi + 0xA34, 2); else rumbo += std::copysign(1820 * 180 / 32768., f); };
+            for (int i = 0; i < 60 && leeU(kikwi + 0xA34) == 1; i++) {
+                if (aVista && std::fabs(corto(94.6 - rumbo)) > 120.006) { aVista = false; avanza(); ctx.gpr[1] = kPila, ctx.gpr[3] = kikwi; func_80047780(&ctx); }
+                if (leeU(kikwi + 0x608)) avanza();
+            }
+            return pasos;
+        };
+        double r = 94.31; const bool puesto = !getenv("BIZNAGA_GIRO");
+        int n = gira(2, 6, 0xFF9F, -86.2f, r);
+        if (puesto) OK(n == 18 && leeU(kikwi + 0xA34) == 2 && leeU(kikwi + 0x608) == 6);
+        else printf("  sin el arreglo: %d pasos, mira a %.1f, estado %u\n", n, std::remainder(r, 360.), leeU(kikwi + 0xA34));
+        // Fuera de una escena, sin permiso de la escena o sin giro a medias, lo suelta como siempre.
+        r = 94.31, gira(0, 6, 0xFF9F, -86.2f, r); OK(!leeU(kikwi + 0x608)); r = 94.31, gira(7, 6, 0xFF9F, -86.2f, r); OK(!leeU(kikwi + 0x608));
+        r = 94.31, gira(2, 4, 0xFF9F, -86.2f, r); OK(!leeU(kikwi + 0x608)); r = 94.31, gira(2, 6, 0xFFFF, -86.2f, r); OK(!leeU(kikwi + 0x608));
+        ponU(ev + 0x184, 2), ponU(kikwi + 0xA34, 2), ponU(kikwi + 0x608, 6), ctx.gpr[1] = kPila, ctx.gpr[3] = kikwi; func_80047780(&ctx); OK(!leeU(kikwi + 0x608));
+        ponU(ev + 0x184, 0);
     }
     paso(); OK(nExec == 1 && !nCruza && !nAparta && !nPon);
     espera(20), paso(true); OK(nExec == 2);
