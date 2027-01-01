@@ -271,4 +271,4 @@ else
 fi
 python3 "$REPO/plataforma/ayuda/paginas.py" "$SALIDA/ayuda-mpls" || echo "sin láminas de ayuda (python3-pil y fonts-dejavu-core)"
 date
-aviso "listo: salida/biznagaskyward. En PowerShell: powershell -ExecutionPolicy Bypass -File scripts\\desplegar.ps1"
+[ -n "$PITAYA" ] || aviso "listo: salida/biznagaskyward. En PowerShell: powershell -ExecutionPolicy Bypass -File scripts\\desplegar.ps1"

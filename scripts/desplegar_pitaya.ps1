@@ -35,9 +35,9 @@ if ($Registro) {
   New-Item -ItemType Directory -Force $s | Out-Null
   Copy-Item "$dst\launcher.log" "$s\launcher.log" -Force
   Write-Host "Registro completo en $s\launcher.log`n"
-  Get-Content "$s\launcher.log" -Encoding UTF8 | Select-String -Pattern "pitaya|ERROR|FATAL|salida:" | Select-Object -First 70 | ForEach-Object { $_.Line }
+  Get-Content "$s\launcher.log" -Encoding UTF8 | Select-String -Pattern "\[pitaya\]|ERROR|FATAL|salida:" | Select-Object -First 70 | ForEach-Object { $_.Line }
   Write-Host "`n--- final ---"
-  Get-Content "$s\launcher.log" -Encoding UTF8 -Tail 25
+  Get-Content "$s\launcher.log" -Encoding UTF8 -Tail 12
   return
 }
 if (-not (Test-Path "$s\biznagaskyward")) { throw "Falta compilar. Antes: wsl bash scripts/construir_pitaya.sh SOUE01" }

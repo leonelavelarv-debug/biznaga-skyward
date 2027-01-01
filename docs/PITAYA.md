@@ -4,7 +4,8 @@ Rama `experimental/pitaya`, sobre `experimental/switch-controls-camera` (control
 [Pitaya](https://github.com/leonelavelarv-debug/pitaya) traduce el juego de PowerPC a ARM64 sin pasar por C++. Todo
 lo demás es lo mismo: gráficos, sonido, mando, escenas y cámara.
 
-**Estado: enlaza en las pruebas de la PC. En la consola no se ha probado.** En el banco de Pitaya ese código corre 1,36
+**Estado: con Pitaya 0.2.0 compiló y arrancó en la consola, y se cerró al iniciar los gráficos; la 0.2.1 corrige esa
+causa y falta probarla.** En el banco de Pitaya ese código corre 1,36
 veces más rápido que el actual; en el juego habrá que medirlo.
 
 ## Qué cambia
@@ -35,9 +36,9 @@ Después de jugar: `... desplegar_pitaya.ps1 -Registro`. Para quitarlo: `-Quitar
 
 ## Qué mirar en el registro
 
-- `[pitaya] 0.2.0: N funciones; M pasan por el motor; faltan 0`. Si faltan, las nombra: esas corren la versión del
+- `[pitaya] 0.2.1: N funciones; M pasan por el motor; faltan 0`. Si faltan, las nombra: esas corren la versión del
   juego en vez de la nativa y pueden ser la causa de un fallo.
-- `[pitaya] ERROR`: qué función del motor falló, los registros y la cadena de llamadas.
+- `[pitaya] ERROR`: la función que falló, del juego o del motor, sus registros y la cadena de llamadas.
 - `[pitaya] salidas hacia el motor`: al cerrar, cuáles se usan más. Cada salida cuesta; son las siguientes a mejorar.
 
 ## Pruebas en la PC
