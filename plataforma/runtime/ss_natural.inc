@@ -172,6 +172,10 @@ struct NaturalState {
     float ropeX = 0, ropeY = 0;
     bool ropeDown = false, ropeOut = false;
     int ropeLeft = 0;
+    // Cuerda floja: cuánto se ladea el mando, cuánto está ya en alto y el zarandeo en curso.
+    float lean = 0, upright = 0;
+    int jostle = 0, balanceReads = 0;
+    bool jostleOut = false;
     bool talk = false;       // hay un diálogo o una escena: A y B son del texto
     bool dowse = false;      // ↑ se pulsó con «rastrear»: es la rueda de objetivos desde el principio
     bool inside = false;     // la primera persona del rastreo está puesta
@@ -516,7 +520,7 @@ uint32_t SSKey(uint32_t key, uint32_t keys, Mode mode, const PlayerView& p, cons
         case Mode::Fall: { const uint32_t b = t.tecla({40,145}); return b ? b : kWB; }        // paravela
         case Mode::Beetle: { const uint32_t b = t.tecla({11,72,87,5,57,71}); return b ? b : kWA; }
         case Mode::Cart: ev |= eFlap; return 0;
-        case Mode::Rope: ev |= eSwing; return 0;      // balancearse, saltar
+        case Mode::Rope: case Mode::Balance: ev |= eSwing; return 0;   // balancearse, saltar, zarandear
         case Mode::Harp: case Mode::Dial: case Mode::Lock: return kWA;
         default: return 0;
         }
@@ -651,11 +655,14 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         n.cannon = false;
         n.high = aloft;
         // Lo que venía inclinado de lo anterior no hace nada en lo nuevo.
-        n.gate = !center && !aloft && mode != Mode::Menu && mode != Mode::Wheel && mode != Mode::Pull;
+        n.gate = !center && !aloft && mode != Mode::Menu && mode != Mode::Wheel && mode != Mode::Pull && mode != Mode::Balance;
         if (n.runs) n.latch[kKeyB] = 0;
         n.runs = n.waitRun = false;
         n.hold0 = n.ropeLeft = 0;
         n.ropeDown = false;
+        n.lean = n.upright = 0;
+        n.jostle = n.balanceReads = 0;
+        n.jostleOut = true;
         n.ropeOut = true;            // el derecho pasa antes por el centro
         n.own = n.lit = n.strike = n.spent = false;
         n.upMs = n.outMs = 0;
@@ -805,9 +812,43 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         if (n.cannon) SSPoint(x,y,ev & eCenter); else steer();
         break;
     case Mode::Balance:
-        g.pitch = 1.48f;
-        g.roll = Approach(g.roll,-x*1.18f,.45f);
+    {
+        // «Mantener equilibrio»: el mando de pie y ladearlo como una vara. Hasta la sexta entrega
+        // giraba sobre su propio eje, que de pie no ladea nada. La postura sale de inclinarlo de
+        // verdad, así que dicen lo mismo la gravedad, los ejes y hacia dónde apunta.
+        constexpr float e = 1.1f;   // elevación con el mando derecho
+        static const float side = [] {
+            const auto* s = std::getenv("BIZNAGA_EQUILIBRIO");
+            return s && std::strcmp(s,"inverso") == 0 ? -1.f:1.f;
+        }();
+        // «Zarandear»: una sacudida hacia abajo con R2 o con el derecho arriba o abajo.
+        const bool edge = std::fabs(y) > .6f && std::fabs(y) > std::fabs(x);
+        if (std::fabs(y) < .3f) n.jostleOut = false;
+        if (((ev & eSwing) || (edge && !n.jostleOut)) && !n.jostle) {
+            n.jostle = 10;
+            if (++n.lines <= 2000) std::fprintf(stderr,"[ss-pad] zarandear: accion=%x flags=%08x rotulo=%u\n",p.action,p.flags,t.hay ? t.a[rMando]:0u);
+        }
+        if (edge) n.jostleOut = true;
+        n.lean += Clamp(side*(edge ? 0:x)*1.0f-n.lean,-.15f,.15f);   // positivo, a la derecha
+        n.upright += Clamp(e-n.upright,0,.15f);
+        float up = n.upright;
+        if (n.jostle > 0) {
+            static constexpr float dip[10] = {.55f,.95f,1.2f,1.25f,1.1f,.85f,.6f,.4f,.2f,0};
+            const int i = 10-n.jostle--;
+            up -= dip[i];
+            if (i < 4) lift = i < 2 ? -4.f:4.5f;
+        }
+        const float sl = std::sin(n.lean), cl = std::cos(n.lean), se = std::sin(up), ce = std::cos(up);
+        g.pitch = std::asin(Clamp(se*cl,-1,1));
+        g.roll = std::atan2(sl,cl*ce);
+        g.yaw = -std::atan2(se*sl,ce);
+        if (n.balanceReads++ % 20 == 0 && ++n.lines <= 2000) {
+            const auto* q = Memory::GetPointer(p.ptr,0x370);
+            auto deg = [&](int o) { return q ? int(int16_t(q[o]<<8|q[o+1]))*180/32768 : 0; };
+            std::fprintf(stderr,"[ss-pad] equilibrio: derecho=%.2f mando=%.2f rotulo=%u link=%d,%d,%d accion=%x\n",double(x),double(n.lean),t.hay ? t.a[rMando]:0u,deg(0xb8),deg(0xba),deg(0xbc),p.action);
+        }
         break;
+    }
     case Mode::Rope: {
         // Cuerda: «balancearse» es mover el mando de un lado a otro. Enredadera: «saltar» es un
         // golpe hacia donde se quiere ir. El derecho lo da al llegar al borde, sin que importe lo

@@ -389,6 +389,30 @@ void controles() {
         banderas(0x20000); ms(300); cero(); der(0, 1); mide(300); OK(sac < 2.2f && std::fabs(g.pitch) < .1f); der(0, 0); ms(300);
         banderas(0x10000); ms(200); der(0, 1); ms(60); v = {}; banderas(0); ms(600); OK(n.mode == Mode::Foot && !v.total()); der(0, 0); estado(0); ms(900);
     }
+    // Fotos del 31 de diciembre, 22:09: «Mantener equilibrio» y «Zarandear».
+    PARTE("cuerda floja: ladear el mando de pie y zarandear") {
+        estado(4); izq(0, 1); banderas(0x800000); ms(700); OK(n.mode == Mode::Balance);
+        auto eje = [](int o, int i) { return F(S + o + 4 * i); };
+        OK(eje(kMplsZ, 1) > .85f && std::fabs(eje(kMplsX, 1)) < .01f);          // de pie y derecho
+        for (float d : {1.f, -1.f, .7f, -.7f}) {
+            der(d, 0); ms(500);
+            // X del mando es su izquierda: ladearlo a la derecha la sube, y la punta cae a ese lado.
+            const float q = std::sin(n.lean); OK(n.lean * d > .35f && std::fabs(eje(kMplsX, 1) - q) < .01f && eje(kMplsZ, 0) * d < -.3f && eje(kMplsZ, 1) > .4f);
+            OK(std::fabs(eje(kMplsX, 0) - std::cos(n.lean)) < .01f && std::fabs(eje(kMplsX, 2)) < .01f);    // inclinado de verdad, sin retorcer
+            OK(std::fabs(F(S + kAcc) + q) < .01f && std::fabs(F(S + kAcc + 8) + eje(kMplsZ, 1)) < .01f);        // la gravedad dice lo mismo
+            OK(F(S + kFsStick + 4) > .9f);                                                                // y sigue andando
+        }
+        der(0, 0); ms(500); OK(std::fabs(n.lean) < .01f);
+        for (int modo = 0; modo < 3; modo++) {
+            float baja = 9, sac = 0; int veces = 0; const int antes = n.lines;
+            if (modo == 2) tecla(R2, true); else der(0, modo ? -1.f : 1.f);
+            for (int i = 0; i < 200; i++) { ms(5); baja = std::min(baja, eje(kMplsZ, 1)); sac = std::max(sac, std::fabs(F(S + kAcc + 4))); veces = std::max(veces, n.lines - antes); OK(std::fabs(n.lean) < .01f); }
+            OK(baja < .1f && sac > 3 && !n.jostle && eje(kMplsZ, 1) > .85f);      // una sola, y vuelve a estar de pie
+            if (modo == 2) tecla(R2, false); der(0, 0); ms(300);
+        }
+        der(1, 0); ms(400); toque(R2); ms(500); OK(n.lean > .9f); der(0, 0);    // zarandear no quita el equilibrio
+        v = {}; banderas(0); izq(0, 0); ms(1500); OK(n.mode == Mode::Foot && !v.total() && std::fabs(g.pitch) + std::fabs(g.yaw) + std::fabs(g.roll) < .2f); estado(0); ms(300);
+    }
     PARTE("nada residual al cambiar de modo") {
         const struct { std::function<void()> a, b; } pasos[] = {
             {[] { selector = true; }, [] { selector = false; }}, {[] { estado(0x80); }, [] { estado(0x40000); }},
@@ -429,7 +453,7 @@ void controles() {
         banderas(0x90081185); montura(1); ms(200); izq(1, 0); ms(300); OK(n.mode == Mode::Cart && g.roll < -.9f); izq(0, 0);
         montura(3); ms(200); izq(1, 0); ms(300); OK(n.mode == Mode::Boat && g.roll < -.9f); izq(0, 0); v = {}; toque(R2); ms(100); OK(v.pulsos[kWB] == 1); if (!sinRotulos) rotulo(rB, 144); ms(100); OK(n.cannon); der(1, 0); ms(300); der(0, 0); ms(60); OK(g.yaw < -.05f); v = {}; toque(R2); ms(80); OK(v.pulsos[kWA] == 1); toque(tB); rotulo(rB, 143); ms(150); OK(v.pulsos[kWB] == 1 && !n.cannon); rotulos();
         montura(0); banderas(0x20000); ms(200); OK(n.mode == Mode::Rope); v = {}; toque(tB); ms(80); OK(v.pulsos[kWB] == 1);
-        banderas(0x800000); ms(200); der(1, 0); ms(300); OK(n.mode == Mode::Balance && g.roll < -.9f); der(0, 0);
+        banderas(0x800000); ms(200); der(1, 0); ms(300); OK(n.mode == Mode::Balance); der(0, 0);
     }
     PARTE("herramientas, bombas, lira y cerraduras por su rótulo") {
         if (sinRotulos) break;

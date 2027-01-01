@@ -41,7 +41,7 @@ A está a la derecha, B abajo, X arriba e Y a la izquierda.
 | Vagoneta | Izquierdo inclina, R2 salta. |
 | Cuerda colgante | Derecho arriba y abajo (o R2 varias veces) balancea. Izquierdo sube y baja, B para, A se suelta. |
 | Enredadera | Izquierdo trepa. Derecho salta hacia ese lado; R2, hacia donde apunte el izquierdo, o arriba. |
-| Cuerda floja | Izquierdo camina, derecho equilibra. |
+| Cuerda floja | Izquierdo camina. Derecho a los lados ladea el mando: llévalo al contrario de donde se cae Link. Derecho arriba o abajo, o R2, zarandea la cuerda. Si va al revés, `BIZNAGA_EQUILIBRIO=inverso` en `env.txt`. |
 | Lira | Derecho de lado a lado. X o B la guarda. |
 | Cerraduras | Derecho gira en dos ejes, izquierdo en el tercero, Y vuelve al principio, A o R2 encaja. |
 | Menús y teclado de nombre | Derecho mueve el puntero, R1 afina, Y centra, A confirma, B vuelve. Cruceta, como en Wii. |

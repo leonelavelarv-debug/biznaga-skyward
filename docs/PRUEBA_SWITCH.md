@@ -70,6 +70,7 @@ Qué prueba y qué no:
 | Start y Select | Sí | Abren y cierran inventario y mapa (mismo registro). En una escena el juego no los deja |
 | Diálogos con A | Sí | Pedían Start antes de A (31 dic); corregido, sin confirmar |
 | Balancearse y saltar en enredaderas | Sí, el gesto sale; no se sabe si el juego lo acepta | No |
+| Equilibrio y zarandear en la cuerda floja | Sí, la postura y la sacudida salen; no se sabe si el juego las acepta ni el lado | No |
 | Rastreo (↑) | Sí | Dejaba a Link sin andar, y al mover el stick se cerraba la rueda (video del 31 dic); corregido, sin confirmar |
 | Cámara: cuentas, paredes, transiciones | Sí | No |
 | Cámara: el desvío enlaza y no altera registros ni pila | Sí, con el código real del puente | Sí: gira y vuelve, 14 veces. En 3 de 11 el juego quedó a 25-29 grados al soltarla |
