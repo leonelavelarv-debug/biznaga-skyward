@@ -81,7 +81,13 @@ extern "C" void func_802CF550(CpuContext* c) {
     for (u32 i = 0; i < 12; i++) ponU(leeU(0x80575478) + 4 + 4 * i, 152);
     ensucia(c);
 }
+// ActorEventRelated: la orden sale de +40 y advanceNext() deja su marca en +44.
+extern "C" void func_8009CF10(CpuContext* c) { const u32 r = leeU(c->gpr[3] + 0x40); ensucia(c); c->gpr[3] = r; }
+extern "C" void func_8009D060(CpuContext* c) { ponU(c->gpr[3] + 0x44, leeU(c->gpr[3] + 0x44) + 1); ensucia(c); }
 #else          // ---------------------------------------- la prueba
+extern "C" void func_8009CF10(CpuContext*);
+extern "C" void func_8009D060(CpuContext*);
+extern "C" void BiznagaSeguir();
 extern "C" void func_8007EAD0(CpuContext*);
 extern "C" void func_802CF550(CpuContext*);
 #include "marcador.h"
@@ -120,6 +126,25 @@ int main() {
     ponU(0x80901004, 16), ponU(0x81013C10 + 0x728, 0x80905000), ponU(0x81013C10 + 0x730, 0x80905000); OK(marcador()->dialogo == 1);
     ponU(0x80901004, 16), ponU(0x81013C10 + 0x730, 0), ponU(0x81013C10 + 0x74C, 0x80905000); OK(marcador()->dialogo == 0);   // aviso suelto
     ponU(0x80901004, 16), ponU(0x8100009C, 0x80123456); OK(marcador()->pantalla == 0);
+    // Escena parada: dos actores en ella, uno ya acabó; otro de fuera también pregunta.
+    {
+        const u32 ev = 0x80A00000, fay = 0x80A01000, link = 0x80A01100, puerta = 0x80A01200, actor = 0x80A02000;
+        ponU(0x80575378, ev), ponU(ev + 0x184, 3), memcpy(m(ev + 0x94), "KikwiFi", 8);
+        ponU(fay + 8, actor), ponU(actor + 8, 0x01370100), ponU(actor + 0x60, 0x80A03000), ponU(0x80A03000, 1);
+        ponU(fay + 0x40, 0x4D4F5645), ponU(link + 0x40, 0x57414954), ponU(puerta + 0x40, 0xFFFFFFFF);   // MOVE, WAIT
+        ponU(0x8100009C, 0x805B7E00);
+        auto pregunta = [](u32 d) { ctx.gpr[1] = kPila, ctx.gpr[3] = d; func_8009CF10(&ctx); return ctx.gpr[3]; };
+        auto corre = [&](int n) { const BiznagaJuego* q = nullptr; for (int i = 0; i < n; i++) { ponU(0x80901004, 16); OK(pregunta(fay) == 0x4D4F5645 || n < 0); pregunta(link), pregunta(puerta); q = marcador(); } return q; };
+        corre(1); ctx.gpr[3] = link; func_8009D060(&ctx);
+        OK(!corre(200)->parada); BiznagaSeguir(); corre(3); OK(!leeU(fay + 0x44));        // antes de tiempo no hace nada
+        OK(corre(150)->parada == 1 && !leeU(fay + 0x44));
+        BiznagaSeguir(); OK(!corre(1)->parada); corre(20);
+        OK(leeU(fay + 0x44) == 1 && leeU(link + 0x44) == 1 && !leeU(puerta + 0x44));      // solo el que faltaba, y una vez
+        ponU(fay + 0x40, 0x57414954); ponU(0x80901004, 16); OK(pregunta(fay) == 0x57414954);   // sigue la escena
+        for (int i = 0; i < 200; i++) ponU(0x80901004, 16), pregunta(fay), marcador();
+        ponU(0x81013C10 + 0x728, 0x80905000), ponU(0x81013C10 + 0x730, 0x80905000); for (int i = 0; i < 400; i++) { ponU(0x80901004, 16); OK(!marcador()->parada); }   // leyendo un texto no está parada
+        ponU(0x81013C10 + 0x728, 0), ponU(0x81013C10 + 0x730, 0), ponU(ev + 0x184, 0); for (int i = 0; i < 400; i++) { ponU(0x80901004, 16); OK(!marcador()->parada); }  // ni jugando
+    }
     paso(); OK(nExec == 1 && !nCruza && !nAparta && !nPon);
     espera(20), paso(true); OK(nExec == 2);
     const float g0 = gira();

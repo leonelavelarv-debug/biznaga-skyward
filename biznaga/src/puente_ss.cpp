@@ -13,6 +13,7 @@
 
 #include "camara.h"
 #include "cordura.h"
+#include "escena.h"
 #include "marcador.h"
 #include "gx.h"
 #include "mapa.h"
@@ -122,14 +123,44 @@ extern "C" void DESVIO(BIZNAGA_TERRENO_DIR)(CpuContext* c) {
 // dirección, el mando recibe nulo y no los usa.
 #ifdef BIZNAGA_CONTROL_DIR
 static BiznagaJuego juegoVisto{};
+#ifdef BIZNAGA_ORDEN_DIR
+static Escena escena;
+#endif
 extern "C" const BiznagaJuego* BiznagaMirar() { return juegoVisto.serie ? &juegoVisto : nullptr; }
 extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_CONTROL_DIR);
 extern "C" void DESVIO(BIZNAGA_CONTROL_DIR)(CpuContext* c) {
     mirarJuego([](u32 d, u32 n) { return memoria.ver(d, n); }, c->gpr[3], BIZNAGA_ROTULOS, BIZNAGA_ACCION, BIZNAGA_NORMAL, juegoVisto);
+#ifdef BIZNAGA_ORDEN_DIR
+    juegoVisto.parada = escena.mira([](u32 d, u32 n) { return memoria.ver(d, n); }, BIZNAGA_EVENTOS, juegoVisto.pantalla == 1 && !juegoVisto.dialogo, stderr);
+#endif
     REAL(BIZNAGA_CONTROL_DIR)(c);
 }
 #else
 extern "C" const BiznagaJuego* BiznagaMirar() { return nullptr; }
+#endif
+#ifdef BIZNAGA_ORDEN_DIR
+// ActorEventRelated::advanceNext() y getCurrentEventCommand(): quién acabó y quién falta.
+extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_AVANZA_DIR);
+extern "C" void DESVIO(BIZNAGA_AVANZA_DIR)(CpuContext* c) {
+    escena.acabo(c->gpr[3]);
+    REAL(BIZNAGA_AVANZA_DIR)(c);
+}
+extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_ORDEN_DIR);
+extern "C" void DESVIO(BIZNAGA_ORDEN_DIR)(CpuContext* c) {
+    const u32 este = c->gpr[3];
+    REAL(BIZNAGA_ORDEN_DIR)(c);
+    if (escena.orden(este, c->gpr[3])) {
+        // Como si el actor hubiera terminado. Después sigue con lo suyo y la misma respuesta.
+        const CpuContext guarda = *c;
+        c->gpr[3] = este;
+        escena.acabo(este);
+        REAL(BIZNAGA_AVANZA_DIR)(c);
+        *c = guarda;
+    }
+}
+extern "C" void BiznagaSeguir() { escena.pide(stderr); }
+#else
+extern "C" void BiznagaSeguir() {}
 #endif
 
 #ifdef BIZNAGA_VOCES_DIR

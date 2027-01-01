@@ -58,7 +58,7 @@ enum : uint8_t { rA, rB, rC, rZ, rIzq, rMando, rNunchuk, rArriba, rAbajo, rIzqui
 constexpr uint8_t kNada = 152;
 struct Rotulos {
     bool hay = false;
-    uint32_t pantalla = 0, banderas = 0, dialogo = 0;   // BiznagaJuego
+    uint32_t pantalla = 0, banderas = 0, dialogo = 0, parada = 0;   // BiznagaJuego
     uint8_t a[kRotulos]{};
     bool es(int boton, std::initializer_list<uint8_t> v) const {
         if (hay) for (auto x : v) if (a[boton] == x) return true;
@@ -88,6 +88,7 @@ Rotulos SSRotulos() {
     t.pantalla = j->pantalla;
     t.banderas = j->banderas;
     t.dialogo = j->dialogo;
+    t.parada = j->parada;
     t.hay = true;
     return t;
 }
@@ -176,6 +177,7 @@ struct NaturalState {
     float lean = 0, upright = 0;
     int jostle = 0, balanceReads = 0;
     bool jostleOut = false;
+    uint32_t resumeMs = 0;   // desde cuándo se mantiene → con la escena parada
     bool talk = false;       // hay un diálogo o una escena: A y B son del texto
     bool dowse = false;      // ↑ se pulsó con «rastrear»: es la rueda de objetivos desde el principio
     bool inside = false;     // la primera persona del rastreo está puesta
@@ -606,9 +608,13 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
     const bool talk = scene || t.dialogo;
     if (talk != n.talk && ++n.lines <= 2000) std::fprintf(stderr,"[ss-pad] %s: ventana=%u botones que permite=%x accion=%x\n",talk ? "A y B son del texto":"fin del texto",t.dialogo,t.banderas,p.action);
     n.talk = talk;
+    // La escena lleva 10 s sin avanzar: → durante 2 s la hace seguir.
+    if (!t.parada || !(keys & kTunaSSRight)) n.resumeMs = 0;
+    else if (!n.resumeMs) n.resumeMs = now ? now : 1;
+    else if (now-n.resumeMs >= 2000 && BiznagaSeguir) n.resumeMs = 0, BiznagaSeguir();
     if (t.donde({85}) >= 0) n.sawDive = true;
     // El actor puede seguir a pie durante una pausa. Recordar el botón que la abrió.
-    const uint32_t panelKey = (fresh & kWPlus) ? kWPlus : (fresh & kW1) ? kW1 : (down & kTunaSSRight) ? kW2 : 0;
+    const uint32_t panelKey = (fresh & kWPlus) ? kWPlus : (fresh & kW1) ? kW1 : (down & kTunaSSRight) && !n.talk ? kW2 : 0;   // en una escena no hay ayuda que abrir
     const bool cancel = down & kTunaSSEast;
     if (cancel || (mode != Mode::Foot && mode != Mode::Menu)) n.panel = 0;
     else if (panelKey && (n.panel ? panelKey == n.panel : mode == Mode::Foot)) n.panel = n.panel ? 0 : panelKey;

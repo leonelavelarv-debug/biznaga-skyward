@@ -32,6 +32,8 @@ static const bool sinRotulos = std::getenv("PRUEBA_SIN_ROTULOS") != nullptr;
 #undef BiznagaJuego
 struct BiznagaJuego;
 static JuegoPuente visto{};
+static int seguidas = 0; static uint32_t escenaParada = 0;
+extern "C" void BiznagaSeguir() { seguidas++; escenaParada = 0; }
 extern "C" const BiznagaJuego* BiznagaMirar() { return sinRotulos || !visto.serie ? nullptr : reinterpret_cast<const BiznagaJuego*>(&visto); }
 // Lo que pad.cpp ya tiene alrededor de la captura.
 static std::mutex g_padMutex;
@@ -75,6 +77,7 @@ void pasoDelJuego() {
     for (int i = 1; i <= 9; i++) Memory::Write32(CONTROL + 0x13C10 + 0x728 + 4 * i, i == int(ventana) ? 0x80900000 : 0);
     Memory::Write32(CONTROL + 0x13C10 + 0x728, ventana ? 0x80900000 : 0);
     bz::mirarJuego([](uint32_t d, uint32_t n) { return Memory::GetPointer(d, n); }, CONTROL, 0x80520000, 0x80520004, NORMAL, visto);
+    visto.parada = escenaParada;
     for (int i = 0; i < kRotulos; i++) Memory::Write32(TABLA + 4 + 4 * i, kNada);
 }
 
@@ -354,6 +357,11 @@ void controles() {
             // Al acabar, todo vuelve: A no corre y B sí.
             accion(0); permite = ~0u; ventana = 0; ms(250); OK(n.mode == Mode::Foot && !n.talk); v = {};
             izq(0, 1); ms(200); tecla(tA, true); ms(500); OK(!hold()); tecla(tA, false); tecla(tB, true); ms(300); OK(hold() == kWA); tecla(tB, false); izq(0, 0); rotulo(rA); ms(200);
+        }
+        // Escena parada: → durante 2 s la hace seguir; un toque, o sin estar parada, no.
+        if (!sinRotulos) {
+            accion(0x58); permite = 0xfffffa0c; ms(200); seguidas = 0; tecla(DER, true); ms(3000); OK(!seguidas); escenaParada = 1; ms(1500); OK(!seguidas); tecla(DER, false); ms(100);
+            tecla(DER, true); ms(1000); tecla(DER, false); ms(100); OK(!seguidas); tecla(DER, true); ms(2300); OK(seguidas == 1); ms(3000); OK(seguidas == 1); tecla(DER, false); accion(0); permite = ~0u; ms(300);
         }
         if (!sinRotulos) { ventana = 8; ms(150); OK(!n.talk && n.mode == Mode::Foot); ventana = 9; ms(150); OK(!n.talk); ventana = 0; ms(100); }   // un aviso suelto no quita el control
         if (!sinRotulos) { montura(2); ventana = 1; permite = 0xfffffa0c; ms(200); v = {}; toque(tA, 90); ms(100); OK(v.pulsos[kWA] == 1 && !v.aleteos); montura(0); ventana = 0; permite = ~0u; ms(300); }

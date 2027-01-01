@@ -59,6 +59,9 @@ A está a la derecha, B abajo, X arriba e Y a la izquierda.
   y después el stick: al soltar ↑ el objetivo ya no cambia.
 - **En diálogos y escenas A pasa el texto y B cancela**, aunque el rótulo de A siga diciendo
   «correr». Con la ventana puesta el derecho señala la respuesta y no saca la espada.
+- **Si una escena se queda parada**, mantén → 2 segundos. Solo responde tras 10 s sin que nadie
+  avance ni haya texto, y da por acabada la acción que falta. No sustituye al arreglo: manda
+  `launcher.log`, que dice con `[escena]` quién se quedó esperando.
 - **El derecho espera al centro** después de una rueda, un menú, una mira o la cámara.
 - **Ya no hay atajos.** L3, R3 y → con otra tecla no cambian el salto de dibujo, la resolución
   ni guardan capturas, tampoco con `TUNA_DEBUG=1`. Esas acciones siguen en el código, sin botón

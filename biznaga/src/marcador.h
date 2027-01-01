@@ -11,9 +11,10 @@ struct BiznagaJuego {               // igual en ss_input.py
     uint32_t pantalla;              // 0 no se sabe, 1 jugando, 2 inventario, 3 mapa
     uint32_t banderas;              // METER_BTN_*: 20 el +, 80 el 1
     uint32_t dialogo;               // 1: hay una ventana de texto de las que se pasan con A
+    uint32_t parada;                // 1: la escena lleva 10 s sin avanzar (escena.h)
     uint8_t rotulo[12];             // LytDoButtonRelated, por DoButton_e; 152 es nada
 };
-static_assert(sizeof(BiznagaJuego) == 28);
+static_assert(sizeof(BiznagaJuego) == 32);
 
 namespace bz {
 // `ver(dir, n)` da memoria del juego o nulo. `este` es el dLytControlGame_c.
