@@ -55,6 +55,8 @@ A está a la derecha, B abajo, X arriba e Y a la izquierda.
 - **En la rueda del rastreo la mano va despacio** (unos 0,2 s de punta a punta). De golpe, el juego
   lo toma por un espadazo y la cierra con ↑ puesta. Mantén ↑, lleva el derecho al objetivo, suelta ↑
   y después el stick: al soltar ↑ el objetivo ya no cambia.
+- **En diálogos y escenas A pasa el texto y B cancela**, aunque el rótulo de A siga diciendo
+  «correr». Con la ventana puesta el derecho señala la respuesta y no saca la espada.
 - **El derecho espera al centro** después de una rueda, un menú, una mira o la cámara.
 - **Ya no hay atajos.** L3, R3 y → con otra tecla no cambian el salto de dibujo, la resolución
   ni guardan capturas, tampoco con `TUNA_DEBUG=1`. Esas acciones siguen en el código, sin botón

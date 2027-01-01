@@ -204,8 +204,8 @@ CPP = r"""
 extern "C" bool TunaSS_FileSelect();
 // Los rótulos de los botones y la pantalla abierta, como los vio el marcador en el último paso
 // (biznaga/src/marcador.h). Nulo si el disco no tiene las direcciones confirmadas.
-struct BiznagaJuego { uint32_t serie, pantalla, banderas; uint8_t rotulo[12]; };
-static_assert(sizeof(BiznagaJuego) == 24);
+struct BiznagaJuego { uint32_t serie, pantalla, banderas, dialogo; uint8_t rotulo[12]; };
+static_assert(sizeof(BiznagaJuego) == 28);
 extern "C" __attribute__((weak)) const BiznagaJuego* BiznagaMirar();
 
 namespace {

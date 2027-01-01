@@ -10,9 +10,10 @@ struct BiznagaJuego {               // igual en ss_input.py
     uint32_t serie;                 // sube con cada copia
     uint32_t pantalla;              // 0 no se sabe, 1 jugando, 2 inventario, 3 mapa
     uint32_t banderas;              // METER_BTN_*: 20 el +, 80 el 1
+    uint32_t dialogo;               // 1: hay una ventana de texto de las que se pasan con A
     uint8_t rotulo[12];             // LytDoButtonRelated, por DoButton_e; 152 es nada
 };
-static_assert(sizeof(BiznagaJuego) == 24);
+static_assert(sizeof(BiznagaJuego) == 28);
 
 namespace bz {
 // `ver(dir, n)` da memoria del juego o nulo. `este` es el dLytControlGame_c.
@@ -40,6 +41,11 @@ template <class Ver> void mirarJuego(Ver&& ver, uint32_t este, uint32_t tabla, u
     const uint32_t e = normal ? lee(este + 0x9C) - normal : ~0u, n = e / 0x40;
     j.pantalla = e % 0x40 || n > 8 ? 0 : n == 0 ? 1 : n <= 4 ? 2 : 3;
     j.banderas = lee(este + 0xA8 + 0x13B50);
+    // dLytMsgWindow_c va dentro: +728 es la ventana puesta (nula al cerrarse) y +72C..+744 las de
+    // hablar, Link, Fay, letreros, piedras, objetos y escenas. Las demás son avisos que no esperan.
+    const uint32_t v = este + 0x13C10, puesta = lee(v + 0x728);
+    j.dialogo = 0;
+    for (uint32_t i = 0; puesta && i < 7; i++) if (lee(v + 0x72C + 4 * i) == puesta) j.dialogo = 1;
     j.serie++;
 }
 }  // namespace bz

@@ -58,11 +58,11 @@ void montura(int v) { Memory::Write8(A + 0x339, uint8_t(v)); }
 // Un paso del juego después de leer el mando: los actores ponen sus rótulos, pasa el marcador
 // (aquí se copian) y los borra. La lectura siguiente nunca encuentra la tabla puesta.
 constexpr uint32_t TABLA = 0x80521000, AVISO = 0x80523000, CONTROL = 0x80700000, NORMAL = 0x805B7E00;
-uint32_t quiere[kRotulos], avisoQue = 94, avisoIcono = 41, pantalla = 0;   // pantalla: 0 Normal, 1-4 inventario, 5-8 mapa
+uint32_t quiere[kRotulos], avisoQue = 94, avisoIcono = 41, pantalla = 0, ventana = 0, permite = ~0u;   // pantalla: 0 Normal, 1-4 inventario, 5-8 mapa
 bool obedece = false, marcadorVivo = true;   // obedece: 1 y + abren y cierran de verdad
 void ms(int k);
 void rotulo(int boton, uint32_t v = kNada) { quiere[boton] = v; ms(70); }   // el juego lo pone en un paso y el mando lo ve en el siguiente
-void rotulos() { for (auto& q : quiere) q = kNada; avisoQue = 94, avisoIcono = 41, pantalla = 0, obedece = false, marcadorVivo = true; }
+void rotulos() { for (auto& q : quiere) q = kNada; avisoQue = 94, avisoIcono = 41, pantalla = 0, ventana = 0, permite = ~0u, obedece = false, marcadorVivo = true; }
 void pasoDelJuego() {
     if (!marcadorVivo) return;
     const uint32_t trig = SSBe32(Memory::GetPointer(S + kTrig, 4));
@@ -70,7 +70,10 @@ void pasoDelJuego() {
     Memory::Write32(0x80520000, TABLA); Memory::Write32(0x80520004, AVISO); Memory::Write32(TABLA, 0x80522000);
     for (int i = 0; i < kRotulos; i++) Memory::Write32(TABLA + 4 + 4 * i, quiere[i]);
     Memory::Write32(AVISO + 0x47C, avisoQue); Memory::Write32(AVISO + 0x480, avisoIcono);
-    Memory::Write32(CONTROL + 0x9C, NORMAL + 0x40 * pantalla); Memory::Write32(CONTROL + 0xA8 + 0x13B50, 0xFFFFFFFF);
+    Memory::Write32(CONTROL + 0x9C, NORMAL + 0x40 * pantalla); Memory::Write32(CONTROL + 0xA8 + 0x13B50, permite);
+    // ventana: 0 ninguna, 1-7 de las que esperan A, 8 y 9 avisos sueltos
+    for (int i = 1; i <= 9; i++) Memory::Write32(CONTROL + 0x13C10 + 0x728 + 4 * i, i == int(ventana) ? 0x80900000 : 0);
+    Memory::Write32(CONTROL + 0x13C10 + 0x728, ventana ? 0x80900000 : 0);
     bz::mirarJuego([](uint32_t d, uint32_t n) { return Memory::GetPointer(d, n); }, CONTROL, 0x80520000, 0x80520004, NORMAL, visto);
     for (int i = 0; i < kRotulos; i++) Memory::Write32(TABLA + 4 + 4 * i, kNada);
 }
@@ -336,6 +339,24 @@ void controles() {
             OK(giro < .1001f && !v.total() && !v.escudo); camaraJuego(0); rotulo(rC); ms(700); OK(n.mode == Mode::Foot);
         }
         if (!sinRotulos) { rotulo(rC, 81); tecla(ARR, true); ms(200); camaraJuego(0x40); ms(200); OK(n.mode == Mode::Aim); tecla(ARR, false); camaraJuego(0); rotulo(rC); ms(500); }   // solo mirar
+    }
+    // 31 de diciembre, 18:54: para pasar un diálogo había que pulsar Start y luego A.
+    PARTE("diálogos y escenas: A pasa el texto y B cancela, sin Start") {
+        for (int caso = 0; caso < 4; caso++) for (int anda = 0; anda < 2; anda++) {
+            // 0 hablar; 1 escena sin ventana; 2 hablar sin que cambie la acción; 3 ventana con el inventario permitido
+            if (sinRotulos && caso > 1) continue;
+            accion(caso < 2 ? 0x58 : 0); permite = caso < 3 ? 0xfffffa0c : ~0u; ventana = caso == 1 ? 0 : 1; rotulo(rA, 95); izq(0, anda ? 1.f : 0.f); ms(200); v = {};
+            for (int i = 1; i <= 4; i++) { toque(tA, 90); ms(120); OK(v.pulsos[kWA] == i && !hold()); }
+            for (int i = 1; i <= 3; i++) { toque(tB, 90); ms(120); OK(v.pulsos[kWB] == i && v.pulsos[kWA] == 4 && !hold()); }
+            OK(!v.pulsos[kW1] && !v.pulsos[kWPlus]);
+            if (!sinRotulos && (caso == 0 || caso == 2)) { OK(n.mode == Mode::Menu); flick(0); ms(400); OK(!v.total()); der(1, 0); ms(300); der(0, 0); }   // elegir respuesta no saca la espada
+            toque(tX); ms(100); OK(!n.harp);
+            // Al acabar, todo vuelve: A no corre y B sí.
+            accion(0); permite = ~0u; ventana = 0; ms(250); OK(n.mode == Mode::Foot && !n.talk); v = {};
+            izq(0, 1); ms(200); tecla(tA, true); ms(500); OK(!hold()); tecla(tA, false); tecla(tB, true); ms(300); OK(hold() == kWA); tecla(tB, false); izq(0, 0); rotulo(rA); ms(200);
+        }
+        if (!sinRotulos) { ventana = 8; ms(150); OK(!n.talk && n.mode == Mode::Foot); ventana = 9; ms(150); OK(!n.talk); ventana = 0; ms(100); }   // un aviso suelto no quita el control
+        if (!sinRotulos) { montura(2); ventana = 1; permite = 0xfffffa0c; ms(200); v = {}; toque(tA, 90); ms(100); OK(v.pulsos[kWA] == 1 && !v.aleteos); montura(0); ventana = 0; permite = ~0u; ms(300); }
     }
     PARTE("nada residual al cambiar de modo") {
         const struct { std::function<void()> a, b; } pasos[] = {

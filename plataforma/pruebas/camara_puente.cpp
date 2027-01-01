@@ -116,7 +116,9 @@ int main() {
     ponU(0x80901004, 16), ponU(0x8100009C, 0x805B7EC0), ponU(0x80575468, 0x80902000), ponU(0x8090247C, 85), ponU(0x80902480, 3);
     j = marcador(); OK(j->serie == 2 && j->pantalla == 2 && j->rotulo[5] == 85);
     ponU(0x80901004, 16), ponU(0x8100009C, 0x805B7FC0), ponU(0x8090247C, 94);
-    j = marcador(); OK(j->pantalla == 3 && j->rotulo[5] == 152);
+    j = marcador(); OK(j->pantalla == 3 && j->rotulo[5] == 152 && !j->dialogo);
+    ponU(0x80901004, 16), ponU(0x81013C10 + 0x728, 0x80905000), ponU(0x81013C10 + 0x730, 0x80905000); OK(marcador()->dialogo == 1);
+    ponU(0x80901004, 16), ponU(0x81013C10 + 0x730, 0), ponU(0x81013C10 + 0x74C, 0x80905000); OK(marcador()->dialogo == 0);   // aviso suelto
     ponU(0x80901004, 16), ponU(0x8100009C, 0x80123456); OK(marcador()->pantalla == 0);
     paso(); OK(nExec == 1 && !nCruza && !nAparta && !nPon);
     espera(20), paso(true); OK(nExec == 2);
