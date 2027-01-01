@@ -116,6 +116,25 @@ static void salto() {
         for (int i = 0; i < 100; i++) k += v.decidir(i * 1000 / 29.97, true, 0, 3);
         VER(k == 50, "con la cola llena saltó %d de 100", k);
     }
+    // Hilo de dibujo lento (46 ms): no se hacen imágenes que acabarían tiradas.
+    {
+        Salto v;
+        double pinta = 0, media = 46, espera = -1;  // hasta cuándo pinta; la que espera
+        int hechas = 0, vistas = 0, tiradas = 0;
+        bool hay = false;
+        for (int i = 0; i < 600; i++) {
+            double t = i * 1000 / 29.97;
+            auto avanza = [&](double a) { if (espera >= 0 && pinta <= a) pinta = (pinta > espera ? pinta : espera) + media, espera = -1, vistas++; };
+            if (hay) {
+                avanza(t += 9), hechas++;
+                if (pinta <= t) pinta = t + media, vistas++;
+                else tiradas += espera >= 0, espera = t;
+            }
+            avanza(t);
+            hay = !v.decidir(t, true, hay ? 9 : 0, 1, 5, (pinta > t ? pinta - t : 0) + (espera >= 0 ? media : 0));
+        }
+        VER(!tiradas && vistas > 410, "46 ms: %d hechas, %d vistas, %d tiradas en 20 s", hechas, vistas, tiradas);
+    }
     // Una carga larga no provoca saltos después.
     Salto s;
     double t = 0;

@@ -72,8 +72,24 @@ Desde la 0.1.6, si un paso llega a tiempo y al hilo le sobró tiempo para espera
 para saltar depende de lo que cuesta un paso con imagen, para no perder refrescos. El registro dice por qué se salta y
 cuánto le sobra al hilo del juego: `salto: N por atraso y N por cola llena | al hilo del juego le sobran X ms por paso`.
 
-También salta si hay tres imágenes esperando a la GPU: con tres, el motor frena al juego entero. Unir los dibujos y
-entregar el cuadro lo hace el hilo que interpreta (`Cola::entregar`), no el del juego.
+En la consola, quieto en el mismo sitio, la 0.1.6 pasó de 15 a entre 20,2 y 20,9 imágenes por segundo, con 30 pasos.
 
-El límite siguiente es el hilo del juego. En la 0.1.5, con 18,6 imágenes ya iba al 95 %: los hilos se estorban en la
-memoria y todo cuesta más cuando se dibuja seguido.
+Unir los dibujos y entregar el cuadro lo hace el hilo que interpreta (`Cola::entregar`), no el del juego.
+
+## Imágenes que se tiraban
+
+En ese mismo registro el juego hacía unas 22,5 imágenes por segundo (hasta 26) y se veían 20,5: el hilo de dibujo tarda
+unos 46 ms y las que no alcanzaba se tiraban. Desde la 0.1.7 la regla calcula cuándo quedará libre
+(`port_tuna_renderer_free`) y no pide una imagen si la del paso siguiente también llega a tiempo. También salta si hay
+tres esperando: con tres, el motor frena al juego entero.
+
+## El hilo de dibujo espera
+
+Por imagen gasta casi la misma CPU a 15 imágenes que a 20 (36 y 37,5 ms), pero tarda 37 y 46 ms: unos 8 ms está parado.
+Falta saber si es por falta de núcleo libre o por el driver. El registro lo dice desde la 0.1.7:
+
+- `sin núcleo, ms por segundo`: lo que cada hilo estuvo listo para correr sin que le tocara.
+- `BIZNAGA_PRIO`: prioridad para los hilos del juego, de dibujo y de la GPU. 0 no, 1 sí, 2 (en Pitaya) se turnan en cada
+  bloque del registro, para comparar en la misma partida.
+
+Reordenar dibujos que no se tocan en pantalla para unir más no compensa: en el cuadro medido, 328 grupos pasan a 325.

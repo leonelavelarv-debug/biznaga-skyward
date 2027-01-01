@@ -282,7 +282,7 @@ extern "C" void DESVIO(BIZNAGA_BUCLE_DIR)(CpuContext* c) {
         if (!dicho) dicho = true, registro("salto de dibujo: se descarta desde el bucle");
         descartarImagen();
     }
-    const bool sobra = salto.decidir(double(t0) * 1e-6, saltoEncendido() && p, double(nsImagen) * 1e-6, port_tuna_renderer_lag(), double(parado) * 1e-6);
+    const bool sobra = salto.decidir(double(t0) * 1e-6, saltoEncendido() && p, double(nsImagen) * 1e-6, port_tuna_renderer_lag(), double(parado) * 1e-6, port_tuna_renderer_free());
     cuentaPasos.porAtraso.store(salto.porAtraso), cuentaPasos.porCola.store(salto.porCola);
     nsImagen = 0;
     if (sobra) p[3] |= kDibujo;

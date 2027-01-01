@@ -14,4 +14,6 @@ copia env.txt; copia cache
 rm -f ERROR.txt
 # BIZNAGA_PITAYA_CUENTA=1 en env.txt: en el registro, en qué se va el tiempo del juego (gasta un poco).
 ! grep -qs "^BIZNAGA_PITAYA_CUENTA=1" env.txt || export PITAYA_CUENTA=1
+# Prueba de la 0.1.7: prioridad alta y normal por turnos de 10 s. En env.txt: BIZNAGA_PRIO=1 siempre, 0 nunca.
+export BIZNAGA_PRIO="${BIZNAGA_PRIO:-2}"
 BIZNAGA_PORTSDIR="$PORTS" BIZNAGA_GAMEDIR="$AQUI" exec bash "$AQUI/lanzador.sh"

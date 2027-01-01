@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -45,6 +46,10 @@ void* usuEvento;
 TunaHostInputCallback cbMando;
 void* usuMando;
 std::atomic<int> negro{0}, salir{0}, dibujando{0};
+// Para saber cuándo queda libre el hilo de dibujo: desde cuándo está con una imagen (0: con
+// ninguna) y lo que suele tardar.
+std::atomic<long long> pintaDesde{0};
+std::atomic<float> pintaTarda{0};
 std::atomic<uint64_t> presentados{0};
 std::atomic<uint32_t> esperas{0};
 std::atomic<int> pideCaptura{0}, pideEscala{0}, pideMarca{0};
@@ -239,6 +244,71 @@ std::string usoCpu(double dt) {
     };
     snprintf(b, sizeof b, " | %ld MHz, %ld C", leer("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq") / 1000, leer("/sys/class/thermal/thermal_zone0/temp") / 1000);
     return o + b;
+}
+
+// Hilos que marcan el ritmo de la imagen. Con más hilos listos que núcleos, el sistema los hace
+// esperar turno; con prioridad, esperan los demás. BIZNAGA_PRIO: 0 no, 1 sí, 2 se turnan en cada
+// bloque del registro, para comparar.
+struct Prioridades {
+    int modo = opcion("BIZNAGA_PRIO", 0);
+    bool puestas = false, fallo = false;
+    static int pide(int id, const char* n) {
+        if (id == hiloJuego.load() || !strcmp(n, "dibujo") || !strncmp(n, "mali-cmar", 9)) return -10;
+        return !strcmp(n, "biznaga-gx") ? -5 : 0;
+    }
+    void poner(bool si) {
+        puestas = si;
+        DIR* d = opendir("/proc/self/task");
+        if (!d) return;
+        while (dirent* e = readdir(d)) {
+            const int id = atoi(e->d_name);
+            char r[64], n[32] = {};
+            snprintf(r, sizeof r, "/proc/self/task/%d/comm", id);
+            FILE* f = id ? fopen(r, "r") : nullptr;
+            if (!f) continue;
+            if (fgets(n, sizeof n, f)) n[strcspn(n, "\n")] = 0;
+            fclose(f);
+            if (const int q = pide(id, n); q && setpriority(PRIO_PROCESS, id_t(id), si ? q : 0)) fallo = true;
+        }
+        closedir(d);
+    }
+    // Al acabar un bloque del registro.
+    std::string informe() {
+        if (!modo) return "";
+        const std::string o = fallo ? " | prioridad: el sistema no deja" : puestas ? " | prioridad alta" : " | prioridad normal";
+        if (!fallo) poner(modo == 1 || !puestas);
+        return o;
+    }
+};
+// Cuánto estuvo cada hilo listo para correr sin núcleo, por cada segundo.
+std::string esperaNucleo(double dt) {
+    static std::map<int, long long> antes;
+    std::vector<std::pair<double, std::string>> v;
+    DIR* d = opendir("/proc/self/task");
+    if (!d) return "";
+    while (dirent* e = readdir(d)) {
+        const int id = atoi(e->d_name);
+        char r[64], n[32] = {};
+        long long corre = 0, espera = 0;
+        snprintf(r, sizeof r, "/proc/self/task/%d/schedstat", id);
+        FILE* f = id ? fopen(r, "r") : nullptr;
+        if (!f) continue;
+        const bool ok = fscanf(f, "%lld %lld", &corre, &espera) == 2;
+        fclose(f);
+        snprintf(r, sizeof r, "/proc/self/task/%d/comm", id);
+        if (!ok || !(f = fopen(r, "r"))) continue;
+        if (fgets(n, sizeof n, f)) n[strcspn(n, "\n")] = 0;
+        fclose(f);
+        const double ms = antes.count(id) ? double(espera - antes[id]) * 1e-6 / dt : 0;
+        antes[id] = espera;
+        if (ms >= 3) v.push_back({ms, (id == hiloJuego.load() ? "JUEGO " : "") + std::string(n)});
+    }
+    closedir(d);
+    std::sort(v.rbegin(), v.rend());
+    std::string o = "sin núcleo, ms por segundo:";
+    char b[96];
+    for (size_t i = 0; i < v.size() && i < 7; i++) snprintf(b, sizeof b, "%s %s %.0f", i ? "," : "", v[i].second.c_str(), v[i].first), o += b;
+    return v.empty() ? o + " ninguno" : o;
 }
 
 // Memoria del sistema y del juego, con el peor momento de la partida.
@@ -618,7 +688,7 @@ int tuna_host_run(volatile int* done) {
         // Uno por vuelta, y se enseña. Pintar varios para ver solo el último
         // hacía que el atraso no bajara nunca: cuatro por imagen, a 3 fps.
         if (auto c = cola.tomar()) {
-            dibujando.store(1);
+            dibujando.store(1), pintaDesde.store(ahoraNs());
             if (fallos.g) revisarMallas(*c);
             static bool primero = true;
             if (primero) primero = false, banco.iniciar();
@@ -671,13 +741,14 @@ int tuna_host_run(volatile int* done) {
         }
         ultimo.reset();
         SDL_GL_SwapWindow(ventana);
-        dibujando.store(0);
+        dibujando.store(0), pintaDesde.store(0);
         const double t2 = seg();
         eraNegro = esNegro;
         presentados++, vueltas++;
         if (nuevo) {
             nuevos++;
             const double ms = (t2 - t0) * 1e3;
+            if (ms < 150) pintaTarda.store(pintaTarda.load() > 0 ? pintaTarda.load() * .9f + float(ms) * .1f : float(ms));
             // La espera del vsync no es trabajo: con reloj de GPU se usa ese.
             // Bajar la resolución solo alivia a la GPU: si manda la CPU no
             // sirve de nada y se ve peor.
@@ -732,6 +803,8 @@ int tuna_host_run(volatile int* done) {
             }
             if (const u32 v = thpCuadros.exchange(0)) registro("video: %.1f cuadros/s, %.1f ms cada uno", v / dt, double(thpNs.exchange(0)) * 1e-6 / v);
             registro("%s", usoCpu(dt).c_str());
+            static Prioridades prio;
+            registro("%s%s", esperaNucleo(dt).c_str(), prio.informe().c_str());
             registro("%s", usoMemoria().c_str());
             if (fallos.g) fallos.informe();
             perfilInforme(dt);
@@ -747,6 +820,12 @@ int tuna_host_run(volatile int* done) {
 void port_tuna_prof_thread(const char* n) { pthread_setname_np(pthread_self(), n); }
 void port_tuna_prof_report(double) {}
 int port_tuna_renderer_lag(void) { return iniciada ? cola.pendientes() + dibujando.load() : 0; }
+double port_tuna_renderer_free(void) {
+    const double tarda = pintaTarda.load();
+    if (!iniciada || tarda <= 0) return 0;
+    const long long desde = pintaDesde.load();
+    return (desde ? std::max(0., tarda - double(ahoraNs() - desde) * 1e-6) : 0) + tarda * cola.pendientes();
+}
 int port_tuna_sync_lag(void) {
     static const int n = std::max(1, opcion("TUNA_SYNC_LAG", 3));
     return n;

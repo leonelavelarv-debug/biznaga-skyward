@@ -23,22 +23,28 @@ namespace bz {
 // cuanto más cuesta un paso con imagen (`gasto`, medido sobre la marcha).
 struct Salto {
     double deuda = 0, ultimo = -1, gasto = 33;
+    double envio = 12;  // lo que suele tardar en mandar una imagen
     bool saltado = false, mando = false;
     u32 porAtraso = 0, porCola = 0;
     // Al empezar la lógica de un paso (ahora, en ms): ¿sobra su imagen? `dibujo`: lo que
     // este paso tardó en mandar la imagen anterior. `cola`: imágenes que esperan a la GPU.
-    // `parado`: lo que el hilo durmió desde la vez anterior.
-    bool decidir(double ahora, bool activo, double dibujo = 0, int cola = 0, double parado = 0) {
+    // `parado`: lo que el hilo durmió desde la vez anterior. `libre`: lo que le falta al hilo
+    // de dibujo para acabar con todo lo que ya tiene.
+    bool decidir(double ahora, bool activo, double dibujo = 0, int cola = 0, double parado = 0, double libre = 0) {
         constexpr double paso = 1000 / 29.97, espera = 3;
         const double inicio = ahora - dibujo, dt = ultimo < 0 ? paso : inicio - ultimo;
         ultimo = inicio;
         if (mando && dt < 100) gasto += (dt - parado - gasto) * .1;
         mando = dibujo > 0;
+        if (mando && dibujo < 100) envio += (dibujo - envio) * .1;
         const double sobrecosto = gasto > paso ? gasto - paso : 0;
         const double margen = 11 - 2 * sobrecosto, umbral = margen > 6 ? 6 : margen;  // negativo: dos seguidas no caben
         if (dt > 400 || (dt < paso + 1 && parado > espera)) deuda = 0;
         else deuda += dt - paso, deuda = deuda < 0 ? 0 : deuda > 60 ? 60 : deuda;
-        const bool atraso = deuda > umbral, llena = cola >= 3;  // con tres, el runtime frena al juego
+        // Esta imagen se manda en el paso siguiente. Si aun la del otro llega antes de que el hilo
+        // de dibujo quede libre, esta acabaría tirada: que no se haga. Con tres en la cola, el
+        // runtime frena al juego.
+        const bool atraso = deuda > umbral, llena = cola >= 3 || libre + dibujo > 2 * paso + envio;
         saltado = activo && !saltado && (atraso || llena);      // nunca dos seguidas
         if (saltado) (atraso ? porAtraso : porCola)++;
         return saltado;
