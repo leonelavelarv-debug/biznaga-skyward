@@ -358,6 +358,37 @@ void controles() {
         if (!sinRotulos) { ventana = 8; ms(150); OK(!n.talk && n.mode == Mode::Foot); ventana = 9; ms(150); OK(!n.talk); ventana = 0; ms(100); }   // un aviso suelto no quita el control
         if (!sinRotulos) { montura(2); ventana = 1; permite = 0xfffffa0c; ms(200); v = {}; toque(tA, 90); ms(100); OK(v.pulsos[kWA] == 1 && !v.aleteos); montura(0); ventana = 0; permite = ~0u; ms(300); }
     }
+    // Fotos del 31 de diciembre: «Balancearse» en la cuerda y «Saltar» en la enredadera.
+    PARTE("cuerda y enredadera: balancearse y saltar") {
+        float lx = 0, ly = 0, yMax = 0, yMin = 0, pMax = 0, pMin = 0, sac = 0;
+        auto mide = [&](int k) { for (int i = 0; i < k; i += 5) { ms(5);
+            const float a = F(S + kFsStick), b = F(S + kFsStick + 4); if (a * a + b * b > lx * lx + ly * ly) lx = a, ly = b;
+            yMax = std::max(yMax, g.yaw), yMin = std::min(yMin, g.yaw), pMax = std::max(pMax, g.pitch), pMin = std::min(pMin, g.pitch);
+            sac = std::max(sac, std::fabs(F(S + kAcc)) + std::fabs(F(S + kAcc + 4)) + std::fabs(F(S + kAcc + 8))); } };
+        auto cero = [&] { lx = ly = yMax = yMin = pMax = pMin = sac = 0; };
+        // Enredadera: las ocho direcciones, deprisa y despacio.
+        estado(4); banderas(0x10010); ms(300); OK(n.mode == Mode::Rope);
+        for (int lento = 0; lento < 2; lento++) for (int d = 0; d < 8; d++) {
+            const float X = std::cos(d * kPi / 4), Y = std::sin(d * kPi / 4); cero();
+            if (lento) for (int i = 1; i <= 20; i++) der(X * i / 20, Y * i / 20), mide(15); else der(X, Y);
+            mide(330); OK(lx * X + ly * Y > .9f && sac > 2.5f);
+            if (std::fabs(X) > .5f) OK((X > 0 ? -yMin : yMax) > .6f); if (std::fabs(Y) > .5f) OK((Y > 0 ? pMax : -pMin) > .6f);
+            cero(); mide(600); OK(lx * lx + ly * ly < .01f && sac < 2.2f);   // sostenido, un solo salto
+            der(0, 0); cero(); mide(900); OK(sac < 2.2f && std::fabs(g.pitch) + std::fabs(g.yaw) < .1f);
+        }
+        cero(); toque(R2); mide(200); OK(ly > .9f && pMax > .6f); mide(800);
+        izq(1, 0); ms(100); cero(); toque(R2); mide(200); OK(yMin < -.6f && lx > .9f); izq(0, 0); mide(800);
+        v = {}; toque(tA); ms(100); OK(v.pulsos[kWA] == 1);                   // A: lo que diga el juego
+        // Cuerda: arriba y abajo sin parar, sin mover el izquierdo.
+        banderas(0x400000); ms(300); OK(n.mode == Mode::Rope); int golpes = 0;
+        for (int i = 0; i < 8; i++) { cero(); der(0, i & 1 ? -1.f : 1.f); mide(300); if (sac > 2.5f && (i & 1 ? -pMin : pMax) > .6f) golpes++; OK(lx * lx + ly * ly < .01f); }
+        OK(golpes == 8); der(0, 0); mide(900);
+        for (int i = 0; i < 4; i++) { cero(); toque(R2); mide(250); OK(sac > 2.5f); mide(250); }
+        v = {}; toque(tB); ms(100); OK(v.pulsos[kWB] == 1); v = {}; toque(tA); ms(100); OK(v.pulsos[kWA] == 1);   // parar y soltarse
+        // Escalera: el derecho no hace nada. Y al bajar, no sale un espadazo.
+        banderas(0x20000); ms(300); cero(); der(0, 1); mide(300); OK(sac < 2.2f && std::fabs(g.pitch) < .1f); der(0, 0); ms(300);
+        banderas(0x10000); ms(200); der(0, 1); ms(60); v = {}; banderas(0); ms(600); OK(n.mode == Mode::Foot && !v.total()); der(0, 0); estado(0); ms(900);
+    }
     PARTE("nada residual al cambiar de modo") {
         const struct { std::function<void()> a, b; } pasos[] = {
             {[] { selector = true; }, [] { selector = false; }}, {[] { estado(0x80); }, [] { estado(0x40000); }},

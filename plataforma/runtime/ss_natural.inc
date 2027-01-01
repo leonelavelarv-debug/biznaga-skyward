@@ -168,6 +168,10 @@ struct NaturalState {
     bool panelSeen = false;  // el juego llegó a abrirla
     int aReads = 0;          // lecturas de A sin nada con que interactuar
     uint32_t wheelMs = 0, dowseMs = 0;   // última vez con la tecla de la rueda y del rastreo puesta
+    // Cuerda y enredadera: hacia dónde fue el último golpe del mando y cuánto le queda.
+    float ropeX = 0, ropeY = 0;
+    bool ropeDown = false, ropeOut = false;
+    int ropeLeft = 0;
     bool talk = false;       // hay un diálogo o una escena: A y B son del texto
     bool dowse = false;      // ↑ se pulsó con «rastrear»: es la rueda de objetivos desde el principio
     bool inside = false;     // la primera persona del rastreo está puesta
@@ -511,7 +515,8 @@ uint32_t SSKey(uint32_t key, uint32_t keys, Mode mode, const PlayerView& p, cons
         case Mode::Bird: { const uint32_t b = t.tecla({68,125,2}); return b ? b : kWDown; }   // desmontar
         case Mode::Fall: { const uint32_t b = t.tecla({40,145}); return b ? b : kWB; }        // paravela
         case Mode::Beetle: { const uint32_t b = t.tecla({11,72,87,5,57,71}); return b ? b : kWA; }
-        case Mode::Cart: case Mode::Rope: ev |= eFlap; return 0;
+        case Mode::Cart: ev |= eFlap; return 0;
+        case Mode::Rope: ev |= eSwing; return 0;      // balancearse, saltar
         case Mode::Harp: case Mode::Dial: case Mode::Lock: return kWA;
         default: return 0;
         }
@@ -649,7 +654,9 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         n.gate = !center && !aloft && mode != Mode::Menu && mode != Mode::Wheel && mode != Mode::Pull;
         if (n.runs) n.latch[kKeyB] = 0;
         n.runs = n.waitRun = false;
-        n.hold0 = 0;
+        n.hold0 = n.ropeLeft = 0;
+        n.ropeDown = false;
+        n.ropeOut = true;            // el derecho pasa antes por el centro
         n.own = n.lit = n.strike = n.spent = false;
         n.upMs = n.outMs = 0;
         if (n.tug) std::fprintf(stderr,"[ss-pad] fin de la escena de la espada, paso %d (accion=%x)\n",n.tug,p.action);
@@ -801,9 +808,42 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         g.pitch = 1.48f;
         g.roll = Approach(g.roll,-x*1.18f,.45f);
         break;
-    case Mode::Rope:
-        if (ev & eFlap) pulse(1);
+    case Mode::Rope: {
+        // Cuerda: «balancearse» es mover el mando de un lado a otro. Enredadera: «saltar» es un
+        // golpe hacia donde se quiere ir. El derecho lo da al llegar al borde, sin que importe lo
+        // rápido, y otra vez al pasar al lado contrario. R2 alterna en la cuerda y, en la
+        // enredadera, salta hacia donde apunte el izquierdo, o hacia arriba.
+        const bool vine = p.flags & 0x10000, rope = p.flags & 0x400000;
+        const float m = std::sqrt(x*x+y*y);
+        bool go = false;
+        float dx = 0, dy = 0;
+        if (center) n.ropeOut = false;
+        else if ((vine || rope) && m > .55f && !(keys & kTunaSSLShoulder) && !g.sw.len && (!n.ropeOut || (n.ropeX*x+n.ropeY*y) < -.35f*m)) {
+            go = true; dx = x/m; dy = y/m;
+        }
+        if ((ev & eSwing) && (vine || rope) && !g.sw.len && !go) {
+            const float l = std::sqrt(lx*lx+ly*ly);
+            go = true;
+            if (vine && l > .2f) dx = lx/l, dy = ly/l;
+            else dy = vine || !n.ropeDown ? 1.f:-1.f;
+        }
+        if (go) {
+            n.ropeX = dx; n.ropeY = dy; n.ropeOut = !center;
+            n.ropeDown = dy > 0;
+            n.ropeLeft = 8;
+            SSCut(-dx,dy);
+            if (++n.lines <= 2000) std::fprintf(stderr,"[ss-pad] %s: hacia %.1f,%.1f accion=%x flags=%08x rotulo=%u\n",vine ? "salto en la enredadera":"balanceo",double(dx),double(dy),p.action,p.flags,t.hay ? t.a[rMando]:0u);
+        } else if (!g.sw.len && center) {
+            g.yaw += Clamp(-g.yaw*.25f,-.15f,.15f);      // de vuelta al frente, sin que cuente como golpe
+            g.pitch += Clamp(-g.pitch*.25f,-.15f,.15f);
+        }
+        if (n.ropeLeft > 0) {
+            // El juego puede tomar la dirección del salto del stick izquierdo: que digan lo mismo.
+            if (vine) r.lx = n.ropeX, r.ly = n.ropeY;
+            --n.ropeLeft;
+        }
         break;
+    }
     case Mode::Harp:
         // Con el rótulo de «rasguear», basta mover el derecho. Sin él hace falta R2 o A: un
         // golpe de stick suelto es para la espada, y la lira no llegó a salir.
@@ -1019,6 +1059,7 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
             g.yaw = Approach(g.yaw,s.yaw1,k);
             g.pitch = Approach(g.pitch,s.pitch1,k);
             rot = {-(g.pitch-pitch)/(2*kPi*kDt),(g.yaw-yaw)/(2*kPi*kDt),0};
+            if (mode == Mode::Rope) a.x = s.mx*amp, a.y = s.my*amp;   // aquí sirve el giro o la sacudida
         }
         else {
             const float k = (s.frame+1.f)/s.len;

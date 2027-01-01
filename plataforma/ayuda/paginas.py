@@ -16,7 +16,7 @@ PAGES = [
     ('Objetos y mapa', 'Elige con el stick derecho y suelta el botón.',
      [('R2','Mantén para la rueda. Un toque: usar.'),('R1','Mantén para la alforja.'),
       ('Bombas','Arriba y R2 lanza. Abajo y R2, rueda.'),('Start / Select','Inventario / mapa.')]),
-    ('Menús, vuelo y salida', 'Al cerrar la ayuda, el juego arranca en el título.',
+    ('Menús, vuelo y salida', 'En cuerdas y enredaderas, el stick derecho balancea y salta.',
      [('Menús','Stick derecho. R1 afina, Y centra.'),('Pelícaro','Izquierdo. A aletea, X ataca, R2 baja.'),
       ('Agua, caída','A bucea, L3 impulso. R2 paravela.'),('Salir','Mantén Select y Start para ir a KNULLI.')])
 ]

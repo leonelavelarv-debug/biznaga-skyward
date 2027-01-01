@@ -38,7 +38,9 @@ A está a la derecha, B abajo, X arriba e Y a la izquierda.
 | Bombas | Derecho arriba y R2 lanza; abajo y R2 la hace rodar. A la deja. |
 | Escarabajo | Izquierdo dirige, R2 agarra o suelta, B vuelve. |
 | Barca | Izquierdo dirige, R2 saca el cañón; con él fuera, derecho apunta y R2 dispara. B lo guarda. |
-| Vagoneta / cuerda colgante | Izquierdo inclina, R2 salta / da impulso. B suelta la cuerda. |
+| Vagoneta | Izquierdo inclina, R2 salta. |
+| Cuerda colgante | Derecho arriba y abajo (o R2 varias veces) balancea. Izquierdo sube y baja, B para, A se suelta. |
+| Enredadera | Izquierdo trepa. Derecho salta hacia ese lado; R2, hacia donde apunte el izquierdo, o arriba. |
 | Cuerda floja | Izquierdo camina, derecho equilibra. |
 | Lira | Derecho de lado a lado. X o B la guarda. |
 | Cerraduras | Derecho gira en dos ejes, izquierdo en el tercero, Y vuelve al principio, A o R2 encaja. |
