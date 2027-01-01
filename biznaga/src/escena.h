@@ -41,7 +41,8 @@ public:
             a.nueva = false;
             if (renglones < 1500) { renglones++; char o[5]; texto(a.orden, o); fprintf(f, "[escena] %s perfil=%d\n", o, perfil(ver, dueno(ver, a.este))); }
         }
-        if (!activa || !libre) { avance = paso; dichos = 0; return parada_ = false; }
+        // En el menú de guardar el juego espera al jugador: no es una parada, y seguir lo cerraría.
+        if (!activa || !libre || !strcmp(nombre, "Save")) { avance = paso; dichos = 0; return parada_ = false; }
         const uint32_t lleva = paso - avance;
         if (!lleva) dichos = 0;
         parada_ = lleva >= kParada;
@@ -89,10 +90,13 @@ private:
     }
     template <class Ver> static double leeF(Ver&& ver, uint32_t d) { const uint32_t u = leeU(ver, d); float v; memcpy(&v, &u, 4); return v; }
     // fBase_c vivo: ACTIVE en +A y tabla virtual en +60.
-    template <class Ver> static bool esActor(Ver&& ver, uint32_t w) { const uint8_t* p = (w >> 28 & ~1u) == 8 && !(w & 3) ? ver(w, 0xCC) : nullptr; if (!p || p[10] > 1) return false; const uint32_t vt = leeU(ver, w + 0x60); return (vt >> 28 & ~1u) == 8 && leeU(ver, vt + 8); }   // las dos primeras de la tabla son cero
+    template <class Ver> static bool esActor(Ver&& ver, uint32_t w) { const uint8_t* p = (w >> 28 & ~1u) == 8 && !(w & 3) ? ver(w, 0xCC) : nullptr; if (!p || p[10] > 1 || (p[8] << 8 | p[9]) > 0x300) return false;
+        // La tabla no se lee: la de los que vienen en su propio REL (los kikwis) está por encima de
+        // 0x81800000, fuera de lo que da `ver`. Basta con que apunte al ejecutable o a los REL.
+        const uint32_t vt = leeU(ver, w + 0x60); return vt >= 0x80004000 && vt < 0x82800000 && !(vt & 3); }
     template <class Ver> static uint32_t dueno(Ver&& ver, uint32_t este) {
-        for (uint32_t i = 0; i < 0x50; i += 4) if (const uint32_t w = leeU(ver, este + i); esActor(ver, w)) return w;
-        return 0;
+        const uint32_t w = leeU(ver, este + 0x10);   // siempre ahí; los que son del propio juego llevan cero
+        return esActor(ver, w) ? w : 0;
     }
     template <class Ver> static int perfil(Ver&& ver, uint32_t a) { return a ? int(leeU(ver, a + 8) >> 16) : -1; }
     // Los que no están en la escena también preguntan, y reciben «????» (o basura).

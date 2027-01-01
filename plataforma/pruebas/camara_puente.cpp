@@ -130,12 +130,12 @@ int main() {
     {
         const u32 ev = 0x80A00000, fay = 0x80A01000, link = 0x80A01100, puerta = 0x80A01200, actor = 0x80A02000;
         ponU(0x80575378, ev), ponU(ev + 0x184, 3), memcpy(m(ev + 0x94), "KikwiFi", 8);
-        ponU(fay + 8, actor), ponU(actor + 8, 0x01370100), ponU(actor + 0x60, 0x80A03000), ponU(0x80A03008, 0x80200000);
+        ponU(fay + 4, 0x80A02800), ponU(fay + 0x10, actor), ponU(actor + 8, 0x01370100), ponU(actor + 0x60, 0x81FC6320);   // su tabla, en un REL que `ver` no da
         ponU(fay + 0x40, 0x4D4F5645), ponU(link + 0x40, 0x57414954), ponU(puerta + 0x40, 0x3F3F3F3F);   // MOVE, WAIT, ????
         // Lista de actores del juego: Link, un kikwi cerca y otro actor lejos.
         const u32 nodos = 0x80A04000; const u32 otros[3] = {0x80A05000, 0x80A07000, 0x80A09000}, perfiles[3] = {200, 234, 77};
         ponU(0x805B84FC, nodos);
-        for (u32 i = 0; i < 3; i++) { ponU(nodos + 16 * i + 4, i < 2 ? nodos + 16 * i + 16 : 0), ponU(nodos + 16 * i + 8, otros[i]), ponU(otros[i] + 8, perfiles[i] << 16 | 0x100), ponU(otros[i] + 0x60, 0x80A03000); ponF(otros[i] + 0xC0, i == 2 ? 9000.f : 100.f * float(i)); }
+        for (u32 i = 0; i < 3; i++) { ponU(nodos + 16 * i + 4, i < 2 ? nodos + 16 * i + 16 : 0), ponU(nodos + 16 * i + 8, otros[i]), ponU(otros[i] + 8, perfiles[i] << 16 | 0x100), ponU(otros[i] + 0x60, i == 1 ? 0x81FC7000 : 0x80501C00); ponF(otros[i] + 0xC0, i == 2 ? 9000.f : 100.f * float(i)); }
         ponU(otros[1] + 0x800, 0xC0FFEE);
         ponU(0x8100009C, 0x805B7E00);
         auto pregunta = [](u32 d) { ctx.gpr[1] = kPila, ctx.gpr[3] = d; func_8009CF10(&ctx); return ctx.gpr[3]; };
@@ -152,6 +152,11 @@ int main() {
         for (int i = 0; i < 20; i++) ponU(0x80901004, 16), pregunta(link), marcador();
         OK(leeU(fay + 0x44) == antes + 1 && leeU(link + 0x44) == 1);
         for (int i = 0; i < 200; i++) ponU(0x80901004, 16), pregunta(fay), marcador();
+        // En el menú de guardar se puede estar lo que se quiera, y → no lo cierra.
+        memcpy(m(ev + 0x94), "Save\0\0\0", 8), ponU(fay + 0x40, 0x61637430), ponU(fay + 0x44, 0);
+        for (int i = 0; i < 400; i++) { ponU(0x80901004, 16), pregunta(fay); OK(!marcador()->parada); } BiznagaSeguir();
+        for (int i = 0; i < 20; i++) ponU(0x80901004, 16), pregunta(fay), marcador(); OK(!leeU(fay + 0x44));
+        memcpy(m(ev + 0x94), "KikwiFi", 8);
         // El kikwi que no acaba de girarse: sigue solo a los 4 s. En la charla, a los 10 y sin texto.
         auto cuanto = [&](u32 o, bool texto) { ponU(fay + 0x40, o), ponU(fay + 0x44, 0); for (int i = 1; i < 900; i++) { ponU(0x81013C10 + 0x728, texto ? 0x80905000 : 0), ponU(0x81013C10 + 0x730, texto ? 0x80905000 : 0); ponU(0x80901004, 16), pregunta(fay), pregunta(puerta), marcador(); if (leeU(fay + 0x44)) return i; } return 0; };
         for (int v = 0; v < 2; v++) { int i = cuanto(0x746B746E, false); OK(i > 115 && i < 130); i = cuanto(0x74616C6B, false); OK(i > 295 && i < 310); }
