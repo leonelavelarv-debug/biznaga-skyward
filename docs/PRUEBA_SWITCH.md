@@ -68,7 +68,7 @@ Qué prueba y qué no:
 | Teclas, cortes, giros, remate, espada lenta | Sí | No |
 | Contexto por los rótulos del juego | Sí, con un marcador que los borra como el de verdad | Los rótulos llegan (registro del 31 dic, 14:56) |
 | Start y Select | Sí | Abren y cierran inventario y mapa (mismo registro). En una escena el juego no los deja |
-| Rastreo (↑) | Sí | Dejaba a Link sin andar hasta salir; corregido, sin confirmar |
+| Rastreo (↑) | Sí | Dejaba a Link sin andar, y al mover el stick se cerraba la rueda (video del 31 dic); corregido, sin confirmar |
 | Cámara: cuentas, paredes, transiciones | Sí | No |
 | Cámara: el desvío enlaza y no altera registros ni pila | Sí, con el código real del puente | Sí: gira y vuelve, 14 veces. En 3 de 11 el juego quedó a 25-29 grados al soltarla |
 | Cámara: el juego pasa por el desvío | `execute()`, la de seguimiento y las dos de paredes salen en los perfiles de tus pruebas de velocidad; `setView()` no, porque el juego solo la usa en escenas | No |

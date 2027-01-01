@@ -302,7 +302,7 @@ void controles() {
             der(-.7f, .7f); ms(150); const float y = g.yaw, p = g.pitch; OK(y > .3f && p > .2f); tecla(t, false); der(.3f, -.3f); ms(40); OK(g.yaw == y && g.pitch == p);
             der(-.9f, .3f); estado(0); v = {}; ms(900); OK(n.mode == Mode::Foot && !v.total()); der(0, 0); ms(300); flick(0); ms(500); OK(v.cortes[0] == 1 && v.total() == 1);
         }
-        tecla(ARR, true); ms(100); estado(1u << 23); izq(1, 0); ms(150); OK(g.yaw < -.4f && F(S + kFsStick) == 0); izq(0, 0); der(-1, 0); ms(150); OK(g.yaw > .4f); der(0, 0); tecla(ARR, false); estado(0); ms(300);
+        tecla(ARR, true); ms(100); estado(1u << 23); izq(1, 0); ms(350); OK(g.yaw < -.4f && F(S + kFsStick) == 0); izq(0, 0); der(-1, 0); ms(450); OK(g.yaw > .4f); der(0, 0); tecla(ARR, false); estado(0); ms(300);
     }
     // Registro del 31 de diciembre, 14:56: tras usar el rastreo, el bit 23 se quedó encendido y
     // Link no podía andar, guardar la espada ni abrir nada hasta salir del juego.
@@ -318,6 +318,24 @@ void controles() {
         ms(300); tecla(L1, true); der(1, 0); ms(200); OK(cam(2)); der(0, 0); tecla(L1, false);
         // Lo mismo si el juego se deja puesto el de una rueda.
         estado(0x100); ms(200); izq(0, 1); ms(900); OK(n.mode == Mode::Foot && F(S + kFsStick + 4) > .9f); izq(0, 0); estado(0); ms(200);
+    }
+    // Video del 31 de diciembre: con ↑ puesta, mover el stick señalaba a Zelda y cerraba la rueda.
+    PARTE("rastreo: elegir con el stick sin que parezca un espadazo") {
+        auto camaraJuego = [](uint32_t c) { Memory::Write32(A + 0x368, c); };
+        for (int caso = sinRotulos ? 1 : 0; caso < 2; caso++) for (int d = 0; d < 5; d++) {   // caso 0: con rótulo y sin bit; 1: con el bit 23
+            const float ang = d * kPi / 4, X = std::cos(ang), Y = std::sin(ang);
+            if (!caso) rotulo(rC, 82);
+            float giro = 0, y0 = g.yaw, p0 = g.pitch; bool suelta = false; v = {};
+            auto pasa = [&](int k, bool c) { for (int i = 0; i < k; i += 5) { ms(5); giro = std::max({giro, std::fabs(g.yaw - y0), std::fabs(g.pitch - p0)}); y0 = g.yaw, p0 = g.pitch; if (c && !(hold() & kWC)) suelta = true; } };
+            tecla(ARR, true); ms(70); pasa(100, true); if (caso) estado(1u << 23); camaraJuego(0x40); pasa(500, true); OK(n.mode == Mode::Wheel && std::fabs(g.pitch) < .02f);
+            der(X, Y); pasa(500, true); der(0, 0); pasa(200, true); der(X, Y); pasa(600, true);
+            OK(std::fabs(g.yaw + .59f * X) < .06f && g.pitch > (d == 2 ? .42f : .2f)); OK(!suelta && v.pulsos[kWC] == 1 && !v.total());
+            const float y = g.yaw, p = g.pitch; tecla(ARR, false); der(0, 0); pasa(120, false); OK(g.yaw == y && g.pitch == p && !(hold() & kWC));   // al soltar no cambia de objetivo
+            estado(0); pasa(900, false); OK(n.mode == Mode::Aim && std::fabs(g.pitch) < .03f && !n.ease);
+            der(1, 0); pasa(300, false); OK(g.yaw < -.1f); der(0, 0); pasa(200, false);      // y ya se busca con el derecho
+            OK(giro < .1001f && !v.total() && !v.escudo); camaraJuego(0); rotulo(rC); ms(700); OK(n.mode == Mode::Foot);
+        }
+        if (!sinRotulos) { rotulo(rC, 81); tecla(ARR, true); ms(200); camaraJuego(0x40); ms(200); OK(n.mode == Mode::Aim); tecla(ARR, false); camaraJuego(0); rotulo(rC); ms(500); }   // solo mirar
     }
     PARTE("nada residual al cambiar de modo") {
         const struct { std::function<void()> a, b; } pasos[] = {

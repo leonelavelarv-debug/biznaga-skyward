@@ -52,6 +52,9 @@ A está a la derecha, B abajo, X arriba e Y a la izquierda.
 - **Las ruedas y el rastreo duran lo que su tecla.** El juego deja encendido el bit del rastreo al
   soltar ↑; desde entonces manda el control a pie, con el derecho despacio para buscar. ↑ otra vez
   se lo pide de nuevo al juego y A guarda la espada.
+- **En la rueda del rastreo la mano va despacio** (unos 0,2 s de punta a punta). De golpe, el juego
+  lo toma por un espadazo y la cierra con ↑ puesta. Mantén ↑, lleva el derecho al objetivo, suelta ↑
+  y después el stick: al soltar ↑ el objetivo ya no cambia.
 - **El derecho espera al centro** después de una rueda, un menú, una mira o la cámara.
 - **Ya no hay atajos.** L3, R3 y → con otra tecla no cambian el salto de dibujo, la resolución
   ni guardan capturas, tampoco con `TUNA_DEBUG=1`. Esas acciones siguen en el código, sin botón

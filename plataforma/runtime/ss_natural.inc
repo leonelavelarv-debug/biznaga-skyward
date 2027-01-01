@@ -147,6 +147,7 @@ struct MenuInput {
     bool clock = false, blocked = false;
 };
 
+constexpr float kDowseTurn = .08f;   // giro por lectura; 0,10 ya se probó en la consola sin que cortara
 constexpr int kTugUp = 140;   // paso del tirón en que la espada queda en alto
 struct NaturalState {
     MenuInput menu;
@@ -166,6 +167,9 @@ struct NaturalState {
     bool panelSeen = false;  // el juego llegó a abrirla
     int aReads = 0;          // lecturas de A sin nada con que interactuar
     uint32_t wheelMs = 0, dowseMs = 0;   // última vez con la tecla de la rueda y del rastreo puesta
+    bool dowse = false;      // ↑ se pulsó con «rastrear»: es la rueda de objetivos desde el principio
+    bool inside = false;     // la primera persona del rastreo está puesta
+    bool ease = false;       // el mando vuelve al frente despacio después del rastreo
     bool sawDive = false;    // el juego ya enseñó «bucear» alguna vez
     bool gate = false;       // el stick derecho no cuenta hasta volver al centro
     bool high = false, cannon = false, harp = false;
@@ -572,6 +576,16 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
     if (!n.wheelMs || now-n.wheelMs > 700) q.state &= ~0x180u;
     if (!n.dowseMs || now-n.dowseMs > 150) q.state &= ~0x800000u;
     Mode mode = DetectMode(q,t);
+    const bool held = n.dowseMs && now-n.dowseMs <= 150;
+    if (held && (p.state & (1u<<23))) n.dowse = true;
+    if (!held) n.ease |= n.dowse, n.dowse = false;
+    if (n.ease && std::fabs(g.yaw)+std::fabs(g.pitch) < .02f) n.ease = false;
+    if (n.dowse && (mode == Mode::Foot || mode == Mode::Aim)) mode = Mode::Wheel;
+    const bool inside = n.dowse && n.latch[11] == kWC && (p.camera & 0x1c6);
+    if (n.inside && !inside && n.dowse && n.latch[11] == kWC && (keys & kTunaSSUp) && ++n.lines <= 2000)
+        std::fprintf(stderr,"[ss-pad] el juego cerró el rastreo con la cruceta puesta: mando=%.2f,%.2f accion=%x estado=%08x flags=%08x cam=%08x golpe=%u\n",
+                     double(g.yaw),double(g.pitch),p.action,p.state,p.flags,p.camera,p.attack);
+    n.inside = inside;
     const bool sureHarp = mode == Mode::Harp;
     if (t.donde({85}) >= 0) n.sawDive = true;
     // El actor puede seguir a pie durante una pausa. Recordar el botón que la abrió.
@@ -610,7 +624,7 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
                            (mode == Mode::Foot || mode == Mode::Gesture);
         // La espada vuelve al frente poco a poco: el salto desde el sector de una rueda o
         // desde el puntero le parecía un corte al juego.
-        if ((mode != Mode::Foot && mode != Mode::Gesture) || aloft) {
+        if (((mode != Mode::Foot && mode != Mode::Gesture) || aloft) && !n.dowse && !(n.ease && mode == Mode::Aim)) {
             g.pitch = aloft ? 1.5f : 0;
             g.yaw = 0;
         }
@@ -665,7 +679,9 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
                 n.runs = moves && SSCanRun(p,t,keys);
                 n.latch[i] = n.runs ? kWA : moves ? SSCancel(t) : SSKey(k,keys,mode,p,t,ev);
                 n.waitRun = !n.latch[i];
-            } else n.latch[i] = SSKey(k,keys,wasPanel && i == kKeyB ? Mode::Menu : mode,p,t,ev);
+            } else if (k == kTunaSSUp && mode == Mode::Wheel && n.dowse) n.latch[i] = kWC;   // otra vez, antes de cerrarse
+            else n.latch[i] = SSKey(k,keys,wasPanel && i == kKeyB ? Mode::Menu : mode,p,t,ev);
+            if (k == kTunaSSUp && n.latch[i] == kWC && t.es(rC,{82})) n.dowse = true, n.dowseMs = now;
             if (k == ssRT && mode == Mode::Boat && !t.hay && n.latch[i] == kWB) n.cannon = true, g.yaw = g.pitch = g.roll = 0;
             if (k == kTunaSSEast && mode == Mode::Boat && !t.hay) n.cannon = false;
         }
@@ -712,10 +728,16 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         if (!files) SSPanelWalk(r,p,walkX,walkY);
         break;
     case Mode::Aim:
+        if (n.ease) {
+            g.yaw += Clamp(-g.yaw,-kDowseTurn,kDowseTurn);
+            g.pitch += Clamp(-g.pitch,-kDowseTurn,kDowseTurn);
+            n.ease = g.yaw != 0 || g.pitch != 0;
+            break;
+        }
         SSPoint(x,y,ev & eCenter);
         break;
     case Mode::Wheel:
-        if (p.state & (1u<<23)) {
+        if (n.dowse || (p.state & (1u<<23))) {
             // Rastreo: el derecho, y también el izquierdo si el derecho está quieto.
             if (x*x+y*y <= .04f) { x = lx; y = ly; }
             r.lx = r.ly = 0;
@@ -723,6 +745,17 @@ uint32_t NaturalStep(TunaSSRaw& r, const PlayerView& p, V3& rot, V3& acc, V3& fs
         // Al soltar, el pulgar vuelve al centro a la vez: que no cambie el sector.
         if (hold & (kWB|kWC|kWMinus)) n.hold0 = 8;
         else if (n.hold0 > 0) { --n.hold0; x = y = 0; }
+        if (n.dowse) {
+            // De golpe, el juego lo toma por un espadazo: sale de la primera persona y cierra la
+            // rueda con el objetivo ya señalado (video del 31 de diciembre). Con el mando quieto
+            // la mano está abajo, en el ojo; hacia los lados hay que subirla a media altura.
+            if (x*x+y*y > .04f) {
+                const float up = std::max(y,0.f)+.5f*std::fabs(x)*(1-std::min(1.f,std::fabs(y)));
+                g.yaw += Clamp(-.59f*x-g.yaw,-kDowseTurn,kDowseTurn);
+                g.pitch += Clamp(.445f*(y < 0 ? y : up)-g.pitch,-kDowseTurn,kDowseTurn);
+            }
+            break;
+        }
         if (x*x+y*y > .04f) { g.yaw = -.59f*x; g.pitch = .445f*y; }
         break;
     case Mode::Bird:
