@@ -1,7 +1,7 @@
 # El hilo de dibujo
 
-Con Pitaya el juego avanza a sus 30 pasos por segundo, pero la pantalla muestra 15 imágenes: el hilo que manda los
-dibujos a la GPU necesita unos 49 ms por imagen y tendría que bajar de 33. Se ajustó una recta a 214 bloques del registro:
+Con Pitaya el juego avanza a sus 30 pasos por segundo, pero la pantalla mostraba 15 imágenes. Una parte era el hilo que
+manda los dibujos a la GPU, que necesitaba unos 49 ms por imagen; la otra, la regla que salta imágenes (al final). Se ajustó una recta a 214 bloques del registro:
 
 | Gasto de CPU por imagen | |
 |---|---|
@@ -34,9 +34,8 @@ dibujos a la GPU necesita unos 49 ms por imagen y tendría que bajar de 33. Se a
 | Menos pases | ≈ 50,0 ms |
 | Las tres | ≈ 43,4 ms |
 
-Un dibujo cuesta 17 µs en el ensayo del driver; unidos de 50 en 50, 0,6. La pantalla seguía en 15 imágenes porque por
-encima de 33 ms el juego dibuja un paso de cada dos. «Unir» está sin medir en la consola. El hilo del juego gasta unos
-12 ms más en los pasos que se dibujan, así que con este hilo resuelto el límite siguiente es él.
+Un dibujo cuesta 17 µs en el ensayo del driver; unidos de 50 en 50, 0,6. Con «unir» (0.1.4), quieto en el mismo sitio, los
+dibujos por imagen bajaron de unos 1230 a unos 735 y este hilo a 37-38,5 ms.
 
 Los píxeles son los mismos. `prueba_gles` lo comprueba con cuadros al azar: sin texturas estiradas, iguales byte a byte.
 Con texturas estiradas, la GPU puede redondear un nivel distinto por interpolar en otra posición.
@@ -58,3 +57,16 @@ Parado en una zona cargada, dos o tres minutos.
 Con `BIZNAGA_BANCO=2` mide además, al arrancar, lo que cuesta cada orden en el driver con dibujos inventados.
 
 `cuadro.txt` es la lista de dibujos y copias de la imagen más cargada: estados y direcciones, ni texturas ni modelos.
+
+## Por qué seguía en 15 imágenes exactas
+
+La regla que salta imágenes cuando el juego se atrasa (`salto.h`) se trababa sola. Miraba el reloj después de mandar la
+imagen, unos 12 ms más tarde en los pasos que dibujan que en los que no, y ese vaivén (45 y 21 ms) le parecía atraso.
+Saltada la primera, saltaba una de cada dos aunque sobrara tiempo. Desde la 0.1.5:
+
+- El paso se mide desde su principio, sin lo que tardó en mandar la imagen, y un paso corto devuelve el atraso.
+- También salta si hay tres imágenes esperando a la GPU: con tres, el motor frena al juego entero.
+- Unir los dibujos y entregar el cuadro lo hace el hilo que interpreta (`Cola::entregar`), no el del juego.
+
+Un paso con imagen le cuesta al hilo del juego algo más de los 33 ms que tiene, así que alguna hay que saltar. Una
+simulación con los tiempos medidos da entre 19 y 26 imágenes por segundo según la escena; en la consola está sin medir.

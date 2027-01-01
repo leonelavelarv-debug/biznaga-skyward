@@ -11,20 +11,25 @@
 
 namespace bz {
 // Decide con el reloj. Aparte del runtime para poder probarlo.
+//
+// `deuda` es lo atrasado que va el juego de verdad: los pasos cortos la devuelven. Antes se
+// miraba al empezar la lógica, que en un paso con imagen llega después de dibujarla, y se
+// olvidaba solo la mitad: ese vaivén (45 y 21 ms) pasaba por atraso, y una vez que saltaba
+// una imagen ya saltaba una de cada dos para siempre. Por eso se quita `dibujo`.
 struct Salto {
     double deuda = 0, ultimo = -1;
     bool saltado = false;
-    // Al empezar la lógica de un paso (ahora, en ms): ¿sobra su imagen?
-    bool decidir(double ahora, bool activo) {
-        constexpr double paso = 1000 / 29.97;
-        const double dt = ultimo < 0 ? paso : ahora - ultimo;
-        ultimo = ahora;
-        // Una carga no es lentitud: no se recupera. Un paso a tiempo olvida la
-        // mitad de lo atrasado, para no seguir saltando cuando ya va bien.
-        if (dt > 400) deuda = 0;
-        else if (dt < paso + 1) deuda *= .5;
-        else deuda = deuda + dt - paso < 120 ? deuda + dt - paso : 120;
-        saltado = activo && !saltado && deuda > 10;  // nunca dos seguidas
+    // Al empezar la lógica de un paso (ahora, en ms): ¿sobra su imagen? `dibujo`: lo que
+    // este paso tardó en mandar la imagen anterior. `cola`: imágenes que esperan a la GPU.
+    bool decidir(double ahora, bool activo, double dibujo = 0, int cola = 0) {
+        constexpr double paso = 1000 / 29.97, umbral = 12;
+        const double inicio = ahora - dibujo, dt = ultimo < 0 ? paso : inicio - ultimo;
+        ultimo = inicio;
+        // Una carga no es lentitud: no se recupera.
+        deuda = dt > 400 ? 0 : deuda + dt - paso;
+        deuda = deuda < 0 ? 0 : deuda > 120 ? 120 : deuda;
+        // Nunca dos seguidas. Con tres en la cola el runtime frena al juego un retrazo entero.
+        saltado = activo && !saltado && (deuda > umbral || cola >= 3);
         return saltado;
     }
 };

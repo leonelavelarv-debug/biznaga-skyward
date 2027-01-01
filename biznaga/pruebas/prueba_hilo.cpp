@@ -8,11 +8,15 @@
 #include "gxe.h"
 #include "../src/base.h"
 #include "../src/cuadro.h"
+#include "../src/lotes.h"
 #include "../src/pintor.h"
 using namespace prueba;
 using namespace bz;
 
 static u64 correr(bool imagen) {
+    // Con la unión encendida y los shaders de lote dados por listos.
+    unirActivo = true;
+    u64 unidos = 0;
     tuna_gx_set_memory(ram.data(), u32(ram.size()), nullptr, 0), tuna_gx_init();
     u64 h = 1;
     u32 s = 7;
@@ -23,7 +27,7 @@ static u64 correr(bool imagen) {
         for (int k = 0; k < 700; k++) {
             base(), orto(640, 456), identidad(0);
             matriz(0, {1, 0, 0, float(az() % 500), 0, 1, 0, float(az() % 400), 0, 0, 1, 0});
-            bp(0x40, (k & 1) | 3 << 1 | 1 << 4);
+            bp(0x40, (k / 20 & 1) | 3 << 1 | 1 << 4);
             quad(0, 0, float(4 + az() % 90), float(4 + az() % 50), az() | 255);
             if (k % 97 == 0) tuna_gx_flush();
         }
@@ -35,10 +39,15 @@ static u64 correr(bool imagen) {
             h = huella(c->vtx.data(), c->vtx.size(), h);
             h = huella(c->idx.data(), c->idx.size() * 2, h);
             h = huella(c->ubo.data(), c->ubo.size(), h);
-            h = h * 31 + c->dibujos.size() + c->ops.size() * 7;
+            h = h * 31 + c->dibujos.size() + c->ops.size() * 7 + c->unidos * 13;
+            unidos += c->unidos;
         }
+        std::lock_guard<std::mutex> l(lotes.c);
+        for (auto& e : lotes.estado) e.second = Lotes::LISTO;
+        lotes.pedidos.clear();
         (void)imagen;
     }
+    if (!unidos) fputs("  MAL no unió nada\n", stderr), exit(1);
     return h;
 }
 // Con un reloj que avanza 1000 ns por dibujo grabado, el tiempo de cada cuadro

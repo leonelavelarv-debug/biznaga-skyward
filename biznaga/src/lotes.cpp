@@ -24,7 +24,8 @@ constexpr u32 kMinLote = 3, kMallaChica = Malla::kChica, kSueltosMax = 60000;
 // Mirar qué lee un shader es generarlo: una vez por clave en toda la partida.
 struct Fija { bool apta = false; u32 total = 0, regs = 0; ClaveTev lote; };
 const Fija& mirar(const ClaveTev& k) {
-    static std::unordered_map<u64, Fija> vistas;  // solo la usa el hilo que interpreta
+    // Solo la usa el hilo que interpreta, que al salir puede seguir vivo: no se destruye.
+    static auto& vistas = *new std::unordered_map<u64, Fija>;
     if (vistas.size() > 8192) vistas.clear();
     auto [it, nueva] = vistas.try_emplace(huella(&k, sizeof k));
     Fija& f = it->second;
@@ -226,10 +227,15 @@ struct Unidor {
 
 void unirDibujos(Cuadro& c) {
     if (c.dibujos.size() < kMinLote) return;
-    Unidor u{c, {}, {}, {}, {}};
+    // La memoria se guarda de un cuadro a otro: solo entra aquí el hilo que interpreta.
+    static auto& sale = *new std::vector<Dibujo>;
+    static auto& ops = *new std::vector<Op>;
+    Unidor u{c, {}, std::move(sale), std::move(ops), {}};
     u.info.resize(c.claves.size());
-    u.sale.reserve(c.dibujos.size()), u.ops.reserve(c.ops.size());
+    u.sale.reserve(c.dibujos.size() + c.dibujos.size() / 4), u.ops.reserve(c.ops.size() + c.ops.size() / 4);
     u.correr();
+    sale = std::move(u.sale), ops = std::move(u.ops);  // correr() los cambió por los del cuadro
+    sale.clear(), ops.clear();
     c.conLotes = true;
 }
 }  // namespace bz

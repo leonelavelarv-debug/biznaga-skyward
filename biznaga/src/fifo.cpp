@@ -195,6 +195,7 @@ std::atomic<size_t> publicado{0};   // hasta dónde puede leer el lector
 std::atomic<bz::u32> aviso{0};
 std::atomic<bool> quiere{false};    // el juego espera el turno
 std::mutex& turno = *new std::mutex;  // protege `leido` y todo el grabador
+std::mutex& rematando = *new std::mutex;  // el lector está con un cuadro ya leído
 size_t leido;
 bool hayLector, vaciando;
 inline size_t lleno() { return size_t(tuna_gx_libre - fifo); }
@@ -217,16 +218,26 @@ bool leerHasta(size_t hasta, bool enJuego) {
     if (enJuego) bz::esperaLeer.fetch_add(ns, std::memory_order_relaxed);
     return u != 0;
 }
+void rematar() {
+    std::lock_guard<std::mutex> l(rematando);
+    bz::cola.terminar();
+}
 void lector() {
     pthread_setname_np(pthread_self(), "biznaga-gx");
     bz::u32 visto = 0;
     while (true) {
         aviso.wait(visto, std::memory_order_acquire);
         visto = aviso.load(std::memory_order_acquire);
+        rematar();
         while (!quiere.load(std::memory_order_acquire)) {
-            std::lock_guard<std::mutex> l(turno);
-            // `publicado` se lee con el turno: vaciar() puede haberlo reiniciado.
-            if (!leerHasta(publicado.load(std::memory_order_acquire), false)) break;
+            bool algo;
+            {
+                std::lock_guard<std::mutex> l(turno);
+                // `publicado` se lee con el turno: vaciar() puede haberlo reiniciado.
+                algo = leerHasta(publicado.load(std::memory_order_acquire), false);
+            }
+            rematar();
+            if (!algo) break;
         }
     }
 }
@@ -257,6 +268,14 @@ void vaciar() {
     if (const bz::u64 n = bz::cuadroEnGrabacion(); n != ultimo) ultimo = n, bz::aplicarEfectos(n), bz::perfilHiloJuego();
     vaciando = false;
 }
+}  // namespace
+bool bz::despertarLector() {
+    if (!hayLector) return false;
+    aviso.fetch_add(1, std::memory_order_release);
+    aviso.notify_one();
+    return true;
+}
+namespace {
 inline void entregar() {
     if (lleno() - entregado < kEntrega || !hayLector) return;
     entregado = lleno();
@@ -296,7 +315,7 @@ void tuna_gx_init(void) {
     if (!hayLector) return;
     std::thread(lector).detach();
     // Al salir, que el lector no toque objetos ya destruidos.
-    atexit([] { turno.lock(); });
+    atexit([] { rematando.lock(), turno.lock(); });
 }
 void tuna_gx_pipe_u8(uint8_t v) { escribirValor(v); }
 void tuna_gx_pipe_u16(uint16_t v) { escribirValor(uint16_t(__builtin_bswap16(v))); }

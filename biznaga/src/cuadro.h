@@ -3,6 +3,7 @@
 // estado GL empacado): dibujar no vuelve a mirar registros GX.
 #pragma once
 #include <atomic>
+#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -148,12 +149,21 @@ struct Cuadro {
 class Cola {
 public:
     std::unique_ptr<Cuadro> publicar(std::unique_ptr<Cuadro> c);
+    // Lo que queda por hacer con un cuadro ya leído (unir dibujos, publicarlo) no necesita la
+    // memoria del juego: lo hace el hilo que interpreta mientras el del juego sigue.
+    std::unique_ptr<Cuadro> entregar(std::unique_ptr<Cuadro> c, bool unir);
+    void terminar();         // en el hilo que interpreta
+    void esperarEntregas();  // hasta que no quede ninguna a medias
     std::shared_ptr<Cuadro> tomar();
     int pendientes();
 private:
     std::mutex cerrojo;
     std::vector<std::shared_ptr<Cuadro>> lista;
     std::vector<std::shared_ptr<Cuadro>> usados;
+    std::vector<std::unique_ptr<Cuadro>> limpios;
+    std::vector<std::pair<std::unique_ptr<Cuadro>, bool>> aMedias;
+    int enCamino = 0;
+    std::condition_variable listo;
     // Por destino: en cuántos cuadros se copió y si alguno posterior lo leyó
     // sin rehacerlo. Las que nadie lee fuera son pasos de un efecto.
     struct Historia { u32 veces = 0; bool fuera = false; };
@@ -161,6 +171,8 @@ private:
     void aprender(const Cuadro& c);
 };
 extern Cola cola;
+// Despierta al hilo que interpreta; falso si no hay (fifo.cpp).
+bool despertarLector();
 
 // Alineación de los bloques UBO (la fija el hilo de dibujo al arrancar).
 extern u32 alineaUbo;

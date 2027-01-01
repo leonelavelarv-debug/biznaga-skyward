@@ -113,8 +113,48 @@ std::unique_ptr<Cuadro> Cola::publicar(std::unique_ptr<Cuadro> c) {
     if (usados.size() > 8) usados.erase(usados.begin());
     return std::make_unique<Cuadro>();
 }
+std::unique_ptr<Cuadro> Cola::entregar(std::unique_ptr<Cuadro> c, bool unir) {
+    std::unique_ptr<Cuadro> n;
+    {
+        std::lock_guard<std::mutex> l(cerrojo);
+        aMedias.emplace_back(std::move(c), unir);
+        enCamino++;
+        if (!limpios.empty()) n = std::move(limpios.back()), limpios.pop_back();
+    }
+    if (!despertarLector()) terminar();
+    return n ? std::move(n) : std::make_unique<Cuadro>();
+}
+void Cola::terminar() {
+    while (true) {
+        std::pair<std::unique_ptr<Cuadro>, bool> t;
+        {
+            std::lock_guard<std::mutex> l(cerrojo);
+            if (aMedias.empty()) return;
+            t = std::move(aMedias.front());
+            aMedias.erase(aMedias.begin());
+        }
+        if (t.second) {
+            const long long t0 = relojGx();
+            unirDibujos(*t.first);
+            t.first->nsGx += relojGx() - t0;
+        }
+        auto n = publicar(std::move(t.first));
+        {
+            std::lock_guard<std::mutex> l(cerrojo);
+            enCamino--;
+            if (limpios.size() < 3) limpios.push_back(std::move(n));
+        }
+        listo.notify_all();
+    }
+}
+void Cola::esperarEntregas() {
+    std::unique_lock<std::mutex> l(cerrojo);
+    listo.wait(l, [&] { return enCamino == 0; });
+}
 std::shared_ptr<Cuadro> Cola::tomar() {
-    std::lock_guard<std::mutex> l(cerrojo);
+    std::unique_lock<std::mutex> l(cerrojo);
+    // Está a punto de salir: mejor esperarlo que perder un refresco.
+    if (lista.empty() && enCamino) listo.wait_for(l, std::chrono::milliseconds(50), [&] { return !lista.empty() || !enCamino; });
     if (lista.empty()) return nullptr;
     auto c = lista.front();
     lista.erase(lista.begin());
@@ -123,7 +163,7 @@ std::shared_ptr<Cuadro> Cola::tomar() {
 }
 int Cola::pendientes() {
     std::lock_guard<std::mutex> l(cerrojo);
-    return int(lista.size());
+    return int(lista.size()) + enCamino;
 }
 
 namespace {
@@ -1258,7 +1298,6 @@ void finDeCuadro() {
     if (cuadro->ops.empty()) return;
     cuadro->numero = numero;
     numero++;
-    if (!descartar && unirActivo.load(std::memory_order_relaxed)) unirDibujos(*cuadro);
     cortarTramo();  // antes de entregarlo: después ya es de otro hilo
     dibujosAntes += cuadro->dibujos.size();
     if (descartar) {
@@ -1270,7 +1309,7 @@ void finDeCuadro() {
         gxDescartado.fetch_add(cuadro->nsGx, std::memory_order_relaxed);
         cuadro->limpiar();
     } else {
-        cuadro = cola.publicar(std::move(cuadro));
+        cuadro = cola.entregar(std::move(cuadro), unirActivo.load(std::memory_order_relaxed));
     }
     bloques.clear();
     clavesCuadro.clear();
@@ -1282,6 +1321,7 @@ void finDeCuadro() {
 }
 
 void reiniciarGrabador() {
+    cola.esperarEntregas();
     corrida.clear();
     cuadro = std::make_unique<Cuadro>();
     bloques.clear(), clavesCuadro.clear(), mallas.clear(), copiasVivas.clear();

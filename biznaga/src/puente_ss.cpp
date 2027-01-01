@@ -199,9 +199,11 @@ extern "C" void DESVIO(BIZNAGA_VOCES_DIR)(CpuContext* c) {
 
 #ifdef BIZNAGA_CON_SALTO
 #include "tuna_gx.h"
+#include "tuna_stats.h"
 extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_LISTA_DIR);
 extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_BUCLE_DIR);
 static bool imagenSobra = false;  // solo el hilo del juego
+static long long nsImagen = 0;    // lo que este paso lleva gastado en mandar su imagen
 // El cuadro que se está mandando no se enseña: sigue la imagen anterior.
 static void descartarImagen() {
     imagenSobra = false;
@@ -219,7 +221,9 @@ extern "C" void DESVIO(BIZNAGA_LISTA_DIR)(CpuContext* c) {
     const EnFase f(F_HUD);
     const long long t0 = ahoraNs();
     REAL(BIZNAGA_LISTA_DIR)(c);
-    cuentaPasos.nsDibujo += ahoraNs() - t0, cuentaPasos.dibujados++;
+    const long long ns = ahoraNs() - t0;
+    nsImagen += ns;
+    cuentaPasos.nsDibujo += ns, cuentaPasos.dibujados++;
 }
 #ifdef BIZNAGA_CON_ESCENA
 // La escena 3D va aparte de drawBefore(), en una función que el juego registra.
@@ -234,7 +238,9 @@ extern "C" void DESVIO(BIZNAGA_ESCENA_DIR)(CpuContext* c) {
     const EnFase f(F_ESCENA);
     const long long t0 = ahoraNs();
     REAL(BIZNAGA_ESCENA_DIR)(c);
-    (imagenSobra ? cuentaPasos.nsEscenaVacia : cuentaPasos.nsEscena) += ahoraNs() - t0;
+    const long long ns = ahoraNs() - t0;
+    nsImagen += ns;
+    (imagenSobra ? cuentaPasos.nsEscenaVacia : cuentaPasos.nsEscena) += ns;
 }
 extern "C" void DESVIO(BIZNAGA_HUESOS_DIR)(CpuContext* c) {
     const EnFase f(F_HUESOS);
@@ -264,7 +270,8 @@ extern "C" void DESVIO(BIZNAGA_BUCLE_DIR)(CpuContext* c) {
         if (!dicho) dicho = true, registro("salto de dibujo: se descarta desde el bucle");
         descartarImagen();
     }
-    const bool sobra = salto.decidir(double(t0) * 1e-6, saltoEncendido() && p);
+    const bool sobra = salto.decidir(double(t0) * 1e-6, saltoEncendido() && p, double(nsImagen) * 1e-6, port_tuna_renderer_lag());
+    nsImagen = 0;
     if (sobra) p[3] |= kDibujo;
     const EnFase f(sobra ? F_MOVER : F_APUNTAR);
     REAL(BIZNAGA_BUCLE_DIR)(c);

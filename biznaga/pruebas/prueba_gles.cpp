@@ -497,6 +497,7 @@ static void cuadroDescartado() {
     bp(0xFF, 1);  // lo que manda puente_ss.cpp
     quad(0, 0, 100, 100, 0x00FF00FF), copiaTex(0, 0, 64, 64, 0x90000, 6, false), copiaXfb();
     tuna_gx_flush();
+    cola.esperarEntregas();
     VER(cola.pendientes() == 0, "llegaron %d a la cola", cola.pendientes());
     VER(tuna_gx_recording_frame() == n + 1, "el paso del juego cuenta igual");
     quad(0, 0, 100, 100, 0x0000FFFF), copiaXfb();
@@ -743,6 +744,7 @@ static void colaCuadros() {
     base(), copiaXfb();
     base(), uvSi(), tex(0, 0x70000, 32, 32, 6), quadUv(0, 0, 32, 32), copiaXfb();
     tuna_gx_flush();
+    cola.esperarEntregas();
     VER(cola.pendientes() == 2, "pendientes %d", cola.pendientes());
     auto im = cuadroListo();
     VER(cerca(im.en(10, 10), 0xFF00FF), "la copia única llega");
@@ -1107,6 +1109,7 @@ static void cuadrosAtrasados() {
         conPaso();
         quad(0, 0, 640, 456, 0x808080FF), copiaXfb();
         tuna_gx_flush();
+        cola.esperarEntregas();
         VER(cola.pendientes() == (fuera ? 2 : 1), "fuera %d: pendientes %d", fuera, cola.pendientes());
         cuadroListo();
     }

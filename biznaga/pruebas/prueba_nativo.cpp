@@ -59,10 +59,18 @@ static Marca simular(double mover, double imagen, bool activo) {
     Salto s;
     double t = 0;
     int pasos = 0, imagenes = 0, racha = 0, peor = 0;
+    bool hay = false;      // el paso anterior dejó una imagen por mandar
+    double pantalla = 0;   // el juego espera a su refresco; si va tarde, lo recupera
     while (t < 20000) {
-        const bool sobra = s.decidir(t, activo);
-        const double ms = mover + (sobra ? 0 : imagen) + (pasos % 7) * .3;
-        t += ms < 1000 / 29.97 ? 1000 / 29.97 : ms;
+        // Como en el juego: primero manda la imagen anterior y luego decide y mueve.
+        const double dibujo = hay ? imagen : 0;
+        t += dibujo;
+        const bool sobra = s.decidir(t, activo, dibujo);
+        hay = !sobra;
+        t += mover + (pasos % 7) * .3;
+        pantalla += 1000 / 29.97;
+        if (t < pantalla) t = pantalla;
+        else if (t > pantalla + 150) pantalla = t;
         pasos++, imagenes += !sobra;
         racha = sobra ? racha + 1 : 0, peor = racha > peor ? racha : peor;
     }
@@ -79,6 +87,24 @@ static void salto() {
     }
     const Marca bien = simular(10, 15, true);
     VER(bien.pasos == bien.imagenes, "si llega a 30 no salta: %.1f de %.1f", bien.imagenes, bien.pasos);
+    // Lo medido en la consola: con imagen no llega por 2 ms, sin ella le sobran 9. Hay que
+    // saltar unas pocas, no una de cada dos.
+    const Marca justo = simular(23.5, 11.7, true);
+    VER(justo.pasos > 29.8 && justo.imagenes > 23, "justo: %.1f pasos y %.1f imágenes", justo.pasos, justo.imagenes);
+    // El vaivén de dibujar un paso sí y otro no, sin atraso, no es atraso.
+    {
+        Salto v;
+        int k = 0;
+        for (int i = 0; i < 200; i++) k += v.decidir(i * 1000 / 29.97 + (i % 2 ? 11.7 : 0), true, i % 2 ? 11.7 : 0);
+        VER(k == 0, "el vaivén saltó %d", k);
+    }
+    // Con la cola de la GPU llena salta, pero nunca dos seguidas.
+    {
+        Salto v;
+        int k = 0;
+        for (int i = 0; i < 100; i++) k += v.decidir(i * 1000 / 29.97, true, 0, 3);
+        VER(k == 50, "con la cola llena saltó %d de 100", k);
+    }
     // Una carga larga no provoca saltos después.
     Salto s;
     double t = 0;
