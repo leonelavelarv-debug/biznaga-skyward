@@ -77,9 +77,10 @@ StateID_Normal__17dLytControlGame_c = .bss:0x805B7E00; // type:object
 getCurrentEventCommand__17ActorEventRelatedCFv = .text:0x8009CF10; // type:function
 advanceNext__17ActorEventRelatedFv = .text:0x8009D060; // type:function
 sInstance__12EventManager = .sbss:0x80575378; // type:object
+m_executeManage__10fManager_c = .bss:0x805B84FC; // type:object
 S
 camara() { grep -q -- "-e CON_CAMARA=$1 -e D_CAMARA=$2 " "$T/log"; }
-corre bash scripts/construir.sh SOUE01 && camara 1 8007EAD0 && grep -q -- "D_SIGUE=805A0EC8" "$T/log" && grep -q -- "D_ROTULOS=80575478 -e D_CONTROL=802CF550 -e D_ACCION=80575468 -e D_NORMAL=805B7E00 -e D_ORDEN=8009CF10 -e D_AVANZA=8009D060 -e D_EVENTOS=80575378 " "$T/log" && bien "cámara libre y rótulos: direcciones del disco" || fallo "cámara: $(grep -o "CON_CAMARA.*D_SIGUE=[^ ]*" "$T/log")"
+corre bash scripts/construir.sh SOUE01 && camara 1 8007EAD0 && grep -q -- "D_SIGUE=805A0EC8" "$T/log" && grep -q -- "D_ROTULOS=80575478 -e D_CONTROL=802CF550 -e D_ACCION=80575468 -e D_NORMAL=805B7E00 -e D_ORDEN=8009CF10 -e D_AVANZA=8009D060 -e D_EVENTOS=80575378 -e D_ACTORES=805B84FC " "$T/log" && bien "cámara libre y rótulos: direcciones del disco" || fallo "cámara: $(grep -o "CON_CAMARA.*D_SIGUE=[^ ]*" "$T/log")"
 sed -i 's|^camHandler01.*|& puerto:copiada de otra región|' "$C/symbols.txt"
 corre bash scripts/construir.sh SOUE01 && camara 0 00000000 && grep -q "cámara libre pendiente en este disco (SOUE01)" "$T/sal" && bien "con una dirección sin confirmar, la cámara queda pendiente y lo dice" || fallo "aceptó una dirección sin confirmar"
 touch "$T/nocompila"; corre bash scripts/construir.sh SOUE01 && fallo "no avisó" || { [ ! -e "$X/salida/biznagaskyward" ] && [ -s "$X/salida/biznagaskyward.anterior" ] && bien "si no compila, desplegar no encuentra el ejecutable viejo" || fallo "quedó el viejo"; }; rm "$T/nocompila"

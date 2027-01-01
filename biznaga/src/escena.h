@@ -13,7 +13,7 @@ public:
     // Después de preguntar el juego su orden. Devuelve si hay que darla por acabada.
     bool orden(uint32_t este, uint32_t cual) {
         Actor& a = busca(este);
-        if (a.orden != cual || !a.visto) a.orden = cual, a.desde = paso, a.acabo = false, avance = paso;
+        if (a.orden != cual || !a.visto) a.orden = cual, a.desde = paso, a.acabo = false, a.nueva = letras(cual), avance = letras(cual) ? paso : avance;
         a.visto = paso;
         if (!a.pedido) return false;
         a.pedido = false;
@@ -21,33 +21,32 @@ public:
     }
     void acabo(uint32_t este) {
         Actor& a = busca(este);
-        if (!a.acabo) avance = paso;
+        if (!a.acabo && letras(a.orden)) avance = paso;
         a.acabo = true, a.visto = paso;
     }
-    // Una vez por paso. `ver(dir, n)` da memoria del juego o nulo; `eventos`, EventManager::sInstance.
-    template <class Ver> bool mira(Ver&& ver, uint32_t eventos, bool libre, FILE* f) {
+    // Una vez por paso. `ver(dir, n)` da memoria del juego o nulo; `eventos`, EventManager::sInstance;
+    // `lista`, fManager_c::m_executeManage (0 si no se sabe).
+    template <class Ver> bool mira(Ver&& ver, uint32_t eventos, uint32_t lista, bool libre, FILE* f) {
         paso++;
-        auto lee = [&](uint32_t d) -> uint32_t { const uint8_t* p = (d >> 28 & ~1u) == 8 && !(d & 3) ? ver(d, 4) : nullptr; return p ? uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3] : 0; };
+        auto lee = [&](uint32_t d) { return leeU(ver, d); };
         const uint32_t e = lee(eventos), estado = e ? lee(e + 0x184) : 0;
         char n[33] = {};
         if (const uint8_t* p = estado ? ver(e + 0x94, 32) : nullptr) for (int i = 0; i < 32 && p[i] > 32 && p[i] < 127; i++) n[i] = char(p[i]);
-        if (!estado || estado == 7 || !libre || strcmp(n, nombre)) { strcpy(nombre, n); avance = paso; dichos = 0; return parada_ = false; }
+        const bool activa = estado && estado != 7;
+        if (strcmp(n, nombre)) {
+            if (activa && renglones < 1500) renglones++, fprintf(f, "[escena] empieza «%s»\n", n);
+            strcpy(nombre, n); inicio = avance = paso; dichos = 0;
+        }
+        if (activa) for (Actor& a : actores) if (a.nueva) {
+            a.nueva = false;
+            if (renglones < 1500) { renglones++; char o[5]; texto(a.orden, o); fprintf(f, "[escena] %s perfil=%d\n", o, perfil(ver, dueno(ver, a.este))); }
+        }
+        if (!activa || !libre) { avance = paso; dichos = 0; return parada_ = false; }
         const uint32_t lleva = paso - avance;
         if (!lleva) dichos = 0;
         parada_ = lleva >= kParada;
-        if (dichos < 2 && lleva >= (dichos ? 4 * kParada : kParada) && lineas < 400) {
-            dichos++;
-            fprintf(f, "[escena] «%s» lleva %u s sin avanzar: estado=%u marcas=%08x\n", n, lleva / kPasosPorSegundo, estado, lee(e + 0x188));
-            for (const Actor& a : actores) if (falta(a) || (enEscena(a) && a.acabo)) {
-                char o[5] = {}; for (int i = 0; i < 4; i++) { const char c = char(a.orden >> (24 - 8 * i)); o[i] = c >= 32 && c < 127 ? c : '.'; }
-                uint32_t quien = 0;
-                for (uint32_t i = 0; i < 0x50 && !quien; i += 4) { const uint32_t w = lee(a.este + i); const uint8_t* p = (w >> 28 & ~1u) == 8 && !(w & 3) ? ver(w, 0xCC) : nullptr; if (p && p[10] == 1 && lee(lee(w + 0x60))) quien = w; }
-                auto num = [&](uint32_t d) { const uint32_t u = lee(d); float v; memcpy(&v, &u, 4); return double(v); };
-                fprintf(f, "[escena]   %08x perfil=%d (%.0f %.0f %.0f) orden=%s hace %u pasos, %s\n", a.este, quien ? int(lee(quien + 8) >> 16) : -1,
-                        quien ? num(quien + 0xC0) : 0., quien ? num(quien + 0xC4) : 0., quien ? num(quien + 0xC8) : 0., o, paso - a.desde, a.acabo ? "acabada" : "SIN ACABAR");
-                lineas++;
-            }
-        }
+        // Dos veces con 3 s de por medio: lo que cambie entre una y otra es lo que sigue vivo.
+        if (dichos < 2 && lleva >= kParada + dichos * 3 * kPasosPorSegundo && informes < 8) informe(ver, e, estado, lista, lleva, f);
         return parada_;
     }
     // Da por acabado lo que falta, la próxima vez que cada actor pregunte. Solo si está parada.
@@ -56,22 +55,78 @@ public:
         int n = 0;
         for (Actor& a : actores) if (falta(a)) a.pedido = true, n++;
         fprintf(f, "[escena] «%s»: el jugador pide seguir; faltaban %d\n", nombre, n);
-        avance = paso, dichos = 0, parada_ = false;
+        avance = paso, dichos = 0, parada_ = false, espera = paso;
         return n;
     }
+    // Los que faltaban y ya ni preguntan: devuelve uno para avisar por él, o 0.
+    template <class Ver> uint32_t callado(Ver&& ver) {
+        if (!espera || paso - espera < 5) return 0;
+        for (Actor& a : actores) if (a.pedido) { a.pedido = false; if (falta(a) && dueno(ver, a.este)) return a.este; }
+        espera = 0;
+        return 0;
+    }
 private:
-    struct Actor { uint32_t este = 0, orden = 0, desde = 0, visto = 0; bool acabo = false, pedido = false; } actores[48];
-    uint32_t paso = 1, avance = 0;
-    int dichos = 0, lineas = 0;
+    struct Actor { uint32_t este = 0, orden = 0, desde = 0, visto = 0; bool acabo = false, pedido = false, nueva = false; } actores[48];
+    uint32_t paso = 1, avance = 0, inicio = 0, espera = 0;
+    int dichos = 0, informes = 0, renglones = 0;
     bool parada_ = false;
     char nombre[33] = {};
-    // Los que no están en la escena también preguntan, y reciben algo que no son cuatro letras.
-    bool enEscena(const Actor& a) const {
-        if (!a.este || paso - a.visto >= 5) return false;
-        for (int i = 0; i < 4; i++) if (const uint32_t c = a.orden >> (8 * i) & 255; c < 32 || c > 126) return false;
-        return true;
+
+    template <class Ver> static uint32_t leeU(Ver&& ver, uint32_t d) {
+        const uint8_t* p = (d >> 28 & ~1u) == 8 && !(d & 3) ? ver(d, 4) : nullptr;
+        return p ? uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3] : 0;
     }
+    template <class Ver> static double leeF(Ver&& ver, uint32_t d) { const uint32_t u = leeU(ver, d); float v; memcpy(&v, &u, 4); return v; }
+    // fBase_c vivo: ACTIVE en +A y tabla virtual en +60.
+    template <class Ver> static bool esActor(Ver&& ver, uint32_t w) { const uint8_t* p = (w >> 28 & ~1u) == 8 && !(w & 3) ? ver(w, 0xCC) : nullptr; return p && p[10] == 1 && leeU(ver, leeU(ver, w + 0x60)); }
+    template <class Ver> static uint32_t dueno(Ver&& ver, uint32_t este) {
+        for (uint32_t i = 0; i < 0x50; i += 4) if (const uint32_t w = leeU(ver, este + i); esActor(ver, w)) return w;
+        return 0;
+    }
+    template <class Ver> static int perfil(Ver&& ver, uint32_t a) { return a ? int(leeU(ver, a + 8) >> 16) : -1; }
+    // Los que no están en la escena también preguntan, y reciben algo que no son cuatro letras.
+    static bool letras(uint32_t v) { for (int i = 0; i < 4; i++) if (const uint32_t c = v >> (8 * i) & 255; c < 32 || c > 126) return false; return true; }
+    static void texto(uint32_t v, char* o) { for (int i = 0; i < 4; i++) o[i] = char(v >> (24 - 8 * i)); o[4] = 0; }
+    bool enEscena(const Actor& a) const { return a.este && a.visto && a.visto >= inicio && letras(a.orden); }
     bool falta(const Actor& a) const { return enEscena(a) && !a.acabo; }
+    template <class Ver> static void vuelca(Ver&& ver, const char* que, uint32_t d, uint32_t n, FILE* f) {
+        for (uint32_t i = 0; i < n; i += 64) {
+            fprintf(f, "[escena] =%s %08x+%03x", que, d, i);
+            for (uint32_t k = 0; k < 64; k += 4) { const uint32_t v = leeU(ver, d + i + k); v ? fprintf(f, " %x", v) : fprintf(f, " ."); }
+            fputc('\n', f);
+        }
+    }
+    template <class Ver> void informe(Ver&& ver, uint32_t e, uint32_t estado, uint32_t lista, uint32_t lleva, FILE* f) {
+        dichos++, informes++;
+        fprintf(f, "[escena] «%s» lleva %u s sin avanzar: estado=%u marcas=%08x\n", nombre, lleva / kPasosPorSegundo, estado, leeU(ver, e + 0x188));
+        uint32_t ver_[8]; int nv = 0;
+        for (const Actor& a : actores) if (enEscena(a)) {
+            char o[5]; texto(a.orden, o);
+            const uint32_t q = dueno(ver, a.este);
+            fprintf(f, "[escena]   %08x perfil=%d (%.0f %.0f %.0f) orden=%s hace %u pasos, %s%s\n", a.este, perfil(ver, q), q ? leeF(ver, q + 0xC0) : 0., q ? leeF(ver, q + 0xC4) : 0., q ? leeF(ver, q + 0xC8) : 0.,
+                    o, paso - a.desde, a.acabo ? "acabada" : "SIN ACABAR", paso - a.visto >= 5 ? ", ya no pregunta" : "");
+            if (!a.acabo) { vuelca(ver, "orden", a.este, 0x50, f); if (q && nv < 6) ver_[nv++] = q; }
+        }
+        vuelca(ver, "eventos", e, 0x1A0, f);
+        // Quién más anda cerca de Link, esté o no en la escena.
+        double lx = 0, lz = 0;
+        for (int vuelta = 0; vuelta < 2; vuelta++) {
+            int dicho = 0;
+            uint32_t nodo = lista ? leeU(ver, lista) : 0;
+            for (int i = 0; nodo && i < 1000; i++, nodo = leeU(ver, nodo + 4)) {
+                const uint32_t q = leeU(ver, nodo + 8);
+                if (!esActor(ver, q)) continue;
+                const int p = perfil(ver, q);
+                const double x = leeF(ver, q + 0xC0), z = leeF(ver, q + 0xC8);
+                if (!vuelta) { if (p == 200) { lx = x, lz = z; break; } continue; }
+                if ((x - lx) * (x - lx) + (z - lz) * (z - lz) > 1500. * 1500. || dicho++ >= 40) continue;
+                fprintf(f, "[escena]   cerca: %08x perfil=%d (%.0f %.0f %.0f) datos=%08x\n", q, p, x, leeF(ver, q + 0xC4), z, leeU(ver, q + 4));
+                const bool ya = [&] { for (int k = 0; k < nv; k++) if (ver_[k] == q) return true; return false; }();
+                if (!ya && nv < 8 && ((p >= 233 && p <= 238) || p == 259 || p == 260)) ver_[nv++] = q;   // kikwis y Fay
+            }
+        }
+        for (int k = 0; k < nv; k++) { char t[16]; snprintf(t, sizeof t, "actor%d", perfil(ver, ver_[k])); vuelca(ver, t, ver_[k], 0x1000, f); }
+    }
     Actor& busca(uint32_t este) {
         Actor* viejo = &actores[0];
         for (Actor& a : actores) { if (a.este == este) return a; if (a.visto < viejo->visto) viejo = &a; }
