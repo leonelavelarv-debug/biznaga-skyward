@@ -59,7 +59,8 @@ A está a la derecha, B abajo, X arriba e Y a la izquierda.
   y después el stick: al soltar ↑ el objetivo ya no cambia.
 - **En diálogos y escenas A pasa el texto y B cancela**, aunque el rótulo de A siga diciendo
   «correr». Con la ventana puesta el derecho señala la respuesta y no saca la espada.
-- **Si una escena se queda parada**, mantén → 2 segundos. Solo responde tras 10 s sin que nadie
+- **Si una escena se queda parada**: si es alguien que no acaba de girarse o de hablar, sigue sola a
+  los 4 o 10 s (`BIZNAGA_ESCENA_AUTO=0` lo apaga). En otro caso, mantén → 2 segundos. Solo responde tras 10 s sin que nadie
   avance ni haya texto, y da por acabada la acción que falta. No sustituye al arreglo: manda
   `launcher.log`, que dice con `[escena]` quién se quedó esperando.
 - **El derecho espera al centro** después de una rueda, un menú, una mira o la cámara.

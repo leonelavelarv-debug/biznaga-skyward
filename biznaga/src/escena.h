@@ -45,19 +45,30 @@ public:
         const uint32_t lleva = paso - avance;
         if (!lleva) dichos = 0;
         parada_ = lleva >= kParada;
-        // Dos veces con 3 s de por medio: lo que cambie entre una y otra es lo que sigue vivo.
-        if (dichos < 2 && lleva >= kParada + dichos * 3 * kPasosPorSegundo && informes < 8) informe(ver, e, estado, lista, lleva, f);
+        // «tktn» es girarse hacia Link antes de hablar y «talk», la charla. Los kikwis se quedan en
+        // las dos (registro del 1 de enero, 2:11) y avisar por ellos basta para que todo siga. Girarse
+        // no llega a 2 s; una charla sin texto en pantalla ni nadie que avance, tampoco a 10.
+        uint32_t plazo = 0;
+        for (const Actor& a : actores) if (falta(a)) { const uint32_t p = a.orden == 0x746B746E ? 4 : a.orden == 0x74616C6B ? 10 : 0; if (!p) { plazo = 0; break; } if (p > plazo) plazo = p; }
+        if (!automatico) plazo = 0;
+        const uint32_t desde = plazo ? (plazo - 1) * kPasosPorSegundo : kParada;
+        // Tres veces: dos pasos seguidos y casi un segundo después. Lo que cambie es lo que sigue vivo.
+        if (dichos < 3 && lleva >= desde + (dichos == 2 ? 25 : dichos) && informes < 12) informe(ver, e, estado, lista, lleva, f);
+        if (plazo && lleva >= plazo * kPasosPorSegundo) { parada_ = true; sigue("se sigue solo", f); return false; }
         return parada_;
     }
     // Da por acabado lo que falta, la próxima vez que cada actor pregunte. Solo si está parada.
-    int pide(FILE* f) {
-        if (!parada_) return 0;
+    int pide(FILE* f) { return parada_ ? sigue("el jugador pide seguir", f) : 0; }
+    bool automatico = true;
+private:
+    int sigue(const char* por, FILE* f) {
         int n = 0;
         for (Actor& a : actores) if (falta(a)) a.pedido = true, n++;
-        fprintf(f, "[escena] «%s»: el jugador pide seguir; faltaban %d\n", nombre, n);
+        fprintf(f, "[escena] «%s»: %s; faltaban %d\n", nombre, por, n);
         avance = paso, dichos = 0, parada_ = false, espera = paso;
         return n;
     }
+public:
     // Los que faltaban y ya ni preguntan: devuelve uno para avisar por él, o 0.
     template <class Ver> uint32_t callado(Ver&& ver) {
         if (!espera || paso - espera < 5) return 0;
@@ -78,14 +89,14 @@ private:
     }
     template <class Ver> static double leeF(Ver&& ver, uint32_t d) { const uint32_t u = leeU(ver, d); float v; memcpy(&v, &u, 4); return v; }
     // fBase_c vivo: ACTIVE en +A y tabla virtual en +60.
-    template <class Ver> static bool esActor(Ver&& ver, uint32_t w) { const uint8_t* p = (w >> 28 & ~1u) == 8 && !(w & 3) ? ver(w, 0xCC) : nullptr; return p && p[10] == 1 && leeU(ver, leeU(ver, w + 0x60)); }
+    template <class Ver> static bool esActor(Ver&& ver, uint32_t w) { const uint8_t* p = (w >> 28 & ~1u) == 8 && !(w & 3) ? ver(w, 0xCC) : nullptr; if (!p || p[10] > 1) return false; const uint32_t vt = leeU(ver, w + 0x60); return (vt >> 28 & ~1u) == 8 && leeU(ver, vt + 8); }   // las dos primeras de la tabla son cero
     template <class Ver> static uint32_t dueno(Ver&& ver, uint32_t este) {
         for (uint32_t i = 0; i < 0x50; i += 4) if (const uint32_t w = leeU(ver, este + i); esActor(ver, w)) return w;
         return 0;
     }
     template <class Ver> static int perfil(Ver&& ver, uint32_t a) { return a ? int(leeU(ver, a + 8) >> 16) : -1; }
-    // Los que no están en la escena también preguntan, y reciben algo que no son cuatro letras.
-    static bool letras(uint32_t v) { for (int i = 0; i < 4; i++) if (const uint32_t c = v >> (8 * i) & 255; c < 32 || c > 126) return false; return true; }
+    // Los que no están en la escena también preguntan, y reciben «????» (o basura).
+    static bool letras(uint32_t v) { if (v == 0x3F3F3F3F) return false; for (int i = 0; i < 4; i++) if (const uint32_t c = v >> (8 * i) & 255; c < 32 || c > 126) return false; return true; }
     static void texto(uint32_t v, char* o) { for (int i = 0; i < 4; i++) o[i] = char(v >> (24 - 8 * i)); o[4] = 0; }
     bool enEscena(const Actor& a) const { return a.este && a.visto && a.visto >= inicio && letras(a.orden); }
     bool falta(const Actor& a) const { return enEscena(a) && !a.acabo; }
@@ -108,6 +119,7 @@ private:
             if (!a.acabo) { vuelca(ver, "orden", a.este, 0x50, f); if (q && nv < 6) ver_[nv++] = q; }
         }
         vuelca(ver, "eventos", e, 0x1A0, f);
+        const bool deFuera = nv > 0;   // ya se sabe quién es: los demás, solo el nombre
         // Quién más anda cerca de Link, esté o no en la escena.
         double lx = 0, lz = 0;
         for (int vuelta = 0; vuelta < 2; vuelta++) {
@@ -122,7 +134,7 @@ private:
                 if ((x - lx) * (x - lx) + (z - lz) * (z - lz) > 1500. * 1500. || dicho++ >= 40) continue;
                 fprintf(f, "[escena]   cerca: %08x perfil=%d (%.0f %.0f %.0f) datos=%08x\n", q, p, x, leeF(ver, q + 0xC4), z, leeU(ver, q + 4));
                 const bool ya = [&] { for (int k = 0; k < nv; k++) if (ver_[k] == q) return true; return false; }();
-                if (!ya && nv < 8 && ((p >= 233 && p <= 238) || p == 259 || p == 260)) ver_[nv++] = q;   // kikwis y Fay
+                if (!ya && !deFuera && nv < 8 && ((p >= 233 && p <= 238) || p == 259 || p == 260)) ver_[nv++] = q;   // kikwis y Fay
             }
         }
         for (int k = 0; k < nv; k++) { char t[16]; snprintf(t, sizeof t, "actor%d", perfil(ver, ver_[k])); vuelca(ver, t, ver_[k], 0x1000, f); }

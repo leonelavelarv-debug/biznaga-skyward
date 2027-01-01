@@ -72,7 +72,7 @@ Qué prueba y qué no:
 | Balancearse y saltar en enredaderas | Sí | Sí, responden bien (1 ene) |
 | Equilibrio en la cuerda floja | Sí | Sí, responde bien y al lado correcto (1 ene) |
 | Zarandear la cuerda floja | Sí | Sí (1 ene) |
-| Escena con Fay parada en el Bosque de Farone (1 ene, 0:27 y 0:53: siempre en el mismo sitio) | No se reproduce aquí; causa sin conocer. Registro y salida con → probados con una escena de mentira | No |
+| Escena del kikwi que cae del árbol («Kyui3Fall») | No se reproduce aquí | Se paraba en la orden `talk`, y después en `tktn`. Con → siguió y terminó (1 ene). Ahora sigue sola: sin confirmar. Causa de fondo sin conocer |
 | Rastreo (↑) | Sí | Dejaba a Link sin andar, y al mover el stick se cerraba la rueda (video del 31 dic); corregido y confirmado (1 ene) |
 | Cámara: cuentas, paredes, transiciones | Sí | No |
 | Cámara: el desvío enlaza y no altera registros ni pila | Sí, con el código real del puente | Sí: gira y vuelve, 14 veces. En 3 de 11 el juego quedó a 25-29 grados al soltarla |

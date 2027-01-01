@@ -130,8 +130,8 @@ int main() {
     {
         const u32 ev = 0x80A00000, fay = 0x80A01000, link = 0x80A01100, puerta = 0x80A01200, actor = 0x80A02000;
         ponU(0x80575378, ev), ponU(ev + 0x184, 3), memcpy(m(ev + 0x94), "KikwiFi", 8);
-        ponU(fay + 8, actor), ponU(actor + 8, 0x01370100), ponU(actor + 0x60, 0x80A03000), ponU(0x80A03000, 1);
-        ponU(fay + 0x40, 0x4D4F5645), ponU(link + 0x40, 0x57414954), ponU(puerta + 0x40, 0xFFFFFFFF);   // MOVE, WAIT
+        ponU(fay + 8, actor), ponU(actor + 8, 0x01370100), ponU(actor + 0x60, 0x80A03000), ponU(0x80A03008, 0x80200000);
+        ponU(fay + 0x40, 0x4D4F5645), ponU(link + 0x40, 0x57414954), ponU(puerta + 0x40, 0x3F3F3F3F);   // MOVE, WAIT, ????
         // Lista de actores del juego: Link, un kikwi cerca y otro actor lejos.
         const u32 nodos = 0x80A04000; const u32 otros[3] = {0x80A05000, 0x80A07000, 0x80A09000}, perfiles[3] = {200, 234, 77};
         ponU(0x805B84FC, nodos);
@@ -152,6 +152,10 @@ int main() {
         for (int i = 0; i < 20; i++) ponU(0x80901004, 16), pregunta(link), marcador();
         OK(leeU(fay + 0x44) == antes + 1 && leeU(link + 0x44) == 1);
         for (int i = 0; i < 200; i++) ponU(0x80901004, 16), pregunta(fay), marcador();
+        // El kikwi que no acaba de girarse: sigue solo a los 4 s. En la charla, a los 10 y sin texto.
+        auto cuanto = [&](u32 o, bool texto) { ponU(fay + 0x40, o), ponU(fay + 0x44, 0); for (int i = 1; i < 900; i++) { ponU(0x81013C10 + 0x728, texto ? 0x80905000 : 0), ponU(0x81013C10 + 0x730, texto ? 0x80905000 : 0); ponU(0x80901004, 16), pregunta(fay), pregunta(puerta), marcador(); if (leeU(fay + 0x44)) return i; } return 0; };
+        for (int v = 0; v < 2; v++) { int i = cuanto(0x746B746E, false); OK(i > 115 && i < 130); i = cuanto(0x74616C6B, false); OK(i > 295 && i < 310); }
+        OK(!cuanto(0x746B746E, true)); OK(!cuanto(0x4D4F5645, false)); OK(!leeU(puerta + 0x44));
         ponU(0x81013C10 + 0x728, 0x80905000), ponU(0x81013C10 + 0x730, 0x80905000); for (int i = 0; i < 400; i++) { ponU(0x80901004, 16); OK(!marcador()->parada); }   // leyendo un texto no está parada
         ponU(0x81013C10 + 0x728, 0), ponU(0x81013C10 + 0x730, 0), ponU(ev + 0x184, 0); for (int i = 0; i < 400; i++) { ponU(0x80901004, 16); OK(!marcador()->parada); }  // ni jugando
     }

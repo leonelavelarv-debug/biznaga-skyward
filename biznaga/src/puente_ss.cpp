@@ -142,6 +142,8 @@ extern "C" void DESVIO(BIZNAGA_CONTROL_DIR)(CpuContext* c) {
     mirarJuego([](u32 d, u32 n) { return memoria.ver(d, n); }, c->gpr[3], BIZNAGA_ROTULOS, BIZNAGA_ACCION, BIZNAGA_NORMAL, juegoVisto);
 #ifdef BIZNAGA_ORDEN_DIR
     auto ver = [](u32 d, u32 n) { return memoria.ver(d, n); };
+    static const bool automatico = opcion("BIZNAGA_ESCENA_AUTO", 1);
+    escena.automatico = automatico;
     avisarPor(c, escena.callado(ver));
     juegoVisto.parada = escena.mira(ver, BIZNAGA_EVENTOS, BIZNAGA_LISTA_ACTORES, juegoVisto.pantalla == 1 && !juegoVisto.dialogo, stderr);
 #endif
