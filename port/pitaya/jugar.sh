@@ -1,0 +1,16 @@
+#!/bin/bash
+# La primera vez copia la partida, los ajustes y los shaders de «Biznaga Switch» o, si no está, de la
+# instalación normal. Después esta carpeta va por su cuenta y a las otras no se las toca nunca.
+AQUI="$(cd "$(dirname "$0")" && pwd)"; PORTS="$(dirname "$AQUI")"
+DE="$PORTS/biznagaskyward-switch"; [ -d "$DE/UserData" ] || DE="$PORTS/biznagaskyward"
+cd "$AQUI" || exit 1
+copia() {  # nombre: a uno temporal, y solo si entero
+  [ ! -e "$1" ] && [ -e "$DE/$1" ] || return 0
+  rm -rf "$1.tmp"; cp -r "$DE/$1" "$1.tmp" && mv "$1.tmp" "$1" && return 0
+  rm -rf "$1.tmp"; return 1
+}
+copia UserData || { echo "no pude copiar la partida (¿tarjeta llena?)" > ERROR.txt; exit 1; }
+copia env.txt; copia cache
+rm -f ERROR.txt
+export PITAYA_CUENTA="${PITAYA_CUENTA:-1}"   # al salir, qué funciones del motor se usan más
+BIZNAGA_PORTSDIR="$PORTS" BIZNAGA_GAMEDIR="$AQUI" exec bash "$AQUI/lanzador.sh"

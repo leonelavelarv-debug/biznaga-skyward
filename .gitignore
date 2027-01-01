@@ -9,6 +9,7 @@
 config/*/
 salida/
 salida-switch/
+salida-pitaya/
 terceros/
 build*/
 __pycache__/

@@ -16,6 +16,7 @@
 # de cada operación. Los resultados son los mismos; también va más lento.
 # Para una rama de pruebas: VARIANTE=nombre queda en el registro y AISLADO=1 clona el volumen
 # estable en vez de usarlo.
+# PITAYA=/ruta/pitaya: el código del juego lo hace Pitaya en vez de WiiCompiled (docs/PITAYA.md).
 set -euo pipefail
 source "$(dirname "$0")/comun.sh"
 command -v docker >/dev/null || falla "falta Docker Desktop con integración WSL"
@@ -24,6 +25,7 @@ WS="$(cd "$WS" && pwd)"
 RAIZ="$(cd "$WS/../.." && pwd)"
 hay_vol() { docker volume inspect "$1" >/dev/null 2>&1; }
 ORDEN="$REPO/plataforma/orden/$JUEGO.txt"
+PITAYA="${PITAYA:-}"; [ -z "$PITAYA" ] || CALIENTES=0
 PIDE4K="${PAGINA4K:-}"   # sin decir nada: puesta si hay lista de funciones más usadas
 if [ "${CALIENTES:-1}" != 0 ] && [ -f "$ORDEN" ]; then PAGINA4K="${PIDE4K:-1}"
 elif [ "$PIDE4K" = 1 ]; then falla "PAGINA4K=1 necesita juntar las funciones más usadas (CALIENTES=0, o $JUEGO sin lista)"
@@ -41,6 +43,12 @@ fi
 [ "$CAMINO" = rapido ] && ID="$VIEJO" || ID="$NUEVO"
 RT="runtime-$ID"; GEN="generated-$ID"; GX="$WS/$RT/tuna_gx"
 aviso "camino $CAMINO ($RT)"
+if [ -n "$PITAYA" ]; then
+  [ "$CAMINO" = completo ] || falla "Pitaya necesita el runtime propio de $JUEGO: bash scripts/preparar.sh $JUEGO"
+  [ -f "$PITAYA/rt/wiicompiled.cpp" ] || falla "no encuentro Pitaya 0.2 o posterior en $PITAYA"
+  DOL="$PRE/main_rels.dol"; [ -f "$DOL" ] || DOL="$WS/Assets/skyward/$JUEGO/main_rels.dol"
+  [ -f "$DOL" ] || falla "no encuentro main_rels.dol en $PRE"
+fi
 
 if ! docker image inspect "$IMG" >/dev/null 2>&1; then
   docker run --privileged --rm tonistiigi/binfmt --install arm64 >/dev/null
@@ -86,6 +94,7 @@ SIMB="$CFG/symbols.txt"; [ -f "$SIMB" ] || SIMB="$ANTERIOR/config/$JUEGO/symbols
 PR="$REPO/plataforma/runtime"; HLE="$WS/$RT/src/hle"
 # Listas de comandos que el juego fabrica (plataforma/runtime/listas.py).
 if python3 "$PR/listas.py" "$HLE/gx_tuna/gx_tuna.cpp" --symbols "$SIMB" -o "$M/gx_tuna.cpp"; then
+  [ -z "$PITAYA" ] || python3 "$REPO/plataforma/pitaya.py" listas "$M/gx_tuna.cpp" || falla "no pude unir la cola gráfica con Pitaya"
   monta "$M/gx_tuna.cpp" "$HLE/gx_tuna/gx_tuna.cpp"
 else echo "sigo sin ese cambio"; fi
 # El eco del sonido, por tandas (plataforma/runtime/eco.py).
@@ -128,6 +137,32 @@ for d in $D_CAMARA $D_PONVISTA $D_CRUZA $D_APARTA $D_SIGUE; do [ "$d" != 0000000
 [ $CON_CAMARA = 1 ] || { D_CAMARA=00000000; echo "AVISO: cámara libre pendiente en este disco ($JUEGO): faltan direcciones confirmadas en symbols.txt"; }
 D_DIBUJO=$(dir_de draw__13dLytMapMain_cFv); D_TERRENO=$(dir_de fn_801B5970__10MapRelatedCFP9_GXTexObj)
 echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ | escena: $D_ESCENA $D_HUESOS | punteros: $D_PUNTERO | valores inválidos: $D_SONIDO $D_LINK | mapa: $D_MAPA $D_ETAPA $D_DIBUJO $D_TERRENO | voces: $D_VOCES | rótulos de los botones: $D_ROTULOS $D_CONTROL $D_ACCION $D_NORMAL | escenas: $D_ORDEN $D_AVANZA $D_EVENTOS $D_ACTORES $D_SUELTA | cámara libre: $D_CAMARA $D_PONVISTA $D_CRUZA $D_APARTA $D_SIGUE"
+# El código del juego, con Pitaya. Las nativas del runtime y los desvíos siguen mandando: se
+# los dice ajustes.txt. Las matrices y los punteros a método ya no hace falta desviarlos.
+PITDIR=""
+if [ -n "$PITAYA" ]; then
+  aviso "Pitaya: del código de la Wii al de la consola"
+  D_MATRIZ=00000000; D_PUNTERO=00000000
+  P="$SALIDA/pitaya"; mkdir -p "$P" "$M/pitaya"
+  if command -v g++ >/dev/null; then g++ -std=c++17 -O2 -pthread "$PITAYA"/src/*.cpp -o "$P/pitaya"; corre_pit() { "$P/pitaya" "$@"; }
+  else
+    docker run --rm --platform linux/arm64 -v "$PITAYA:/p:ro" -v "$P:/o" "$IMG" bash -c 'clang++-18 -std=c++17 -O2 -pthread /p/src/*.cpp -o /o/pitaya-arm' || falla "no pude compilar Pitaya"
+    corre_pit() { docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" -v "$REPO:$REPO" -v "$SALIDA:$SALIDA" -v "$(dirname "$DOL"):$(dirname "$DOL"):ro" -v "$(dirname "$SIMB"):$(dirname "$SIMB"):ro" "$IMG" "$P/pitaya-arm" "$@"; }
+  fi
+  ENC=("$M/gx_tuna.cpp=$HLE/gx_tuna/gx_tuna.cpp" "$M/tuna_ss.cpp=$HLE/os/tuna_ss_$ID.cpp" "$M/pad.cpp=$HLE/input/pad.cpp")
+  [ ! -f "$M/ax_effects.cpp" ] || ENC+=("$M/ax_effects.cpp=$HLE/audio/ax_effects.cpp")
+  [ ! -f "$M/tuna_rel.inc" ] || ENC+=("$M/tuna_rel.inc=$HLE/os/tuna_rel_$ID.inc")
+  python3 "$REPO/plataforma/pitaya.py" ajustes "$WS/$RT/src" --encima "${ENC[@]}" --simbolos "${PITAYA_SIMBOLOS:-}" -o "$P/ajustes.txt" \
+    --fuera "$THP" "$D_LISTA" "$D_BUCLE" "$D_ESCENA" "$D_HUESOS" "$D_SONIDO" "$D_DIBUJO" "$D_TERRENO" "$D_VOCES" "$D_CONTROL" "$D_ORDEN" "$D_AVANZA" "$D_SUELTA" "$D_CAMARA" \
+    || falla "no pude sacar la lista de funciones del motor"
+  ARG=("$DOL" -o "$M/pitaya/juego.o" --wiicompiled --cola --base 0x1000000000 --ajustes "$P/ajustes.txt")
+  for f in "$WS/projects/$ID/MAP.txt" "$SIMB"; do [ ! -f "$f" ] || ARG+=(--simbolos "$f"); done
+  [ ! -f "$ORDEN" ] || ARG+=(--orden "$ORDEN")
+  corre_pit "${ARG[@]}" || falla "Pitaya no pudo traducir el juego"
+  cp -r "$PITAYA/rt" "$M/pitaya/"; mkdir "$M/pitaya/src"; cp "$PITAYA"/src/ppc.* "$M/pitaya/src/"
+  PITDIR=/pitaya; MONTA+=(-v "$M/pitaya:/pitaya:ro")
+  while IFS= read -r f; do ESPERO+="$(sha256sum < "$M/pitaya/$f" | cut -d' ' -f1)  /pitaya/$f"$'\n'; done < <(cd "$M/pitaya" && find . -type f | sed 's|^\./||' | sort)
+fi
 # Las funciones más usadas, juntas en el ejecutable (plataforma/orden.py). Se
 # compilan solo esas, una vez. CALIENTES=0 lo deja como antes. Van
 # compactas (-Os): lo que frena es el tamaño del código, pero con las funciones
@@ -149,7 +184,7 @@ fi
 [ ! -f "$SALIDA/biznagaskyward" ] || mv -f "$SALIDA/biznagaskyward" "$SALIDA/biznagaskyward.anterior"
 aviso "compilando"; date
 docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/build" -v "$SALIDA:/salida" -v "$SALIDA:$SALIDA" \
-  -e VARIANTE="${VARIANTE:-}" -e CAL="$CAL" -e CALIENTES_OPT="${CALIENTES_OPT--Os;SHELL:-mllvm -inline-threshold=225}" \
+  -e PITDIR="$PITDIR" -e VARIANTE="${VARIANTE:-}" -e CAL="$CAL" -e CALIENTES_OPT="${CALIENTES_OPT--Os;SHELL:-mllvm -inline-threshold=225}" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
   -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" -e D_SONIDO="$D_SONIDO" -e D_LINK="$D_LINK" -e D_MAPA="$D_MAPA" -e D_ETAPA="$D_ETAPA" -e D_DIBUJO="$D_DIBUJO" -e D_TERRENO="$D_TERRENO" -e D_VOCES="$D_VOCES" -e D_ROTULOS="$D_ROTULOS" -e D_CONTROL="$D_CONTROL" -e D_ACCION="$D_ACCION" -e D_NORMAL="$D_NORMAL" -e D_ORDEN="$D_ORDEN" -e D_AVANZA="$D_AVANZA" -e D_EVENTOS="$D_EVENTOS" -e D_ACTORES="$D_ACTORES" -e D_SUELTA="$D_SUELTA" \
   -e CON_CAMARA="$CON_CAMARA" -e D_CAMARA="$D_CAMARA" -e D_PONVISTA="$D_PONVISTA" -e D_CRUZA="$D_CRUZA" -e D_APARTA="$D_APARTA" -e D_SIGUE="$D_SIGUE" \
@@ -173,7 +208,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
         -DBIZNAGA_SONIDO_DIR="$D_SONIDO" -DBIZNAGA_LINK_DIR="$D_LINK" \
         -DBIZNAGA_MAPA_DIR="$D_MAPA" -DBIZNAGA_ETAPA_DIR="$D_ETAPA" -DBIZNAGA_DIBUJO_DIR="$D_DIBUJO" -DBIZNAGA_TERRENO_DIR="$D_TERRENO" -DBIZNAGA_VOCES_DIR="$D_VOCES" -DBIZNAGA_ROTULOS_DIR="$D_ROTULOS" -DBIZNAGA_CONTROL_DIR="$D_CONTROL" -DBIZNAGA_ACCION_DIR="$D_ACCION" -DBIZNAGA_NORMAL_DIR="$D_NORMAL" -DBIZNAGA_ORDEN_DIR="$D_ORDEN" -DBIZNAGA_AVANZA_DIR="$D_AVANZA" -DBIZNAGA_EVENTOS_DIR="$D_EVENTOS" -DBIZNAGA_ACTORES_DIR="$D_ACTORES" -DBIZNAGA_SUELTA_DIR="$D_SUELTA" \
         -DBIZNAGA_CAMARA_DIR="$D_CAMARA" -DBIZNAGA_PONVISTA_DIR="$D_PONVISTA" -DBIZNAGA_CRUZA_DIR="$D_CRUZA" -DBIZNAGA_APARTA_DIR="$D_APARTA" -DBIZNAGA_SIGUE_DIR="$D_SIGUE" \
-        -DBIZNAGA_CALIENTES="$CAL" -DBIZNAGA_CALIENTES_OPT="$CALIENTES_OPT" \
+        -DBIZNAGA_PITAYA="$PITDIR" -DBIZNAGA_CALIENTES="$CAL" -DBIZNAGA_CALIENTES_OPT="$CALIENTES_OPT" \
         -DBIZNAGA_PAGINA4K="$([ "$PAGINA4K" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_DECIMALES="$([ "$DECIMALES" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_VARIANTE="$VARIANTE" \
         -DMKW_ENABLE_OPENXR=OFF -DMKW_ENABLE_VOICECHAT=OFF -DMKW_TRANSLATED_COMPILE_JOBS=$SJ \
         -DMKW_GENERATED_DIR="$WS/$GEN" -DMKW_TRANSLATED_SHARD_MANIFEST="$WS/$GEN/build_shards/shards.cmake" > /salida/cmake.log 2>&1 \
@@ -204,6 +239,8 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   else echo "cámara libre: PENDIENTE en este disco; queda la del juego"; fi
   if [ "$PAGINA4K" = 1 ]; then grep -qa "ginas de 4 KiB comprobadas" "$BIN" || { echo "el ejecutable no lleva la opción de páginas de 4 KiB"; exit 1; }
   elif grep -qa "ginas de 4 KiB comprobadas" "$BIN"; then echo "el ejecutable lleva la opción de páginas de 4 KiB sin haberla pedido"; exit 1; fi
+  if [ -n "$PITDIR" ]; then grep -qa "pasan por el motor; faltan" "$BIN" || { echo "el ejecutable no lleva Pitaya"; exit 1; }
+  elif grep -qa "pasan por el motor; faltan" "$BIN"; then echo "el ejecutable lleva Pitaya sin haberlo pedido"; exit 1; fi
   # Nombres de las funciones para BIZNAGA_PERFIL=1
   llvm-nm-18 -n --defined-only "$BIN" | sed -n "s/^0*\([0-9a-f]\{1,16\}\) [tTwWvV] \([^$].*\)/\1 \2/p" > /salida/simbolos.txt || true
   n=$(grep -c "_ZN6bz_dec" /salida/simbolos.txt || true)
@@ -222,6 +259,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
   mkdir -p /salida/ayuda-mpls
   clang-18 -std=c11 -Os -mcpu=cortex-a53 /ayuda/visor.c -o /salida/ayuda-mpls/visor -ldl
   file /salida/biznagaskyward'
+if [ -n "$PITAYA" ]; then python3 "$REPO/plataforma/pitaya.py" revisar "$SALIDA/simbolos.txt" || falla "el ejecutable salió sin Pitaya"; fi
 # El lanzador y desplegar.ps1 comprueban que el disco sea el de este ejecutable.
 printf '%s\n' "$JUEGO" > "$SALIDA/juego.txt"
 rm -f "$SALIDA/efectos.txt"
