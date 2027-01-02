@@ -10,6 +10,7 @@ config/*/
 salida/
 salida-switch/
 salida-pitaya/
+salida-identificar/
 terceros/
 build*/
 __pycache__/
