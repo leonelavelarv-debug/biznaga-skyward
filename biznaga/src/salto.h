@@ -60,6 +60,9 @@ struct CuentaPasos {
     std::atomic<long long> nsEscena{0}, nsEscenaVacia{0}, nsHuesos{0};
     // Sombras y mapas de luz: rehechos y aprovechados (alterno.h).
     std::atomic<u32> sombras{0}, sombrasIguales{0}, luces{0}, lucesIguales{0};
+    // El sonido atendido a mitad de paso (puente_ss.cpp).
+    std::atomic<long long> nsSonido{0};
+    std::atomic<u32> sonidos{0};
     // Tiempo entero de un paso al siguiente, en cajones de 2 ms.
     std::atomic<u32> entre[128] = {};
     void apuntarPaso(long long ns) { entre[ns < 0 ? 0 : ns >= 254000000 ? 127 : ns / 2000000]++; }

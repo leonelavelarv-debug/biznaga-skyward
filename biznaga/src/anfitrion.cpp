@@ -33,6 +33,7 @@
 #include "thp.h"
 #include "tuna_gx.h"
 #include "tuna_host.h"
+#include "tuna_sonido.h"
 #include "tuna_stats.h"
 
 using namespace bz;
@@ -859,7 +860,10 @@ int tuna_host_run(volatile int* done) {
                          pasos > sal ? con / (pasos - sal) : 0., sal ? sin / sal : 0., cuentaPasos.p95Pasos());
                 registro("lo demás del paso: escena %.1f ms (sin imagen %.1f), HUD %.1f, huesos %.1f, resto %.1f",
                          dib ? esc / dib : 0., sal ? vacia / sal : 0., dib ? hud / dib : 0., huesos / pasos,
-                         (dt * 1000 - con - sin - hud - esc - vacia - huesos) / pasos);
+                         (dt * 1000 - con - sin - hud - esc - vacia - huesos) / pasos);  // incluye el sonido
+                const double son = ms(cuentaPasos.nsSonido), esp = ms(tuna_sonido::nsEspera);
+                const u32 veces = cuentaPasos.sonidos.exchange(0), esperas = tuna_sonido::esperas.exchange(0);
+                registro("sonido: %.1f ms por paso a mitad de paso, en %.1f veces | el juego esperó a la mezcla %.1f ms por paso (%.1f veces)", son / pasos, double(veces) / pasos, esp / pasos, double(esperas) / pasos);
                 static u32 atrasoAntes = 0, colaAntes = 0;
                 sobra = ms(cuentaPasos.nsParado) / pasos;
                 const u32 at = cuentaPasos.porAtraso.load(), co = cuentaPasos.porCola.load();

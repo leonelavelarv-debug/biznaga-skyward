@@ -954,6 +954,7 @@ struct Gl {
     // ¿Y este dibujo?
     bool dibujoDirecto(const Dibujo& d, const Copia& q) const {
         if (!q.origen.contiene(d.toca) || (d.gl.pf == 1) != (q.pf == 1)) return false;
+        if (d.gl.dstAlfa) return false;     // con otro Mesa dio otro alfa; los mapas de luz del juego no lo usan
         if (!d.gl.zPrueba) return true;
         if (d.gl.zFunc != 7) return false;  // mira la profundidad de la franja
         if (!d.gl.zEscribe) return true;
@@ -1252,7 +1253,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     g.dispCache.assign(c.claves.size(), -1);
     g.progCache.assign(c.claves.size(), 0);
     // Los shaders que faltan se piden de una vez, antes de dibujar.
-    for (const ClaveTev& k : c.claves) g.prog.pedir(k, false);
+    for (size_t i = 0; i < c.claves.size(); i++) g.progCache[i] = g.prog.pedir(c.claves[i], false);
     atenderLotes();
     cuenta.unidos = c.unidos;
 

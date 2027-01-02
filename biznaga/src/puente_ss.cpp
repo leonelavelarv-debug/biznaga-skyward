@@ -108,6 +108,60 @@ extern "C" void CON_DIR(__wrap_func_)(CpuContext* c) { video(c, CON_DIR(__real_f
 #define REAL(dir) PEGA(__real_func_, dir)
 #define DESVIO(dir) PEGA(__wrap_func_, dir)
 
+// El sonido, a mitad de paso. En la Wii una interrupción cada 3 ms entrega un trozo de sonido y pide mezclar el
+// siguiente. Aquí solo se atendía cuando el juego ya no tenía nada que hacer: unos once trozos de golpe por paso, y
+// cada uno esperaba sentado a que otro hilo acabara de mezclar el anterior (de 2 a 6 ms por paso). Atendiéndolo
+// mientras el juego trabaja, las dos cosas van a la vez. Se hace al entrar en funciones del juego que se llaman a
+// menudo, que es donde cualquier otra función del motor podría cambiar de hilo.
+void Audio_HLE_PollDeferred() __attribute__((weak));
+bool OS_HLE_InterruptsEnabled() noexcept __attribute__((weak));
+bool VI_HLE_IsAdvancingRetrace() __attribute__((weak));
+extern "C" __attribute__((weak)) void SelectThread_801a9c08(CpuContext*);
+extern "C" __attribute__((weak)) int32_t OS__DisableInterrupts_801a65ac();
+extern "C" __attribute__((weak)) int32_t OS__RestoreInterrupts_801a65d4(int32_t);
+static long long nsSonido = 0;  // solo el hilo del juego
+static void atenderSonido(CpuContext* c) {
+    static const bool quiere = opcion("BIZNAGA_SONIDO", 1) && Audio_HLE_PollDeferred && OS_HLE_InterruptsEnabled && VI_HLE_IsAdvancingRetrace &&
+                               SelectThread_801a9c08 && OS__DisableInterrupts_801a65ac && OS__RestoreInterrupts_801a65d4;
+    static long long ultima = 0;
+    static bool dentro = false, dicho = false;
+    if (!dicho) dicho = true, registro("sonido: se atiende %s", quiere ? "a mitad de paso" : opcion("BIZNAGA_SONIDO", 1) ? "como antes: falta una función del motor" : "como antes (BIZNAGA_SONIDO=0)");
+    if (!quiere || dentro) return;
+    const long long t0 = ahoraNs();
+    if (t0 - ultima < 1500000) return;
+    if (!OS_HLE_InterruptsEnabled() || VI_HLE_IsAdvancingRetrace()) return;
+    ultima = t0, dentro = true;
+    const EnFase f(F_RESTO);
+    const CpuContext guarda = *c;
+    Audio_HLE_PollDeferred();
+    // El hilo de sonido del juego tiene más prioridad: si hay algo para él, corre ahora. Su buzón es de cuatro avisos.
+    const int32_t nivel = OS__DisableInterrupts_801a65ac();
+    c->gpr[3] = 0;
+    SelectThread_801a9c08(c);
+    OS__RestoreInterrupts_801a65d4(nivel);
+    *c = guarda;
+    dentro = false;
+    const long long ns = ahoraNs() - t0;
+    nsSonido += ns;
+    cuentaPasos.nsSonido.fetch_add(ns, std::memory_order_relaxed), cuentaPasos.sonidos.fetch_add(1, std::memory_order_relaxed);
+}
+#ifdef BIZNAGA_ACTOR_DIR
+// dAcBase_c::preExecute(): una vez por actor y paso.
+extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_ACTOR_DIR);
+extern "C" void DESVIO(BIZNAGA_ACTOR_DIR)(CpuContext* c) {
+    atenderSonido(c);
+    REAL(BIZNAGA_ACTOR_DIR)(c);
+}
+#endif
+#ifdef BIZNAGA_MODELO_DIR
+// nw4r::g3d::DrawResMdlDirectly(): una vez por modelo dibujado.
+extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_MODELO_DIR);
+extern "C" void DESVIO(BIZNAGA_MODELO_DIR)(CpuContext* c) {
+    atenderSonido(c);
+    REAL(BIZNAGA_MODELO_DIR)(c);
+}
+#endif
+
 #ifdef BIZNAGA_CON_MAPA
 static bool conMapa() {
     static const bool si = opcion("BIZNAGA_MAPA", 1);
@@ -225,10 +279,11 @@ extern "C" void DESVIO(BIZNAGA_LISTA_DIR)(CpuContext* c) {
 #ifdef BIZNAGA_CON_MAPA
     if (conMapa()) ponerMapa(BIZNAGA_MAPA, BIZNAGA_ETAPA);
 #endif
+    atenderSonido(c);
     const EnFase f(F_HUD);
-    const long long t0 = ahoraNs();
+    const long long t0 = ahoraNs() - nsSonido;
     REAL(BIZNAGA_LISTA_DIR)(c);
-    const long long ns = ahoraNs() - t0;
+    const long long ns = ahoraNs() - nsSonido - t0;
     nsImagen += ns;
     cuentaPasos.nsDibujo += ns, cuentaPasos.dibujados++;
 }
@@ -244,10 +299,11 @@ extern "C" void DESVIO(BIZNAGA_ESCENA_DIR)(CpuContext* c) {
     static const bool vacia = opcion("BIZNAGA_ESCENA_VACIA", 0);
     if (imagenSobra && !vacia) return;
     if (!imagenSobra) alterno().imagen++;
+    atenderSonido(c);
     const EnFase f(F_ESCENA);
-    const long long t0 = ahoraNs();
+    const long long t0 = ahoraNs() - nsSonido;
     REAL(BIZNAGA_ESCENA_DIR)(c);
-    const long long ns = ahoraNs() - t0;
+    const long long ns = ahoraNs() - nsSonido - t0;
     nsImagen += ns;
     (imagenSobra ? cuentaPasos.nsEscenaVacia : cuentaPasos.nsEscena) += ns;
 }
@@ -282,6 +338,7 @@ extern "C" void DESVIO(BIZNAGA_LUCES_DIR)(CpuContext* c) {
 }
 #endif
 extern "C" void DESVIO(BIZNAGA_HUESOS_DIR)(CpuContext* c) {
+    atenderSonido(c);
     const EnFase f(F_HUESOS);
     const long long t0 = ahoraNs();
     REAL(BIZNAGA_HUESOS_DIR)(c);
@@ -319,6 +376,7 @@ extern "C" void DESVIO(BIZNAGA_BUCLE_DIR)(CpuContext* c) {
     cuentaPasos.porAtraso.store(salto.porAtraso), cuentaPasos.porCola.store(salto.porCola);
     nsImagen = 0;
     if (sobra) p[3] |= kDibujo;
+    const long long sonido = nsSonido;
     const EnFase f(sobra ? F_MOVER : F_APUNTAR);
     REAL(BIZNAGA_BUCLE_DIR)(c);
 #ifdef BIZNAGA_CON_CORDURA
@@ -326,7 +384,7 @@ extern "C" void DESVIO(BIZNAGA_BUCLE_DIR)(CpuContext* c) {
     if (cuerda) sanarLink(BIZNAGA_LINK);
 #endif
     if (sobra) p[3] &= u8(~kDibujo), imagenSobra = true;
-    (sobra ? cuentaPasos.nsSinLista : cuentaPasos.nsConLista) += ahoraNs() - t0;
+    (sobra ? cuentaPasos.nsSinLista : cuentaPasos.nsConLista) += ahoraNs() - t0 - (nsSonido - sonido);
     cuentaPasos.pasos++;
 }
 #endif

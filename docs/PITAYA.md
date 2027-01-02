@@ -55,6 +55,20 @@ Guardar y reponer registros deja los números sin voltear en la pila, porque nad
 recorre todo el código del disco: cada función que guarda desde un registro debe reponer desde el mismo. Si alguna no
 cuadra, lo dice y se quedan las del juego. Al compilar sale la línea `escritas a mano:` con las que se usan.
 
+## El sonido, a mitad de paso
+
+En la Wii, una interrupción cada 3 ms entrega un trozo de sonido y pide mezclar el siguiente. El runtime lo atiende
+cuando el juego no tiene nada que hacer o mientras espera a su capa gráfica, que con Biznaga no existe: los once trozos
+de cada paso se atendían de golpe al final, y cada uno esperaba a que otro hilo acabara de mezclar el anterior.
+
+En el registro de la 0.1.12 se ve así. Quieto, el hilo de mezcla gasta un 6 % y al hilo del juego «le sobran» 2,0 ms por
+paso. Peleando, 15 a 23 % y 4 a 6 ms, los pasos bajan de 30 a 26 por segundo y las imágenes a 16-19. Una cuenta con once
+trozos seguidos da 1,6 y 7,7 ms de espera.
+
+Desde la 0.1.13, `atenderSonido()` (`puente_ss.cpp`) lo atiende cada 1,5 ms o más al entrar en `dAcBase_c::preExecute` y en
+`DrawResMdlDirectly`, y deja correr al hilo de sonido del juego, que tiene más prioridad. `BIZNAGA_SONIDO=0` lo quita.
+La línea `sonido:` del registro dice cuánto cuesta y cuánto esperó el juego a la mezcla.
+
 ## Pruebas en la PC
 
 `PITAYA=/ruta/pitaya bash scripts/probar_rapidas.sh`: las escritas a mano frente a las originales, en el emulador.

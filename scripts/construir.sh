@@ -101,6 +101,10 @@ else echo "sigo sin ese cambio"; fi
 if python3 "$PR/eco.py" "$HLE/audio/ax_effects.cpp" -o "$M/ax_effects.cpp"; then
   monta "$M/ax_effects.cpp" "$HLE/audio/ax_effects.cpp"
 else echo "sigo sin ese cambio"; fi
+# Cuánto espera el juego a la mezcla (plataforma/runtime/sonido.py).
+if python3 "$PR/sonido.py" "$HLE/audio/ax_mix.cpp" -o "$M/ax_mix.cpp"; then
+  monta "$M/ax_mix.cpp" "$HLE/audio/ax_mix.cpp"
+else echo "sigo sin esa medida"; fi
 # La pantalla de elegir partida (plataforma/runtime/selector.py).
 if python3 "$PR/selector.py" "$HLE/os/tuna_rel_$ID.inc" -o "$M/tuna_rel.inc"; then
   monta "$M/tuna_rel.inc" "$HLE/os/tuna_rel_$ID.inc"
@@ -125,6 +129,9 @@ D_ESCENA=$(dir_de someGfxThingCallback__9dScGame_cFv); D_HUESOS=$(dir_de calcWor
 D_SONIDO=$(dir_de setFrame__21dSndSourceAnimSound_cFf); D_LINK=$(dir_de LINK__7dAcPy_c)
 D_MAPA=$(dir_de sInstance__9dLytMap_c); D_ETAPA=$(dir_de sInstance__8dStage_c)
 D_SOMBRAS=$(dir_de drawAllShadows__Q23m3d9mShadow_cFv); D_LUCES=$(dir_de drawAndCaptureTexture__Q23EGG19LightTextureManagerFffff); D_ESTADO=$(dir_de resetGXCache__Q23EGG7StateGXFv)
+# Dónde se atiende el sonido a mitad de paso. Solo con Pitaya.
+D_ACTOR=00000000; D_MODELO=00000000
+[ -z "$PITAYA" ] || { D_ACTOR=$(dir_de preExecute__9dAcBase_cFv); D_MODELO=$(dir_de DrawResMdlDirectly__Q24nw4r3g3dFQ34nw4r3g3d6ResMdlPCQ34nw4r4math5MTX34PCQ34nw4r4math5MTX33PCQ34nw4r4math5MTX34PCUcPCUcPQ34nw4r3g3d21DrawResMdlReplacementUl); }
 D_VOCES=$(dir_de UpdateAllVoices__Q44nw4r3snd6detail12VoiceManagerFv)
 D_ROTULOS=$(dir_de sInstance__18LytDoButtonRelated); D_CONTROL=$(dir_de execute__17dLytControlGame_cFv)
 D_ACCION=$(dir_de sInstance__14dLytDobutton_c); D_NORMAL=$(dir_de StateID_Normal__17dLytControlGame_c)
@@ -137,7 +144,7 @@ D_SIGUE=$(dir_de camHandler01); CON_CAMARA=1
 for d in $D_CAMARA $D_PONVISTA $D_CRUZA $D_APARTA $D_SIGUE; do [ "$d" != 00000000 ] || CON_CAMARA=0; done
 [ $CON_CAMARA = 1 ] || { D_CAMARA=00000000; echo "AVISO: cámara libre pendiente en este disco ($JUEGO): faltan direcciones confirmadas en symbols.txt"; }
 D_DIBUJO=$(dir_de draw__13dLytMapMain_cFv); D_TERRENO=$(dir_de fn_801B5970__10MapRelatedCFP9_GXTexObj)
-echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ | escena: $D_ESCENA $D_HUESOS | punteros: $D_PUNTERO | valores inválidos: $D_SONIDO $D_LINK | mapa: $D_MAPA $D_ETAPA $D_DIBUJO $D_TERRENO | sombras y luces: $D_SOMBRAS $D_LUCES | voces: $D_VOCES | rótulos de los botones: $D_ROTULOS $D_CONTROL $D_ACCION $D_NORMAL | escenas: $D_ORDEN $D_AVANZA $D_EVENTOS $D_ACTORES $D_SUELTA | cámara libre: $D_CAMARA $D_PONVISTA $D_CRUZA $D_APARTA $D_SIGUE"
+echo "salto de dibujo: $D_LISTA $D_BUCLE $D_PARO | matrices: $D_MATRIZ | escena: $D_ESCENA $D_HUESOS | punteros: $D_PUNTERO | valores inválidos: $D_SONIDO $D_LINK | mapa: $D_MAPA $D_ETAPA $D_DIBUJO $D_TERRENO | sombras y luces: $D_SOMBRAS $D_LUCES | sonido: $D_ACTOR $D_MODELO | voces: $D_VOCES | rótulos de los botones: $D_ROTULOS $D_CONTROL $D_ACCION $D_NORMAL | escenas: $D_ORDEN $D_AVANZA $D_EVENTOS $D_ACTORES $D_SUELTA | cámara libre: $D_CAMARA $D_PONVISTA $D_CRUZA $D_APARTA $D_SIGUE"
 # El código del juego, con Pitaya. Las nativas del runtime y los desvíos siguen mandando: se
 # los dice ajustes.txt. Las matrices y los punteros a método ya no hace falta desviarlos.
 PITDIR=""
@@ -155,7 +162,7 @@ if [ -n "$PITAYA" ]; then
   [ ! -f "$M/tuna_rel.inc" ] || ENC+=("$M/tuna_rel.inc=$HLE/os/tuna_rel_$ID.inc")
   python3 "$REPO/plataforma/pitaya.py" ajustes "$WS/$RT/src" --encima "${ENC[@]}" --simbolos "${PITAYA_SIMBOLOS:-}" -o "$P/ajustes.txt" \
     --juego "$SIMB" --dol "$DOL" --mapa "$WS/projects/$ID/MAP.txt" \
-    --fuera "$THP" "$D_LISTA" "$D_BUCLE" "$D_ESCENA" "$D_HUESOS" "$D_SONIDO" "$D_DIBUJO" "$D_TERRENO" "$D_VOCES" "$D_SOMBRAS" "$D_LUCES" "$D_CONTROL" "$D_ORDEN" "$D_AVANZA" "$D_SUELTA" "$D_CAMARA" \
+    --fuera "$THP" "$D_LISTA" "$D_BUCLE" "$D_ESCENA" "$D_HUESOS" "$D_SONIDO" "$D_DIBUJO" "$D_TERRENO" "$D_VOCES" "$D_SOMBRAS" "$D_LUCES" "$D_ACTOR" "$D_MODELO" "$D_CONTROL" "$D_ORDEN" "$D_AVANZA" "$D_SUELTA" "$D_CAMARA" \
     || falla "no pude sacar la lista de funciones del motor"
   ARG=("$DOL" -o "$M/pitaya/juego.o" --wiicompiled --cola --base 0x1000000000 --ajustes "$P/ajustes.txt")
   for f in "$WS/projects/$ID/MAP.txt" "$SIMB"; do [ ! -f "$f" ] || ARG+=(--simbolos "$f"); done
@@ -172,7 +179,7 @@ fi
 CAL=""
 if [ "${CALIENTES:-1}" != 0 ] && [ -f "$ORDEN" ]; then
   if python3 "$REPO/plataforma/orden.py" fragmentos "$ORDEN" --shards "$WS/$GEN/build_shards/shards.cmake" -o "$SALIDA/calientes" \
-       --sin "$THP" "$D_LISTA" "$D_BUCLE" "$D_MATRIZ" "$D_ESCENA" "$D_HUESOS" "$D_PUNTERO" "$D_TERRENO" "$D_VOCES" "$D_SOMBRAS" "$D_LUCES" "$D_CONTROL" "$D_ORDEN" "$D_AVANZA" "$D_SUELTA" "$D_CAMARA" \
+       --sin "$THP" "$D_LISTA" "$D_BUCLE" "$D_MATRIZ" "$D_ESCENA" "$D_HUESOS" "$D_PUNTERO" "$D_TERRENO" "$D_VOCES" "$D_SOMBRAS" "$D_LUCES" "$D_ACTOR" "$D_MODELO" "$D_CONTROL" "$D_ORDEN" "$D_AVANZA" "$D_SUELTA" "$D_CAMARA" \
        $([ "$DECIMALES" != 1 ] || echo --decimales); then
     CAL="$SALIDA/calientes/calientes.cmake"
   else echo "sigo sin juntar las funciones más usadas"; fi
@@ -188,7 +195,7 @@ aviso "compilando"; date
 docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/build" -v "$SALIDA:/salida" -v "$SALIDA:$SALIDA" \
   -e PITDIR="$PITDIR" -e VARIANTE="${VARIANTE:-}" -e CAL="$CAL" -e CALIENTES_OPT="${CALIENTES_OPT--Os;SHELL:-mllvm -inline-threshold=225}" \
   -v "$REPO/plataforma/ayuda:/ayuda:ro" -w "$WS" -e WS="$WS" -e RT="$RT" -e GEN="$GEN" -e GX="$GX" -e THP="$THP" \
-  -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" -e D_SONIDO="$D_SONIDO" -e D_LINK="$D_LINK" -e D_MAPA="$D_MAPA" -e D_ETAPA="$D_ETAPA" -e D_DIBUJO="$D_DIBUJO" -e D_TERRENO="$D_TERRENO" -e D_VOCES="$D_VOCES" -e D_SOMBRAS="$D_SOMBRAS" -e D_LUCES="$D_LUCES" -e D_ESTADO="$D_ESTADO" -e D_ROTULOS="$D_ROTULOS" -e D_CONTROL="$D_CONTROL" -e D_ACCION="$D_ACCION" -e D_NORMAL="$D_NORMAL" -e D_ORDEN="$D_ORDEN" -e D_AVANZA="$D_AVANZA" -e D_EVENTOS="$D_EVENTOS" -e D_ACTORES="$D_ACTORES" -e D_SUELTA="$D_SUELTA" \
+  -e D_LISTA="$D_LISTA" -e D_BUCLE="$D_BUCLE" -e D_PARO="$D_PARO" -e D_MATRIZ="$D_MATRIZ" -e D_ESCENA="$D_ESCENA" -e D_HUESOS="$D_HUESOS" -e D_PUNTERO="$D_PUNTERO" -e D_SONIDO="$D_SONIDO" -e D_LINK="$D_LINK" -e D_MAPA="$D_MAPA" -e D_ETAPA="$D_ETAPA" -e D_DIBUJO="$D_DIBUJO" -e D_TERRENO="$D_TERRENO" -e D_VOCES="$D_VOCES" -e D_SOMBRAS="$D_SOMBRAS" -e D_LUCES="$D_LUCES" -e D_ESTADO="$D_ESTADO" -e D_ACTOR="$D_ACTOR" -e D_MODELO="$D_MODELO" -e D_ROTULOS="$D_ROTULOS" -e D_CONTROL="$D_CONTROL" -e D_ACCION="$D_ACCION" -e D_NORMAL="$D_NORMAL" -e D_ORDEN="$D_ORDEN" -e D_AVANZA="$D_AVANZA" -e D_EVENTOS="$D_EVENTOS" -e D_ACTORES="$D_ACTORES" -e D_SUELTA="$D_SUELTA" \
   -e CON_CAMARA="$CON_CAMARA" -e D_CAMARA="$D_CAMARA" -e D_PONVISTA="$D_PONVISTA" -e D_CRUZA="$D_CRUZA" -e D_APARTA="$D_APARTA" -e D_SIGUE="$D_SIGUE" \
   -e ESPERO="$ESPERO" -e VERSION="$VERSION" -e PAGINA4K="$PAGINA4K" -e DECIMALES="$DECIMALES" -e JOBS="${JOBS:-}" -e SHARD_JOBS="${SHARD_JOBS:-}" "$IMG" bash -c '
   set -eo pipefail
@@ -208,7 +215,7 @@ docker run --rm --platform linux/arm64 -v "$RAIZ:$RAIZ" "${MONTA[@]}" -v "$VOL:/
         -DBIZNAGA_LISTA_DIR="$D_LISTA" -DBIZNAGA_BUCLE_DIR="$D_BUCLE" -DBIZNAGA_PARO_DIR="$D_PARO" -DBIZNAGA_MATRIZ_DIR="$D_MATRIZ" \
         -DBIZNAGA_ESCENA_DIR="$D_ESCENA" -DBIZNAGA_HUESOS_DIR="$D_HUESOS" -DBIZNAGA_PUNTERO_DIR="$D_PUNTERO" \
         -DBIZNAGA_SONIDO_DIR="$D_SONIDO" -DBIZNAGA_LINK_DIR="$D_LINK" \
-        -DBIZNAGA_MAPA_DIR="$D_MAPA" -DBIZNAGA_ETAPA_DIR="$D_ETAPA" -DBIZNAGA_DIBUJO_DIR="$D_DIBUJO" -DBIZNAGA_TERRENO_DIR="$D_TERRENO" -DBIZNAGA_VOCES_DIR="$D_VOCES" -DBIZNAGA_SOMBRAS_DIR="$D_SOMBRAS" -DBIZNAGA_LUCES_DIR="$D_LUCES" -DBIZNAGA_ESTADO_DIR="$D_ESTADO" -DBIZNAGA_ROTULOS_DIR="$D_ROTULOS" -DBIZNAGA_CONTROL_DIR="$D_CONTROL" -DBIZNAGA_ACCION_DIR="$D_ACCION" -DBIZNAGA_NORMAL_DIR="$D_NORMAL" -DBIZNAGA_ORDEN_DIR="$D_ORDEN" -DBIZNAGA_AVANZA_DIR="$D_AVANZA" -DBIZNAGA_EVENTOS_DIR="$D_EVENTOS" -DBIZNAGA_ACTORES_DIR="$D_ACTORES" -DBIZNAGA_SUELTA_DIR="$D_SUELTA" \
+        -DBIZNAGA_MAPA_DIR="$D_MAPA" -DBIZNAGA_ETAPA_DIR="$D_ETAPA" -DBIZNAGA_DIBUJO_DIR="$D_DIBUJO" -DBIZNAGA_TERRENO_DIR="$D_TERRENO" -DBIZNAGA_VOCES_DIR="$D_VOCES" -DBIZNAGA_SOMBRAS_DIR="$D_SOMBRAS" -DBIZNAGA_LUCES_DIR="$D_LUCES" -DBIZNAGA_ESTADO_DIR="$D_ESTADO" -DBIZNAGA_ACTOR_DIR="$D_ACTOR" -DBIZNAGA_MODELO_DIR="$D_MODELO" -DBIZNAGA_ROTULOS_DIR="$D_ROTULOS" -DBIZNAGA_CONTROL_DIR="$D_CONTROL" -DBIZNAGA_ACCION_DIR="$D_ACCION" -DBIZNAGA_NORMAL_DIR="$D_NORMAL" -DBIZNAGA_ORDEN_DIR="$D_ORDEN" -DBIZNAGA_AVANZA_DIR="$D_AVANZA" -DBIZNAGA_EVENTOS_DIR="$D_EVENTOS" -DBIZNAGA_ACTORES_DIR="$D_ACTORES" -DBIZNAGA_SUELTA_DIR="$D_SUELTA" \
         -DBIZNAGA_CAMARA_DIR="$D_CAMARA" -DBIZNAGA_PONVISTA_DIR="$D_PONVISTA" -DBIZNAGA_CRUZA_DIR="$D_CRUZA" -DBIZNAGA_APARTA_DIR="$D_APARTA" -DBIZNAGA_SIGUE_DIR="$D_SIGUE" \
         -DBIZNAGA_PITAYA="$PITDIR" -DBIZNAGA_CALIENTES="$CAL" -DBIZNAGA_CALIENTES_OPT="$CALIENTES_OPT" \
         -DBIZNAGA_PAGINA4K="$([ "$PAGINA4K" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_DECIMALES="$([ "$DECIMALES" = 1 ] && echo ON || echo OFF)" -DBIZNAGA_VARIANTE="$VARIANTE" \

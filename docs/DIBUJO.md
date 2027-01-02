@@ -139,3 +139,6 @@ imagen rehace las sombras y la siguiente las luces.
 - Un cuadro con esas texturas ya no se puede tirar cuando el hilo de dibujo se atrasa: el siguiente las necesita.
 
 El registro dice cuántas se hicieron y cuántas se aprovecharon (`sombras:`). `BIZNAGA_CADA=1` lo quita.
+
+En la consola (0.1.12, quieto en el mismo sitio, 11 bloques): de 20,6 a 23,5 imágenes por segundo. Dibujar baja de 43,5 a
+37,8 ms y los pases de 48 a 37,5. Ese hilo ya queda libre unos 4 ms por imagen: ahora manda el del juego (docs/PITAYA.md).
