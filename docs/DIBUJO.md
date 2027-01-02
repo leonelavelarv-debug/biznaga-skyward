@@ -86,10 +86,14 @@ tres esperando: con tres, el motor frena al juego entero.
 ## El hilo de dibujo espera
 
 Por imagen gasta casi la misma CPU a 15 imágenes que a 20 (36 y 37,5 ms), pero tarda 37 y 46 ms: unos 8 ms está parado.
-Falta saber si es por falta de núcleo libre o por el driver. El registro lo dice desde la 0.1.7:
+Con la 0.1.7 se descartó la falta de núcleo: el hilo solo pasa 1,3 ms por imagen listo sin que le toque, y dar prioridad
+a los hilos del juego y del dibujo (`BIZNAGA_PRIO`, ahora apagado) dejó las mismas imágenes: 20,6 y 20,5.
 
-- `sin núcleo, ms por segundo`: lo que cada hilo estuvo listo para correr sin que le tocara.
-- `BIZNAGA_PRIO`: prioridad para los hilos del juego, de dibujo y de la GPU. 0 no, 1 sí, 2 (en Pitaya) se turnan en cada
-  bloque del registro, para comparar en la misma partida.
+La sospecha es la espera al refresco. Con dos búferes de pantalla no se puede empezar otra imagen hasta que la anterior
+sale, y todo se redondea a 16,7 ms: una imagen de 36 a 38 ms ocupa 50 y da 20 o 21 por segundo; una de 35, 22. Es lo que
+se ve. Sin esa espera, 38 ms darían 26. La 0.1.8 lo comprueba:
+
+- `BIZNAGA_VSYNC`: 1 espera al refresco, 0 no (se puede ver un corte horizontal), 2 (en Pitaya) se turnan por bloques.
+- `dibujar: parado X ms por imagen | vsync | refrescos por imagen | imágenes tiradas` en el registro.
 
 Reordenar dibujos que no se tocan en pantalla para unir más no compensa: en el cuadro medido, 328 grupos pasan a 325.

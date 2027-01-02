@@ -40,6 +40,9 @@ SDL_Window* ventana;
 SDL_GLContext contexto;
 int anchoP = 640, altoP = 480;
 bool iniciada, voltear, estirar, vsync = true;
+// BIZNAGA_VSYNC: 0 sin esperar al refresco de la pantalla, 1 esperando, 2 se turnan en cada
+// bloque del registro, para comparar.
+int modoVsync = 1;
 std::string error, carpeta = ".";
 TunaHostEventCallback cbEvento;
 void* usuEvento;
@@ -585,7 +588,18 @@ int tuna_host_init(const TunaHostConfig* c) {
     contexto = SDL_GL_CreateContext(ventana);
     if (!contexto) return falla("contexto OpenGL ES 3.2");
     SDL_GL_MakeCurrent(ventana, contexto);
+    modoVsync = std::clamp(opcion("BIZNAGA_VSYNC", vsync), 0, 2);
+    vsync = modoVsync != 0;
     SDL_GL_SetSwapInterval(vsync);
+    {
+        char v[32] = "?";
+        if (FILE* fb = fopen("/sys/class/graphics/fb0/virtual_size", "r")) {
+            if (fgets(v, sizeof v, fb)) v[strcspn(v, "\n")] = 0;
+            fclose(fb);
+        }
+        const char* d = SDL_GetCurrentVideoDriver();
+        registro("video por «%s», memoria de pantalla %s", d ? d : "?", v);
+    }
     SDL_ShowCursor(SDL_DISABLE);
     voltear = opcion("BIZNAGA_VOLTEAR", opcion("TUNA_FLIP", 0));
     estirar = opcion("BIZNAGA_ESTIRAR", opcion("TUNA_STRETCH", 0));
@@ -648,6 +662,8 @@ int tuna_host_run(volatile int* done) {
     double tLog = seg();
     unsigned nuevos = 0, vueltas = 0;
     double sPinta = 0, sSwap = 0, sPeor = 0, sGpu = 0, sGx = 0, sGxJuego = 0;
+    double sParado = 0, sDatos = 0;
+    double cpuPinta = 0;
     unsigned nGpu = 0;
     u64 gpuVista = 0;
     BiznagaCuenta acum{};
@@ -693,7 +709,9 @@ int tuna_host_run(volatile int* done) {
             static bool primero = true;
             if (primero) primero = false, banco.iniciar();
             banco.antesDePintar(*c);
+            const double cpu0 = msCpuHilo();
             pintor().pintar(c);
+            cpuPinta = msCpuHilo() - cpu0;
             banco.despuesDePintar(*c, pintor().cuenta);
             sGx += double(c->nsGx) * 1e-6, sGxJuego += double(c->nsGxJuego) * 1e-6;
             nuevo = hay = true;
@@ -758,6 +776,7 @@ int tuna_host_run(volatile int* done) {
             gpuVista = pintor().msGpuMedidas;
             if (gpu <= 0) escala.medir(ms), prueba.medir(ms, prueba.modo);
             else if (medida) escala.medir(gpu), prueba.medir(gpu, pintor().msGpuModo);
+            sParado += std::max(0., (t1 - t0) * 1e3 - cpuPinta), sDatos += pintor().msDatos;
             sPinta += (t1 - t0) * 1e3, sSwap += (t2 - t1) * 1e3, sPeor = std::max(sPeor, ms);
             if (medida && gpu > 0) sGpu += gpu, nGpu++;
             if (medida && fallos.g) fallos.g->gpu(pintor().msGpuCuadro, gpu);
@@ -803,6 +822,16 @@ int tuna_host_run(volatile int* done) {
             }
             if (const u32 v = thpCuadros.exchange(0)) registro("video: %.1f cuadros/s, %.1f ms cada uno", v / dt, double(thpNs.exchange(0)) * 1e-6 / v);
             registro("%s", usoCpu(dt).c_str());
+            // Cada cuántos refrescos de 60 Hz sale una imagen: con el freno de la pantalla se
+            // amontonan en números enteros.
+            {
+                int r[6] = {};
+                for (float l : lapsos) r[std::clamp(int(l / 16.667f + .5f), 1, 6) - 1]++;
+                const double k = lapsos.empty() ? 1 : 100. / double(lapsos.size());
+                registro("dibujar: parado %.1f ms por imagen (%.1f esperando datos) | vsync %s | refrescos por imagen: 1 %.0f %%, 2 %.0f, 3 %.0f, 4 %.0f, 5 o más %.0f | %u imágenes tiradas",
+                         sParado / n, sDatos / n, vsync ? "sí" : "no", r[0] * k, r[1] * k, r[2] * k, r[3] * k, (r[4] + r[5]) * k, cola.tiradas.exchange(0));
+                if (modoVsync == 2) vsync = !vsync, SDL_GL_SetSwapInterval(vsync);
+            }
             static Prioridades prio;
             registro("%s%s", esperaNucleo(dt).c_str(), prio.informe().c_str());
             registro("%s", usoMemoria().c_str());
@@ -810,7 +839,7 @@ int tuna_host_run(volatile int* done) {
             perfilInforme(dt);
             banco.informe();
             luz = -1;
-            tLog = t2, nuevos = vueltas = 0, sPinta = sSwap = sPeor = sGpu = sGx = sGxJuego = 0, nGpu = 0, acum = {}, grab0 = g;
+            tLog = t2, nuevos = vueltas = 0, sParado = sDatos = sPinta = sSwap = sPeor = sGpu = sGx = sGxJuego = 0, nGpu = 0, acum = {}, grab0 = g;
             lapsos.clear();
         }
     }

@@ -156,6 +156,7 @@ public:
     void esperarEntregas();  // hasta que no quede ninguna a medias
     std::shared_ptr<Cuadro> tomar();
     int pendientes();
+    std::atomic<u32> tiradas{0};  // hechas y nunca vistas
 private:
     std::mutex cerrojo;
     std::vector<std::shared_ptr<Cuadro>> lista;

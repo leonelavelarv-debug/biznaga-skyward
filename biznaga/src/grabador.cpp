@@ -95,6 +95,7 @@ std::unique_ptr<Cuadro> Cola::publicar(std::unique_ptr<Cuadro> c) {
             }
         }
         if (sobra) {
+            tiradas++;
             usados.push_back(lista[i]);
             lista.erase(lista.begin() + i);
         } else {

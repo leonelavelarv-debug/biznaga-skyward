@@ -1224,9 +1224,12 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     g.turno = (g.turno + 1) % Gl::kJuegos;
     Gl::Juego& j = g.juego[g.turno];
     bool libre = true;
+    msDatos = 0;
     if (j.f) {
+        const long long e0 = ahoraNs();
         const GLenum r = esperarGpu ? esperarGpu(j.f, 500000000) : glClientWaitSync(j.f, GL_SYNC_FLUSH_COMMANDS_BIT, 500000000);
         libre = r == GL_ALREADY_SIGNALED || r == GL_CONDITION_SATISFIED;
+        msDatos = float(double(ahoraNs() - e0) * 1e-6);
         glDeleteSync(j.f);
         j.f = nullptr;
         if (!libre) {
