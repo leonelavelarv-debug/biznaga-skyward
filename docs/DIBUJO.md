@@ -87,7 +87,7 @@ tres esperando: con tres, el motor frena al juego entero.
 
 Por imagen gasta casi la misma CPU a 15 imágenes que a 20 (36 y 37,5 ms), pero tarda 37 y 46 ms: unos 8 ms está parado.
 Con la 0.1.7 se descartó la falta de núcleo: el hilo solo pasa 1,3 ms por imagen listo sin que le toque, y dar prioridad
-a los hilos del juego y del dibujo (`BIZNAGA_PRIO`, ahora apagado) dejó las mismas imágenes: 20,6 y 20,5.
+a los hilos del juego y del dibujo (`BIZNAGA_PRIO`, ya quitado) dejó las mismas imágenes: 20,6 y 20,5.
 
 La sospecha de entonces fue la espera al refresco. La pantalla de la consola tiene dos búferes (640x960 de memoria) y el driver no deja empezar
 otra imagen hasta que suelta uno: todo se redondea a 16,7 ms, y 38 ms de trabajo ocupan 50. En el registro de la 0.1.8
@@ -102,12 +102,22 @@ a píxel.
 En la consola la 0.1.9 no dio nada: 20,2 a 21,1 imágenes, como antes. El driver encola la presentación y vuelve en
 0,4 ms, así que la textura recién enseñada ya parecía libre y se pintaba siempre en la misma: el turno de tres no
 existía. Mi pantalla simulada sí bloqueaba al presentar y no lo enseñó. Desde la 0.1.10 se turnan de verdad, y además la
-escena y la capa del HUD alternan entre dos superficies (`BIZNAGA_GIRO`), para no pintar encima de una imagen que la
+escena y la capa del HUD alternan entre dos superficies (`BIZNAGA_ALTERNA`), para no pintar encima de una imagen que la
 GPU puede estar leyendo todavía.
 
 Y puede que la pantalla no sea la causa, o no toda. En ese registro el tiempo parado más el ocioso suman siempre unos 11 ms
 por imagen, lo mismo que trabaja el hilo del driver (`mali-cmar-backe`, 11,5): también puede ser que el hilo de dibujo lo
 espere a él. Para distinguirlo, el registro dice en qué parte se para (franja, copias, escena, HUD, final) y a quién:
 cuánto trabajó el hilo del driver durante los parones y en cuántos acabó la GPU la imagen anterior.
+
+La 0.1.10 tampoco subió: 20,2 a 20,9. Pero dice dónde se para, y es siempre en el mismo sitio: una vez por imagen, al
+pintar la escena, unos 7 ms. La GPU casi nunca acaba la imagen anterior en ese rato. El hilo del driver, sí: trabaja 2,7
+ms, y el mismo registro dice que pasa otros 4,9 por imagen listo para correr y sin núcleo. Sumados dan los 7 del parón.
+Como en la 0.1.7 se subió por igual la prioridad del juego, del dibujo y del driver, el driver siguió esperando. La
+0.1.11 le da turno fijo solo a él (`BIZNAGA_TURNO=1`) y, aparte, un núcleo propio al hilo del juego (`2`), que también
+pierde unos 20 ms por segundo esperando. En Pitaya se turnan (`3`) y la línea `turno:` del registro las compara.
+
+La resolución automática ya no baja mientras la GPU acabe antes que el hilo de dibujo. Un pico al cargar la dejaba al
+90 % toda la partida, y ampliar la escena cuesta un pase más: 47 ms por imagen al 90 % y 43 al 100 %, en el mismo sitio.
 
 Reordenar dibujos que no se tocan en pantalla para unir más no compensa: en el cuadro medido, 328 grupos pasan a 325.

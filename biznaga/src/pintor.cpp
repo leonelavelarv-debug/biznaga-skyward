@@ -1112,7 +1112,7 @@ bool Pintor::iniciar(const char* carpeta) {
     g.crear(g.escena, kEfbAncho, kEscenaAlto, 0, true);
     g.crear(g.taller, kEfbAncho, kTallerAlto, kEscenaAlto, true);
     g.crear(g.nativa, kEfbAncho, kEscenaAlto, 0, false);
-    if (opcion("BIZNAGA_GIRO", 1)) {
+    if (opcion("BIZNAGA_ALTERNA", 1)) {
         g.crear(g.otraEscena, kEfbAncho, kEscenaAlto, 0, true);
         g.crear(g.otraNativa, kEfbAncho, kEscenaAlto, 0, false);
     }

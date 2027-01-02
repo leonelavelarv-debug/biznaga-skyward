@@ -5,6 +5,7 @@
 #include <GLES3/gl32.h>
 #include <dirent.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -254,20 +255,21 @@ std::string usoCpu(double dt) {
     return o + b;
 }
 
-// Hilos que marcan el ritmo de la imagen. Con más hilos listos que núcleos, el sistema los hace
-// esperar turno; con prioridad, esperan los demás. BIZNAGA_PRIO: 0 no, 1 sí, 2 se turnan en cada
-// bloque del registro, para comparar.
-struct Prioridades {
-    int modo = opcion("BIZNAGA_PRIO", 0);
-    bool puestas = false, fallo = false;
-    static int pide(int id, const char* n) {
-        if (id == hiloJuego.load() || !strcmp(n, "dibujo") || !strncmp(n, "mali-cmar", 9)) return -10;
-        return !strcmp(n, "biznaga-gx") ? -5 : 0;
-    }
-    void poner(bool si) {
-        puestas = si;
+// Quién corre dónde. El hilo de dibujo se para hasta que el del driver (mali-cmar) acaba lo suyo, y ese
+// pasa unos 5 ms por imagen listo para correr sin que le den núcleo: el sistema reparte por igual.
+// BIZNAGA_TURNO: 0 como el sistema quiera, 1 el driver primero, 2 además un núcleo solo para el hilo
+// del juego, 3 se turnan las tres en cada bloque del registro y se van comparando.
+struct Turnos {
+    int modo = std::clamp(opcion("BIZNAGA_TURNO", 0), 0, 3), va = modo == 3 ? 0 : modo;
+    int nucleos = int(sysconf(_SC_NPROCESSORS_ONLN));
+    std::string fallo;
+    struct { double fps = 0, parado = 0, sobra = 0; int n = 0; } suma[3];
+    int bloques = 0;
+    // Uno por uno: los hilos nuevos heredan lo del que los crea, así que se repasa en cada bloque.
+    void poner() {
         DIR* d = opendir("/proc/self/task");
         if (!d) return;
+        const int propio = nucleos >= 4 && hiloJuego.load() ? nucleos - 1 : -1;
         while (dirent* e = readdir(d)) {
             const int id = atoi(e->d_name);
             char r[64], n[32] = {};
@@ -276,15 +278,39 @@ struct Prioridades {
             if (!f) continue;
             if (fgets(n, sizeof n, f)) n[strcspn(n, "\n")] = 0;
             fclose(f);
-            if (const int q = pide(id, n); q && setpriority(PRIO_PROCESS, id_t(id), si ? q : 0)) fallo = true;
+            if (!strncmp(n, "mali-cmar", 9)) {
+                // Turno fijo: pasa delante de cualquier hilo normal, y dura poco cada vez.
+                sched_param p{};
+                p.sched_priority = va ? 1 : 0;
+                if (sched_setscheduler(id, va ? SCHED_RR : SCHED_OTHER, &p)) {
+                    if (setpriority(PRIO_PROCESS, id_t(id), va ? -15 : 0)) fallo = "el sistema no deja cambiar el turno";
+                    else if (va) fallo = "turno fijo no, prioridad sí";
+                }
+            }
+            if (propio < 0) continue;
+            cpu_set_t c;
+            CPU_ZERO(&c);
+            const bool juego = id == hiloJuego.load();
+            for (int k = 0; k < nucleos; k++)
+                if (va < 2 || (k == propio) == juego) CPU_SET(k, &c);
+            if (sched_setaffinity(id, sizeof c, &c) && va == 2) fallo = "el sistema no deja elegir núcleo";
         }
         closedir(d);
     }
-    // Al acabar un bloque del registro.
-    std::string informe() {
+    // Al acabar un bloque. `cuenta`: el juego iba a tope, así que sirve para comparar.
+    std::string informe(double fps, double parado, double sobra, bool cuenta) {
+        static const char* nombre[3] = {"sistema", "driver primero", "driver primero y núcleo para el juego"};
+        if (!modo && !bloques++) return "turno: sistema";
         if (!modo) return "";
-        const std::string o = fallo ? " | prioridad: el sistema no deja" : puestas ? " | prioridad alta" : " | prioridad normal";
-        if (!fallo) poner(modo == 1 || !puestas);
+        auto& x = suma[va];
+        if (cuenta && bloques) x.fps += fps, x.parado += parado, x.sobra += sobra, x.n++;
+        std::string o = std::string("turno: este bloque, ") + (bloques++ ? nombre[va] : nombre[0]);
+        char b[160];
+        for (int k = 0; k < 3 && modo == 3; k++)
+            if (suma[k].n) snprintf(b, sizeof b, " | %s: %.1f fps, parado %.1f ms, al juego le sobran %.1f (%d bloques)", nombre[k], suma[k].fps / suma[k].n, suma[k].parado / suma[k].n, suma[k].sobra / suma[k].n, suma[k].n), o += b;
+        if (!fallo.empty()) o += " | " + fallo;
+        if (modo == 3) va = (va + 1) % 3;
+        poner();
         return o;
     }
 };
@@ -370,8 +396,10 @@ struct Escala {
         if (f > 1) f /= 100;  // también vale "75"
         pintor().escala(automatica || f <= 0 ? 1.f : f);
     }
-    // `ms`: lo que tardó el cuadro en el hilo de dibujo y la GPU.
-    void medir(double ms) {
+    // `ms`: lo que tardó el cuadro en la GPU, o entero si el driver no lo dice. `cpu`: lo que trabajó el
+    // hilo de dibujo. Van a la vez: si la GPU acaba antes que él, menos puntos no dan más imágenes, y
+    // ampliar la escena cuesta un pase más (0.1.10: 47 ms al 90 %, 43 al 100 %).
+    void medir(double ms, double cpu = 0) {
         if (!automatica) return;
         v[cuadros] = ms;
         if (++cuadros < 20) return;
@@ -381,8 +409,10 @@ struct Escala {
         std::nth_element(v, v + 10, v + 20);
         const double m = v[10];
         static const double meta = 1000.0 / std::max(10, opcion("BIZNAGA_META_FPS", 30));
-        if (m > meta * 1.05 && i < 5) i++, bueno = 0;
-        else if (m < meta * .7 && i > 0) {
+        // Lo que costaría un escalón más arriba: la GPU, como mucho, en proporción a los puntos.
+        const double tope = std::max(meta, cpu), arriba = i ? m * (nivel[i - 1] * nivel[i - 1]) / (nivel[i] * nivel[i]) : 0;
+        if (m > tope * 1.05 && i < 5) i++, bueno = 0;
+        else if (arriba < tope * .98 && i > 0) {
             if (++bueno >= 4) i--, bueno = 0;  // subir cuesta más que bajar: no oscila
         } else bueno = 0;
         pintor().escala(nivel[i]);
@@ -787,7 +817,7 @@ int tuna_host_run(volatile int* done) {
             const bool medida = pintor().msGpuMedidas != gpuVista;
             gpuVista = pintor().msGpuMedidas;
             if (gpu <= 0) escala.medir(ms), prueba.medir(ms, prueba.modo);
-            else if (medida) escala.medir(gpu), prueba.medir(gpu, pintor().msGpuModo);
+            else if (medida) escala.medir(gpu, cpuPinta), prueba.medir(gpu, pintor().msGpuModo);
             sParado += std::max(0., (t1 - t0) * 1e3 - cpuPinta);
             for (int z = 0; z < Pintor::Z_TOTAL; z++) sZona[z] += pintor().msParado[z];
             sParones += pintor().msParones, sDriver += pintor().msDriver, nParones += pintor().parones, nParonesGpu += pintor().paronesGpu;
@@ -817,6 +847,8 @@ int tuna_host_run(volatile int* done) {
             pintor().shaders(sl, se, sp);
             registro("shaders: %u listos, %u en espera, %u preparados por adelantado | brillo de la pantalla %d de 255%s", sl, se, sp, luz,
                      negroAhora ? " (el juego pide pantalla negra)" : "");
+            double sobra = 0;    // lo que durmió el hilo del juego por paso
+            bool aTope = false;  // el bloque sirve para comparar turnos
             if (const u32 pasos = cuentaPasos.pasos.exchange(0)) {
                 const u32 sal = cuentaPasos.saltos.exchange(0), dib = cuentaPasos.dibujados.exchange(0);
                 const auto ms = [](std::atomic<long long>& ns) { return double(ns.exchange(0)) * 1e-6; };
@@ -829,10 +861,12 @@ int tuna_host_run(volatile int* done) {
                          dib ? esc / dib : 0., sal ? vacia / sal : 0., dib ? hud / dib : 0., huesos / pasos,
                          (dt * 1000 - con - sin - hud - esc - vacia - huesos) / pasos);
                 static u32 atrasoAntes = 0, colaAntes = 0;
+                sobra = ms(cuentaPasos.nsParado) / pasos;
                 const u32 at = cuentaPasos.porAtraso.load(), co = cuentaPasos.porCola.load();
                 registro("salto: %u por atraso y %u por cola llena | al hilo del juego le sobran %.1f ms por paso (esperó en el %.0f %% de los pasos)",
-                         at - atrasoAntes, co - colaAntes, ms(cuentaPasos.nsParado) / pasos, cuentaPasos.conEspera.exchange(0) * 100. / pasos);
+                         at - atrasoAntes, co - colaAntes, sobra, cuentaPasos.conEspera.exchange(0) * 100. / pasos);
                 atrasoAntes = at, colaAntes = co;
+                aTope = pasos / dt > 27 && sobra < 6 && nuevos / dt < 29;
             }
             if (const u32 v = thpCuadros.exchange(0)) registro("video: %.1f cuadros/s, %.1f ms cada uno", v / dt, double(thpNs.exchange(0)) * 1e-6 / v);
             registro("%s", usoCpu(dt).c_str());
@@ -846,8 +880,8 @@ int tuna_host_run(volatile int* done) {
                 const double msEntrega = double(entrega.ns.exchange(0)) * 1e-6 / (veces ? veces : 1);
                 registro("dibujar: parado %.1f ms por imagen (antes de dibujar %.1f, reloj de la GPU %.1f, franja %.1f, copias %.1f, escena %.1f, HUD %.1f, final %.1f) | presenta %s (%.1f ms) | vsync %s | refrescos por imagen: 1 %.0f %%, 2 %.0f, 3 %.0f, 4 %.0f, 5 o más %.0f | %u imágenes tiradas",
                          sParado / n, sZona[0] / n, sZona[1] / n, sZona[2] / n, sZona[3] / n, sZona[4] / n, sZona[5] / n, sZona[6] / n, entrega.activa ? "otro hilo" : "el mismo hilo", entrega.activa ? msEntrega : sSwap / n, vsync ? "sí" : "no", r[0] * k, r[1] * k, r[2] * k, r[3] * k, (r[4] + r[5]) * k, cola.tiradas.exchange(0));
-                registro("dibujar: parones de más de 1 ms: %.1f por imagen, %.1f ms | mientras, el hilo del driver trabajó %.1f ms | la GPU acabó la imagen anterior en el %.0f %% de ellos | giro %s",
-                         nParones / n, sParones / n, sDriver / n, nParonesGpu * 100 / std::max(1., nParones), opcion("BIZNAGA_GIRO", 1) ? "sí" : "no");
+                registro("dibujar: parones de más de 1 ms: %.1f por imagen, %.1f ms | mientras, el hilo del driver trabajó %.1f ms | la GPU acabó la imagen anterior en el %.0f %% de ellos | alterna %s",
+                         nParones / n, sParones / n, sDriver / n, nParonesGpu * 100 / std::max(1., nParones), opcion("BIZNAGA_ALTERNA", 1) ? "sí" : "no");
                 for (double& z : sZona) z = 0;
                 sParones = sDriver = nParones = nParonesGpu = 0;
                 if (modoVsync == 2 && !entrega.activa) vsync = !vsync, SDL_GL_SetSwapInterval(vsync);
@@ -856,8 +890,9 @@ int tuna_host_run(volatile int* done) {
                     else entrega.activar(ventana, contexto, programaPantalla);
                 }
             }
-            static Prioridades prio;
-            registro("%s%s", esperaNucleo(dt).c_str(), prio.informe().c_str());
+            registro("%s", esperaNucleo(dt).c_str());
+            static Turnos turnos;
+            if (const std::string t = turnos.informe(nuevos / dt, sParado / n, sobra, aTope); !t.empty()) registro("%s", t.c_str());
             registro("%s", usoMemoria().c_str());
             if (fallos.g) fallos.informe();
             perfilInforme(dt);
