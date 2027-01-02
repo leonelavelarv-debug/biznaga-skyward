@@ -35,7 +35,7 @@ class Entrega {
     EGLDisplay dpy = EGL_NO_DISPLAY;
     EGLSurface sup = EGL_NO_SURFACE;
     bool (*programa)(GLuint&, GLuint&) = nullptr;
-    int w = 0, h = 0, pintando = -1;
+    int w = 0, h = 0, pintando = -1, ultima = -1;
     std::thread hilo;
     std::mutex c;
     std::condition_variable cv;
@@ -178,12 +178,12 @@ public:
             }
         }
         if (pintando < 0) {
-            auto libre = [&] {
-                for (int i = 0; i < kFotos; i++)
-                    if (i != espera && i != muestra) return i;
-                return -1;
-            };
-            pintando = libre();  // de tres, dos ocupadas como mucho
+            // Por turno, la que se enseñó hace más tiempo. El driver encola la presentación y
+            // vuelve enseguida: que nadie la tenga aquí no dice que la pantalla la haya soltado,
+            // y pintar en la última es volver a esperar al refresco.
+            do ultima = (ultima + 1) % kFotos;
+            while (ultima == espera || ultima == muestra);  // de tres, dos ocupadas como mucho
+            pintando = ultima;
             Foto& x = f[pintando];
             if (x.mostrada) glWaitSync(x.mostrada, 0, GL_TIMEOUT_IGNORED), glDeleteSync(x.mostrada), x.mostrada = nullptr;
         }

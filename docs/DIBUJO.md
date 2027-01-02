@@ -89,7 +89,7 @@ Por imagen gasta casi la misma CPU a 15 imágenes que a 20 (36 y 37,5 ms), pero 
 Con la 0.1.7 se descartó la falta de núcleo: el hilo solo pasa 1,3 ms por imagen listo sin que le toque, y dar prioridad
 a los hilos del juego y del dibujo (`BIZNAGA_PRIO`, ahora apagado) dejó las mismas imágenes: 20,6 y 20,5.
 
-Es la espera al refresco. La pantalla de la consola tiene dos búferes (640x960 de memoria) y el driver no deja empezar
+La sospecha de entonces fue la espera al refresco. La pantalla de la consola tiene dos búferes (640x960 de memoria) y el driver no deja empezar
 otra imagen hasta que suelta uno: todo se redondea a 16,7 ms, y 38 ms de trabajo ocupan 50. En el registro de la 0.1.8
 cada imagen dura un número entero de refrescos: la media que sale de contarlos es 49,5 ms y la real, 49,4. Pedir que no
 espere (`BIZNAGA_VSYNC=0`) no cambió nada: el driver no hace caso.
@@ -97,7 +97,17 @@ espere (`BIZNAGA_VSYNC=0`) no cambió nada: el driver no hace caso.
 Desde la 0.1.9 (`entrega.h`, `BIZNAGA_ENTREGA=1` en Pitaya) el hilo de dibujo deja cada imagen en una textura, de tres
 que se turnan, y otro hilo con su propio contexto la enseña y hace la espera. En la PC, con ventana, una pantalla de dos
 búferes simulada y 30 ms de carga, pasa de 20,0 a 31,8 imágenes por segundo, en orden, sin perder ninguna e iguales píxel
-a píxel. En la consola está sin probar: si el driver comparte esa espera entre contextos, no servirá. El registro dice en
-qué parte se para el hilo: `dibujar: parado X ms (antes de dibujar, reloj de la GPU, primer pase, resto)`.
+a píxel.
+
+En la consola la 0.1.9 no dio nada: 20,2 a 21,1 imágenes, como antes. El driver encola la presentación y vuelve en
+0,4 ms, así que la textura recién enseñada ya parecía libre y se pintaba siempre en la misma: el turno de tres no
+existía. Mi pantalla simulada sí bloqueaba al presentar y no lo enseñó. Desde la 0.1.10 se turnan de verdad, y además la
+escena y la capa del HUD alternan entre dos superficies (`BIZNAGA_GIRO`), para no pintar encima de una imagen que la
+GPU puede estar leyendo todavía.
+
+Y puede que la pantalla no sea la causa, o no toda. En ese registro el tiempo parado más el ocioso suman siempre unos 11 ms
+por imagen, lo mismo que trabaja el hilo del driver (`mali-cmar-backe`, 11,5): también puede ser que el hilo de dibujo lo
+espere a él. Para distinguirlo, el registro dice en qué parte se para (franja, copias, escena, HUD, final) y a quién:
+cuánto trabajó el hilo del driver durante los parones y en cuántos acabó la GPU la imagen anterior.
 
 Reordenar dibujos que no se tocan en pantalla para unir más no compensa: en el cuadro medido, 328 grupos pasan a 325.

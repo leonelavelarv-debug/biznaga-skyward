@@ -57,7 +57,14 @@ public:
     // De qué cuadro y con qué modo de la sonda es, y cuántas medidas válidas van:
     // si no cambió, `msGpu` es la de antes.
     u64 msGpuCuadro = 0, msGpuMedidas = 0;
-    float msParado[4] = {};  // sin gastar CPU: antes de dibujar, al leer el reloj de la GPU, en el primer pase y en el resto
+    // Lo que el hilo pasa sin gastar CPU, según lo que estaba pidiendo.
+    enum Zona : u8 { Z_ANTES, Z_RELOJ, Z_FRANJA, Z_COPIAS, Z_ESCENA, Z_HUD, Z_FINAL, Z_TOTAL };
+    float msParado[Z_TOTAL] = {};
+    // A quién esperaba: lo que trabajó el hilo del driver durante los parones de más de 1 ms,
+    // cuántos hubo y en cuántos acabó la GPU el cuadro anterior.
+    float msParones = 0, msDriver = 0;
+    u32 parones = 0, paronesGpu = 0;
+    int hiloDriver = 0;  // su tid; 0: no se sabe
     int msGpuModo = 0;
     // Veces que la GPU no soltó los búferes a tiempo y hubo que pedir otros.
     u32 sinSoltar = 0;

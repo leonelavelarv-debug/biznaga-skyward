@@ -338,6 +338,7 @@ struct Gl {
     bool listo = false;
     Programas prog;
     Superficie escena, taller, nativa;
+    Superficie otraEscena, otraNativa;  // las del cuadro anterior (girar)
     std::unordered_map<u32, TexCopia> copias;
     std::vector<TexCopia> libres;
     std::unordered_map<u64, GLuint> vaos;
@@ -579,6 +580,12 @@ struct Gl {
         plano(progFmt[a6], 0, 0, u * float(s.w), v * float(s.h), -1, -1, 1, 1);
         s.pf = pf;
         if (n) n->formatosHechos++;
+    }
+    // Lo que había ya no se va a leer: se pinta en la otra, que la imagen anterior puede estar
+    // aún copiándose hacia la pantalla y el driver pararía el hilo hasta que acabe.
+    static void girar(Superficie& s, Superficie& otra) {
+        if (!otra.fbo) return;
+        std::swap(s.fbo, otra.fbo), std::swap(s.color, otra.color), std::swap(s.z, otra.z);
     }
     void pedirFormato(Superficie& s, int pf) {
         const bool era6 = s.pf == 1, es6 = pf == 1;
@@ -1105,6 +1112,10 @@ bool Pintor::iniciar(const char* carpeta) {
     g.crear(g.escena, kEfbAncho, kEscenaAlto, 0, true);
     g.crear(g.taller, kEfbAncho, kTallerAlto, kEscenaAlto, true);
     g.crear(g.nativa, kEfbAncho, kEscenaAlto, 0, false);
+    if (opcion("BIZNAGA_GIRO", 1)) {
+        g.crear(g.otraEscena, kEfbAncho, kEscenaAlto, 0, true);
+        g.crear(g.otraNativa, kEfbAncho, kEscenaAlto, 0, false);
+    }
     g.vacia = g.nuevaTex(GL_RGBA8, 1, 1, 1, GL_NEAREST);
     const u32 nada = 0;
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, &nada);
@@ -1195,11 +1206,29 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     const Cuadro& c = *pc;
     long long paredAntes = ahoraNs();
     double cpuAntes = msCpuHilo();
+    for (float& z : msParado) z = 0;
+    msParones = msDriver = 0, parones = paronesGpu = 0;
+    auto cpuDriver = [&] {  // el reloj de CPU de otro hilo del proceso
+        timespec t;
+        if (!hiloDriver || clock_gettime(clockid_t(~unsigned(hiloDriver) << 3 | 6), &t)) return 0.;
+        return double(t.tv_sec) * 1e3 + double(t.tv_nsec) * 1e-6;
+    };
+    double driverAntes = cpuDriver();
+    const int previo = g.turno;
+    bool gpuAcabo = false;
     auto zona = [&](int z) {
         const long long p = ahoraNs();
         const double q = msCpuHilo();
-        msParado[z] = float(std::max(0., double(p - paredAntes) * 1e-6 - (q - cpuAntes)));
-        paredAntes = p, cpuAntes = q;
+        const double para = std::max(0., double(p - paredAntes) * 1e-6 - (q - cpuAntes)), dr = cpuDriver();
+        msParado[z] += float(para);
+        bool acaba = false;
+        if (!gpuAcabo) {
+            GLint v = GL_SIGNALED;
+            if (g.juego[previo].f) glGetSynciv(g.juego[previo].f, GL_SYNC_STATUS, 1, nullptr, &v);
+            acaba = gpuAcabo = v == GL_SIGNALED;
+        }
+        if (para > 1) parones++, paronesGpu += acaba, msParones += float(para), msDriver += float(std::min(para, std::max(0., dr - driverAntes)));
+        paredAntes = ahoraNs(), cpuAntes = msCpuHilo(), driverAntes = dr;
     };
     {
         std::lock_guard<std::mutex> l(cBorrar);
@@ -1265,7 +1294,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     }
 
     cronos.hasta(T_SUBIR);
-    zona(0);
+    zona(Z_ANTES);
     bool midiendo = false;
     if (g.hayReloj) {
         GLint corte = 0;
@@ -1287,13 +1316,12 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
         if (!g.relojVivo[g.relojI]) g.begQ(GL_TIME_ELAPSED_EXT, g.reloj[g.relojI]), midiendo = true, g.relojCuadro[g.relojI] = c.numero, g.relojModo[g.relojI] = modoSonda;
     }
 
-    zona(1);
-    msParado[2] = 0;
+    zona(Z_RELOJ);
     if (g.hayTras) g.borrar(g.trasPantalla), g.hayTras = false;
     // La resolución solo cambia cuando el cuadro empieza borrado: así nunca
     // queda contenido de otra escala.
     const float pedida = modoSonda == SO_MEDIA ? .5f : std::clamp(escalaPedida, .25f, 1.f);
-    if (g.escena.borraC && g.escena.borraZ) g.escena.s = pedida;
+    if (g.escena.borraC && g.escena.borraZ) g.escena.s = pedida, g.girar(g.escena, g.otraEscena);
 
     cronos.hasta(T_FIN);
     const PlanCuadro p = planificar(c);
@@ -1310,9 +1338,11 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     std::vector<int> de;     // en cuál se pinta cada dibujo suyo
     std::vector<char> vale;  // cuáles se pintan directamente
     size_t pasoFranja = 0;
+    int enZona = Z_ESCENA;
     for (size_t i = 0; i < p.pasos.size(); i++) {
-        if (i == 1) zona(2);
         const Paso& s = p.pasos[i];
+        const int esta = s.tipo == Paso::COPIA ? Z_COPIAS : s.tipo == Paso::TALLER ? Z_FRANJA : conHud ? Z_HUD : Z_ESCENA;
+        if (esta != enZona) zona(enZona), enZona = esta;
         // Aplazado: los borrados de varias copias seguidas van en un solo pase.
         if (!g.esperan.empty() && (s.tipo != Paso::COPIA || c.copias[s.copia].origen.y0 < kEscenaAlto || g.chocaConBorrados(c.copias[s.copia]))) g.soltarBorrados(), cronos.hasta(T_COPIA);
         if (s.tipo == Paso::COPIA) {
@@ -1388,6 +1418,8 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
                 // contrario los bits de un canal ocupan otro y saldría ruido.
                 g.pedirFormato(g.escena, c.dibujos[s.dibujos[k]].gl.pf);
                 if (g.escena.borraC || g.escena.borraZ) g.abrir(g.escena);
+                zona(enZona), enZona = Z_HUD;
+                g.girar(g.nativa, g.otraNativa);
                 g.nativa.borraC = g.nativa.borraZ = false;
                 g.fbo(g.nativa.fbo);
                 const GLenum col = GL_COLOR_ATTACHMENT0;
@@ -1411,6 +1443,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
         }
     }
     g.soltarBorrados();
+    zona(enZona);
     // Cambios de formato que el juego pidió y no hicieron falta.
     int cambios = 0, ant = -1;
     for (const Dibujo& d : c.dibujos) {
@@ -1434,7 +1467,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     glActiveTexture(GL_TEXTURE0);
     g.olvidarEstado();
     cronos.hasta(T_FIN);
-    zona(3);
+    zona(Z_FINAL);
     g.n = nullptr, g.ej = nullptr;
 }
 

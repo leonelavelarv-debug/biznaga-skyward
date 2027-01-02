@@ -292,6 +292,7 @@ struct Prioridades {
 std::string esperaNucleo(double dt) {
     static std::map<int, long long> antes;
     std::vector<std::pair<double, std::string>> v;
+    long long masDriver = 0;
     DIR* d = opendir("/proc/self/task");
     if (!d) return "";
     while (dirent* e = readdir(d)) {
@@ -309,6 +310,8 @@ std::string esperaNucleo(double dt) {
         fclose(f);
         const double ms = antes.count(id) ? double(espera - antes[id]) * 1e-6 / dt : 0;
         antes[id] = espera;
+        // Puede haber uno por contexto: el que más ha trabajado es el del hilo de dibujo.
+        if (!strncmp(n, "mali-cmar", 9) && corre > masDriver) masDriver = corre, pintor().hiloDriver = id;
         if (ms >= 3) v.push_back({ms, (id == hiloJuego.load() ? "JUEGO " : "") + std::string(n)});
     }
     closedir(d);
@@ -668,7 +671,7 @@ int tuna_host_run(volatile int* done) {
     double tLog = seg();
     unsigned nuevos = 0, vueltas = 0;
     double sPinta = 0, sSwap = 0, sPeor = 0, sGpu = 0, sGx = 0, sGxJuego = 0;
-    double sParado = 0, sZona[4] = {};
+    double sParado = 0, sZona[Pintor::Z_TOTAL] = {}, sParones = 0, sDriver = 0, nParones = 0, nParonesGpu = 0;
     double cpuPinta = 0;
     unsigned nGpu = 0;
     u64 gpuVista = 0;
@@ -786,7 +789,8 @@ int tuna_host_run(volatile int* done) {
             if (gpu <= 0) escala.medir(ms), prueba.medir(ms, prueba.modo);
             else if (medida) escala.medir(gpu), prueba.medir(gpu, pintor().msGpuModo);
             sParado += std::max(0., (t1 - t0) * 1e3 - cpuPinta);
-            for (int z = 0; z < 4; z++) sZona[z] += pintor().msParado[z];
+            for (int z = 0; z < Pintor::Z_TOTAL; z++) sZona[z] += pintor().msParado[z];
+            sParones += pintor().msParones, sDriver += pintor().msDriver, nParones += pintor().parones, nParonesGpu += pintor().paronesGpu;
             sPinta += (t1 - t0) * 1e3, sSwap += (t2 - t1) * 1e3, sPeor = std::max(sPeor, ms);
             if (medida && gpu > 0) sGpu += gpu, nGpu++;
             if (medida && fallos.g) fallos.g->gpu(pintor().msGpuCuadro, gpu);
@@ -840,9 +844,12 @@ int tuna_host_run(volatile int* done) {
                 const double k = lapsos.empty() ? 1 : 100. / double(lapsos.size());
                 const u32 veces = entrega.veces.exchange(0);
                 const double msEntrega = double(entrega.ns.exchange(0)) * 1e-6 / (veces ? veces : 1);
-                registro("dibujar: parado %.1f ms por imagen (antes de dibujar %.1f, reloj de la GPU %.1f, primer pase %.1f, resto %.1f) | presenta %s (%.1f ms) | vsync %s | refrescos por imagen: 1 %.0f %%, 2 %.0f, 3 %.0f, 4 %.0f, 5 o más %.0f | %u imágenes tiradas",
-                         sParado / n, sZona[0] / n, sZona[1] / n, sZona[2] / n, sZona[3] / n, entrega.activa ? "otro hilo" : "el mismo hilo", entrega.activa ? msEntrega : sSwap / n, vsync ? "sí" : "no", r[0] * k, r[1] * k, r[2] * k, r[3] * k, (r[4] + r[5]) * k, cola.tiradas.exchange(0));
+                registro("dibujar: parado %.1f ms por imagen (antes de dibujar %.1f, reloj de la GPU %.1f, franja %.1f, copias %.1f, escena %.1f, HUD %.1f, final %.1f) | presenta %s (%.1f ms) | vsync %s | refrescos por imagen: 1 %.0f %%, 2 %.0f, 3 %.0f, 4 %.0f, 5 o más %.0f | %u imágenes tiradas",
+                         sParado / n, sZona[0] / n, sZona[1] / n, sZona[2] / n, sZona[3] / n, sZona[4] / n, sZona[5] / n, sZona[6] / n, entrega.activa ? "otro hilo" : "el mismo hilo", entrega.activa ? msEntrega : sSwap / n, vsync ? "sí" : "no", r[0] * k, r[1] * k, r[2] * k, r[3] * k, (r[4] + r[5]) * k, cola.tiradas.exchange(0));
+                registro("dibujar: parones de más de 1 ms: %.1f por imagen, %.1f ms | mientras, el hilo del driver trabajó %.1f ms | la GPU acabó la imagen anterior en el %.0f %% de ellos | giro %s",
+                         nParones / n, sParones / n, sDriver / n, nParonesGpu * 100 / std::max(1., nParones), opcion("BIZNAGA_GIRO", 1) ? "sí" : "no");
                 for (double& z : sZona) z = 0;
+                sParones = sDriver = nParones = nParonesGpu = 0;
                 if (modoVsync == 2 && !entrega.activa) vsync = !vsync, SDL_GL_SetSwapInterval(vsync);
                 if (modoEntrega == 2) {
                     if (entrega.activa) entrega.desactivar();
