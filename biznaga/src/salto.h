@@ -58,6 +58,8 @@ struct CuentaPasos {
     std::atomic<long long> nsConLista{0}, nsSinLista{0}, nsDibujo{0};
     // La escena 3D (con y sin nada que dibujar) y el cálculo de huesos.
     std::atomic<long long> nsEscena{0}, nsEscenaVacia{0}, nsHuesos{0};
+    // Sombras y mapas de luz: rehechos y aprovechados (alterno.h).
+    std::atomic<u32> sombras{0}, sombrasIguales{0}, luces{0}, lucesIguales{0};
     // Tiempo entero de un paso al siguiente, en cajones de 2 ms.
     std::atomic<u32> entre[128] = {};
     void apuntarPaso(long long ns) { entre[ns < 0 ? 0 : ns >= 254000000 ? 127 : ns / 2000000]++; }

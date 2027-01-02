@@ -611,6 +611,40 @@ static void mapasDeLuz(int cuadros, bool conEscena) {
         copiaXfb();
     }
 }
+// Las sombras en unas imágenes y los mapas de luz en otras (alterno.h): cada textura sigue siendo la última que se hizo.
+static void alternas() {
+    puts("sombras y mapas de luz en imágenes alternas");
+    limpiar();
+    u32 sombra = 0, luz = 0;
+    const auto perdidas = copiasPerdidas.load();
+    for (int n = 0; n < 14; n++) {
+        pintor().escala(n < 8 ? 1 : n < 11 ? .8f : .9f);
+        base();
+        if (n % 2 == 0) {  // la silueta: 256 x 256 a la mitad, desenfocada y otra vez a la misma textura
+            sombra = (0x30u + u32(n) * 8) << 24 | 0x80FFFF;
+            vista(0, 0, 256, 256), recorte(0, 0, 256, 256), orto(256, 256);
+            quad(0, 0, 256, 256, 0x000000FF), quad(64, 64, 128, 128, sombra);
+            copiaTex(0, 0, 256, 256, 0xA0000, 6, false, true);
+            tex(0, 0xA0000, 128, 128, 6), uvSi(), quadUv(0, 0, 256, 256);
+            copiaTex(0, 0, 256, 256, 0xA0000, 6, true, true);
+        } else {
+            luz = (0x20u + u32(n) * 8) << 8 | 0x900000FF;
+            vista(0, 456, 640, 72), recorte(0, 456, 640, 72), orto(640, 72);
+            for (int i = 0; i < 13; i++) quad(float(i * 32), 0, 32, 32, luz), copiaTex(i * 32, 456, 32, 32, 0x40000 + u32(i) * 0x1000, 6, true);
+        }
+        vista(0, 0, 640, 456), recorte(0, 0, 640, 456), orto(640, 456);
+        base(), quad(0, 0, 640, 456, 0x102030FF);
+        uvSi();
+        tex(0, 0xA0000, 128, 128, 6), quadUv(200, 100, 128, 128);
+        if (n) for (int i = 0; i < 13; i++) tex(0, 0x40000 + u32(i) * 0x1000, 32, 32, 6), quadUv(float(i * 40), 300, 32, 32);
+        copiaXfb();
+        const auto im = cuadroListo();
+        VER(cerca(im.en(264, 164), sombra >> 8) && cerca(im.en(210, 110), 0) && cerca(im.en(20, 20), 0x102030), "imagen %d, sombra", n);
+        if (n) for (int i = 0; i < 13; i++) VER(cerca(im.en(i * 40 + 16, 316), luz >> 8), "imagen %d, mapa %d", n, i);
+    }
+    VER(copiasPerdidas.load() == perdidas, "ninguna se olvida por el camino");
+    pintor().escala(1);
+}
 static void franja() {
     puts("mapas de luz en la franja invisible");
     limpiar();
@@ -1415,6 +1449,7 @@ int main(int argc, char** argv) {
     for (float e : {1.f, .9f}) reposicionEstrecha(e);
     cambioDeEscala();
     franja();
+    alternas();
     formatosEfb();
     copiasZ();
     resolucion();

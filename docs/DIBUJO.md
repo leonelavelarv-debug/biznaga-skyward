@@ -117,7 +117,25 @@ Como en la 0.1.7 se subió por igual la prioridad del juego, del dibujo y del dr
 0.1.11 le da turno fijo solo a él (`BIZNAGA_TURNO=1`) y, aparte, un núcleo propio al hilo del juego (`2`), que también
 pierde unos 20 ms por segundo esperando. En Pitaya se turnan (`3`) y la línea `turno:` del registro las compara.
 
+No era eso. Con 14 bloques de cada manera: 20,4 imágenes sin tocar nada, 20,3 con el driver primero y 20,1 con el núcleo
+aparte. El driver dejó de esperar núcleo (de 102 a 0 ms por segundo) y el parón siguió en 5,3 ms. Desde la 0.1.12 vuelve
+a repartirlos el sistema (`BIZNAGA_TURNO=0`). La causa de esos 5 ms sigue sin saberse.
+
 La resolución automática ya no baja mientras la GPU acabe antes que el hilo de dibujo. Un pico al cargar la dejaba al
 90 % toda la partida, y ampliar la escena cuesta un pase más: 47 ms por imagen al 90 % y 43 al 100 %, en el mismo sitio.
 
 Reordenar dibujos que no se tocan en pantalla para unir más no compensa: en el cuadro medido, 328 grupos pasan a 325.
+
+## Sombras y mapas de luz, en imágenes alternas
+
+En el cuadro medido, 84 de los 690 dibujos y dos copias son la silueta de Link, pieza por pieza, en una textura de 256 x
+256 que solo sirve para su sombra; y 13 de los 48 pases son mapas de luz de 32 x 32. El juego los rehace en cada imagen,
+y cuestan en los tres hilos. Como esas texturas siguen en la GPU, desde la 0.1.12 (`alterno.h`, `BIZNAGA_CADA=2`) una
+imagen rehace las sombras y la siguiente las luces.
+
+- El sitio, el tamaño y el origen de cada sombra se calculan siempre. Solo el contorno es el de la imagen anterior.
+- El brillo de los mapas de luz va una imagen por detrás al girar la cámara.
+- Se rehacen sin esperar turno si aparece alguien, si cambian sus piezas o la zona, o si la GPU olvidó alguna copia.
+- Un cuadro con esas texturas ya no se puede tirar cuando el hilo de dibujo se atrasa: el siguiente las necesita.
+
+El registro dice cuántas se hicieron y cuántas se aprovecharon (`sombras:`). `BIZNAGA_CADA=1` lo quita.

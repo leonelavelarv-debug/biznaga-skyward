@@ -993,7 +993,7 @@ void resolverTex() {
         if (cv != copiasVivas.end() && sigueViva(dir, cv->second)) {
             r.copia = dir >> 5 | 0x80000000u;
         } else {
-            if (cv != copiasVivas.end()) copiasVivas.erase(cv);
+            if (cv != copiasVivas.end()) copiasVivas.erase(cv), copiasPerdidas++;
             TexPedida p;
             p.dir = dir;
             p.ancho = (im & 0x3FF) + 1, p.alto = (im >> 10 & 0x3FF) + 1, p.fmt = im >> 20 & 15;
@@ -1306,7 +1306,7 @@ void finDeCuadro() {
         // existe en la GPU: que nadie lo busque ahí.
         descartar = false;
         for (const Copia& c : cuadro->copias)
-            if (!c.xfb) copiasVivas.erase(c.destino << 5);
+            if (!c.xfb) copiasPerdidas += u32(copiasVivas.erase(c.destino << 5));
         gxDescartado.fetch_add(cuadro->nsGx, std::memory_order_relaxed);
         cuadro->limpiar();
     } else {
@@ -1318,14 +1318,14 @@ void finDeCuadro() {
     act.fmt = ~0ull;
     sucio = S_TODO;
     if (numero % 16 == 0) podarMallas(), texturas().podar(numero);
-    if (copiasVivas.size() > 512) copiasVivas.clear();
+    if (copiasVivas.size() > 512) copiasVivas.clear(), copiasPerdidas++;
 }
 
 void reiniciarGrabador() {
     cola.esperarEntregas();
     corrida.clear();
     cuadro = std::make_unique<Cuadro>();
-    bloques.clear(), clavesCuadro.clear(), mallas.clear(), copiasVivas.clear();
+    bloques.clear(), clavesCuadro.clear(), mallas.clear(), copiasVivas.clear(), copiasPerdidas++;
     mallasBytes = 0;
     act = Resuelto{};
     sucio = S_TODO;

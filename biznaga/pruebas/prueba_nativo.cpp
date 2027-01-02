@@ -9,6 +9,7 @@
 #include "gx.h"
 #include "mapa.h"
 #include "matrices.h"
+#include "alterno.h"
 #include "salto.h"
 using namespace bz;
 
@@ -208,8 +209,85 @@ static void mapa() {
     VER(ponerMapa(PM, PE) == MAPA_PUESTA_COPIA && puesta(), "pone la última copia: %08x", lee(T));
     memoria = antes;
 }
+// Una lista de sombras y unos mapas de luz de mentira, con la forma de los del juego.
+static void alternar() {
+    puts("sombras y luces alternas");
+    std::vector<u8> m(0x4000);
+    constexpr u32 B = 0x80000000u, S = B + 0x100, L = B + 0x1000;
+    auto pon = [&](u32 d, u32 v) { v = __builtin_bswap32(v), memcpy(&m[d - B], &v, 4); };
+    auto hija = [&](int k) { return B + 0x400 + 0x160 * u32(k); };
+    auto ver = [&](u32 d, u32 n) -> const u8* { return d - B + n <= m.size() ? &m[d - B] : nullptr; };
+    // Como cada paso: se vacía la lista y se apunta otra vez, quizá en otro orden. Cada hija: dueño y piezas.
+    auto lista = [&](std::vector<std::pair<u32, int>> v) {
+        for (size_t k = 0; k < v.size(); k++) {
+            pon(hija(int(k)) + 4, k + 1 < v.size() ? hija(int(k) + 1) : 0), pon(hija(int(k)) + 0x10, v[k].first);
+            m[hija(int(k)) - B + 0x159] = u8(v[k].second), m[hija(int(k)) - B + 0x15A] = 0xEE;
+            memset(&m[hija(int(k)) - B + 0x18], 0xEE, 32);
+        }
+        pon(S + 0x44, v.empty() ? 0 : hija(0)), pon(S + 0x48, v.empty() ? 0 : hija(int(v.size()) - 1)), pon(S + 0x54, 0x90001000);
+        pon(S + 0x4C, u32(v.size()) << 16);
+    };
+    auto ok = [](bool si, const char* que) { VER(si, "%s", que); };
+    Alterno a;
+    int dibujadas = 0, colocadas = 0;
+    auto juego = [&] {  // drawAllShadows: a todas las coloca; a las que tienen piezas, textura y color
+        int i = 0;
+        for (u32 d = a.lee(ver, S + 0x44); d >= B; d = a.lee(ver, d + 4)) {
+            colocadas++;
+            if (!m[d - B + 0x159]) continue;
+            dibujadas++, m[d - B + 0x15A] = u8(i++), memset(&m[d - B + 0x18], int(a.lee(ver, d + 0x10) & 255), 32);
+        }
+    };
+    auto paso = [&](bool sobra = false) { a.imagen++, dibujadas = colocadas = 0, a.sombras(ver, S, sobra, juego); return dibujadas; };
+    lista({{0x80123401, 5}, {0x80123402, 0}, {0x80123403, 3}});
+    ok(paso() == 2, "la primera vez se dibujan");
+    lista({{0x80123403, 3}, {0x80123401, 5}, {0x80123402, 0}});
+    ok(paso() == 0 && colocadas == 3, "la segunda solo se colocan");
+    const u8* p = &m[hija(0) - B];
+    ok(p[0x159] == 3 && p[0x15A] == 1 && p[0x18] == 3 && p[0x37] == 3 && m[hija(1) - B + 0x159] == 5 && m[hija(1) - B + 0x15A] == 0 && m[hija(1) - B + 0x18] == 1,
+       "cada una con su textura y su color, aunque cambie el orden");
+    ok(m[hija(2) - B + 0x159] == 0 && m[hija(2) - B + 0x15A] == 0xEE, "a la que no tiene piezas no se la toca");
+    ok(paso() == 2 && (lista({{0x80123401, 5}}), paso() == 0), "se van alternando; que falte una no importa");
+    lista({{0x80123401, 5}}), paso(), lista({{0x80123401, 5}, {0x80123409, 1}});
+    ok(paso() == 2, "si llega alguien nuevo, se dibujan");
+    lista({{0x80123401, 4}, {0x80123409, 1}});
+    ok(paso() == 2, "si cambian las piezas, también");
+    a.perdidas++;
+    ok(paso() == 2, "si la GPU olvidó alguna copia, también");
+    ok(paso() == 0 && paso(true) == 2 && paso() == 2, "lo dibujado en una imagen que se tira no cuenta");
+    lista({}), paso(), lista({{0x80123401, 4}});
+    ok(paso() == 1, "después de no haber ninguna, se dibuja");
+    pon(hija(0) + 4, 0x12345678);
+    ok(paso() == 1, "con un enlace raro, como el juego");
+    pon(hija(0) + 4, hija(0));
+    a.cada = 2, a.imagen++;
+    bool hecho = false;
+    a.sombras(ver, S, false, [&] { hecho = true; });
+    m[hija(0) - B + 0x159] = 0, hecho &= false;
+    a.sombras(ver, S, false, [&] { hecho = true; });
+    ok(hecho, "una lista sin fin no la cuelga");
+
+    Alterno b;
+    pon(L + 4, 0x50 << 24 | 13), pon(L + 8, 0x80300000);
+    lista({{0x80123401, 5}});
+    int juntas = 0, sombra = 0, luz = 0;
+    auto hacer = [&] { sombra += m[hija(0) - B + 0x159] != 0; };
+    for (int k = 0; k < 20; k++) {
+        const int s = sombra, l = luz;
+        b.imagen++, b.sombras(ver, S, false, hacer), luz += b.luces(ver, L, false);
+        juntas += sombra > s && luz > l;
+    }
+    ok(sombra == 10 && luz == 11 && juntas == 1, "en una imagen las sombras y en la otra las luces");
+    b.imagen++, b.luces(ver, L, false), b.imagen++;
+    pon(L + 4, 0x50 << 24 | 12);
+    ok(b.luces(ver, L, false) && (b.imagen++, !b.luces(ver, L, false)) && b.luces(ver, L + 0x40, false) && b.luces(ver, L, true) && b.luces(ver, L, false),
+       "otra cantidad de mapas, otra zona o una imagen tirada: se hacen");
+    b.cada = 1;
+    ok((b.imagen++, b.luces(ver, L, false)) && b.luces(ver, L, false), "con 1, siempre");
+}
+
 int main() {
-    matrices(), salto(), cordura(), mapa();
+    matrices(), salto(), alternar(), cordura(), mapa();
     puts(fallos ? "HAY FALLOS" : "TODO BIEN");
     return fallos != 0;
 }

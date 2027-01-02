@@ -200,6 +200,8 @@ void empezarTramo(bool enJuego);
 long long acabarTramo();
 // Lo que costaron los cuadros descartados, que no llegan al hilo de dibujo.
 inline std::atomic<long long> gxDescartado{0};
+// Sube cuando se olvida alguna copia del EFB que otra imagen podría querer todavía.
+inline std::atomic<u32> copiasPerdidas{0};
 // Para pruebas: otro reloj, y cuántos dibujos se han grabado en total.
 extern long long (*relojGx)();
 u64 dibujosGrabados();

@@ -12,6 +12,7 @@
 #include "guest_abi/dispatch.h"
 #include "guest_flat_memory.h"
 
+#include "alterno.h"
 #include "camara.h"
 #include "cordura.h"
 #include "escena.h"
@@ -238,9 +239,11 @@ extern "C" void DESVIO(BIZNAGA_LISTA_DIR)(CpuContext* c) {
 // después de mover; aquí solo se mide.
 extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_ESCENA_DIR);
 extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_HUESOS_DIR);
+static Alterno& alterno();
 extern "C" void DESVIO(BIZNAGA_ESCENA_DIR)(CpuContext* c) {
     static const bool vacia = opcion("BIZNAGA_ESCENA_VACIA", 0);
     if (imagenSobra && !vacia) return;
+    if (!imagenSobra) alterno().imagen++;
     const EnFase f(F_ESCENA);
     const long long t0 = ahoraNs();
     REAL(BIZNAGA_ESCENA_DIR)(c);
@@ -248,6 +251,36 @@ extern "C" void DESVIO(BIZNAGA_ESCENA_DIR)(CpuContext* c) {
     nsImagen += ns;
     (imagenSobra ? cuentaPasos.nsEscenaVacia : cuentaPasos.nsEscena) += ns;
 }
+// Las sombras y los mapas de luz, en imágenes alternas (alterno.h). Con BIZNAGA_CADA=1, en todas.
+static Alterno& alterno() {
+    static Alterno a = [] {
+        Alterno x;
+        x.cada = u32(std::max(1, std::min(6, opcion("BIZNAGA_CADA", 2))));
+        return x;
+    }();
+    return a;
+}
+#ifdef BIZNAGA_SOMBRAS_DIR
+extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_SOMBRAS_DIR);
+extern "C" void DESVIO(BIZNAGA_SOMBRAS_DIR)(CpuContext* c) {
+    Alterno& a = alterno();
+    a.perdidas = copiasPerdidas.load(std::memory_order_relaxed);
+    a.sombras([](u32 d, u32 n) { return memoria.ver(d, n); }, c->gpr[3], imagenSobra, [&] { REAL(BIZNAGA_SOMBRAS_DIR)(c); });
+    cuentaPasos.sombras.store(a.sombrasHechas), cuentaPasos.sombrasIguales.store(a.sombrasIguales);
+}
+#endif
+#ifdef BIZNAGA_LUCES_DIR
+extern "C" __attribute__((weak)) Traducida REAL(BIZNAGA_LUCES_DIR);
+#define LLAMA(dir) PEGA(func_, dir)
+extern "C" __attribute__((weak)) Traducida LLAMA(BIZNAGA_ESTADO_DIR);  // EGG::StateGX::resetGXCache()
+extern "C" void DESVIO(BIZNAGA_LUCES_DIR)(CpuContext* c) {
+    Alterno& a = alterno();
+    a.perdidas = copiasPerdidas.load(std::memory_order_relaxed);
+    if (a.luces([](u32 d, u32 n) { return memoria.ver(d, n); }, c->gpr[3], imagenSobra)) REAL(BIZNAGA_LUCES_DIR)(c);
+    else LLAMA(BIZNAGA_ESTADO_DIR)(c);  // lo que esa función deja puesto para la escena (color, alfa y tramado)
+    cuentaPasos.luces.store(a.lucesHechas), cuentaPasos.lucesIguales.store(a.lucesIguales);
+}
+#endif
 extern "C" void DESVIO(BIZNAGA_HUESOS_DIR)(CpuContext* c) {
     const EnFase f(F_HUESOS);
     const long long t0 = ahoraNs();

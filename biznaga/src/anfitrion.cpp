@@ -868,6 +868,13 @@ int tuna_host_run(volatile int* done) {
                 atrasoAntes = at, colaAntes = co;
                 aTope = pasos / dt > 27 && sobra < 6 && nuevos / dt < 29;
             }
+            {
+                static u32 antes[4] = {};
+                const u32 va[4] = {cuentaPasos.sombras.load(), cuentaPasos.sombrasIguales.load(), cuentaPasos.luces.load(), cuentaPasos.lucesIguales.load()};
+                if (va[0] + va[2] != antes[0] + antes[2])
+                    registro("sombras: %u hechas y %u aprovechadas | mapas de luz: %u y %u", va[0] - antes[0], va[1] - antes[1], va[2] - antes[2], va[3] - antes[3]);
+                memcpy(antes, va, sizeof va);
+            }
             if (const u32 v = thpCuadros.exchange(0)) registro("video: %.1f cuadros/s, %.1f ms cada uno", v / dt, double(thpNs.exchange(0)) * 1e-6 / v);
             registro("%s", usoCpu(dt).c_str());
             // Cada cuántos refrescos de 60 Hz sale una imagen: con el freno de la pantalla se

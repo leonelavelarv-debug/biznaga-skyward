@@ -650,7 +650,7 @@ def informe(j, an, cuenta, ciegas, sal, cuantas):
         d = j.funcion_en(int(m[1], 16)) if m else None
         if d is None:
             k = ('módulos sin ubicar (falta rel_slots.json)' if m and int(m[1], 16) >= 0x81800000 else 'llamadas a métodos de clases (salto por puntero)' if s == 'pit_texto'
-                 else 'rutinas de Pitaya' if s.startswith('pit_') else 'motor de la consola (sonido, sistema, cola gráfica)')
+                 else 'rutinas de Pitaya' if s.startswith(('pit_', 'biz_')) else 'motor de la consola (sonido, sistema, cola gráfica)')
             motor += sum(v)
         else:
             k = zona(j.archivo(d))

@@ -16,6 +16,4 @@ rm -f ERROR.txt
 ! grep -qs "^BIZNAGA_PITAYA_CUENTA=1" env.txt || export PITAYA_CUENTA=1
 # Otro hilo enseña las imágenes y espera a la pantalla. Si se ve mal, BIZNAGA_ENTREGA=0 en env.txt.
 export BIZNAGA_ENTREGA="${BIZNAGA_ENTREGA:-1}"
-# Compara tres maneras de repartir los núcleos, una en cada bloque de 10 s del registro (docs/DIBUJO.md).
-export BIZNAGA_TURNO="${BIZNAGA_TURNO:-3}"
 BIZNAGA_PORTSDIR="$PORTS" BIZNAGA_GAMEDIR="$AQUI" exec bash "$AQUI/lanzador.sh"

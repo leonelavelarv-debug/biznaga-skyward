@@ -45,6 +45,18 @@ Después de jugar: `... desplegar_pitaya.ps1 -Registro`. Para quitarlo: `-Quitar
 - Con `BIZNAGA_PITAYA_CUENTA=1` en `env.txt` de `biznagaskyward-pitaya`: `[pitaya] salidas hacia el motor`, cuáles se
   usan más. Gasta un poco, así que para comparar velocidad va sin esa línea.
 
+## Escritas a mano
+
+`plataforma/pitaya_rapidas.S` sustituye ocho funciones que salían entre las más gastadoras (docs/FUNCIONES.md): multiplicar
+matrices, matriz por vector, copiar matriz, `strlen`, `strncmp`, `strequals`, y guardar y reponer registros. Dan lo mismo
+que las originales. `plataforma/pitaya.py` solo las pone si `symbols.txt` las tiene con el tamaño esperado.
+
+Guardar y reponer registros deja los números sin voltear en la pila, porque nadie más lee ese trozo. Antes de usarlas se
+recorre todo el código del disco: cada función que guarda desde un registro debe reponer desde el mismo. Si alguna no
+cuadra, lo dice y se quedan las del juego. Al compilar sale la línea `escritas a mano:` con las que se usan.
+
 ## Pruebas en la PC
+
+`PITAYA=/ruta/pitaya bash scripts/probar_rapidas.sh`: las escritas a mano frente a las originales, en el emulador.
 
 `PITAYA=/ruta/pitaya bash scripts/probar_pitaya.sh`: el guion completo con un Docker y un juego de mentira.
