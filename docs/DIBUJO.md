@@ -89,11 +89,15 @@ Por imagen gasta casi la misma CPU a 15 imágenes que a 20 (36 y 37,5 ms), pero 
 Con la 0.1.7 se descartó la falta de núcleo: el hilo solo pasa 1,3 ms por imagen listo sin que le toque, y dar prioridad
 a los hilos del juego y del dibujo (`BIZNAGA_PRIO`, ahora apagado) dejó las mismas imágenes: 20,6 y 20,5.
 
-La sospecha es la espera al refresco. Con dos búferes de pantalla no se puede empezar otra imagen hasta que la anterior
-sale, y todo se redondea a 16,7 ms: una imagen de 36 a 38 ms ocupa 50 y da 20 o 21 por segundo; una de 35, 22. Es lo que
-se ve. Sin esa espera, 38 ms darían 26. La 0.1.8 lo comprueba:
+Es la espera al refresco. La pantalla de la consola tiene dos búferes (640x960 de memoria) y el driver no deja empezar
+otra imagen hasta que suelta uno: todo se redondea a 16,7 ms, y 38 ms de trabajo ocupan 50. En el registro de la 0.1.8
+cada imagen dura un número entero de refrescos: la media que sale de contarlos es 49,5 ms y la real, 49,4. Pedir que no
+espere (`BIZNAGA_VSYNC=0`) no cambió nada: el driver no hace caso.
 
-- `BIZNAGA_VSYNC`: 1 espera al refresco, 0 no (se puede ver un corte horizontal), 2 (en Pitaya) se turnan por bloques.
-- `dibujar: parado X ms por imagen | vsync | refrescos por imagen | imágenes tiradas` en el registro.
+Desde la 0.1.9 (`entrega.h`, `BIZNAGA_ENTREGA=1` en Pitaya) el hilo de dibujo deja cada imagen en una textura, de tres
+que se turnan, y otro hilo con su propio contexto la enseña y hace la espera. En la PC, con ventana, una pantalla de dos
+búferes simulada y 30 ms de carga, pasa de 20,0 a 31,8 imágenes por segundo, en orden, sin perder ninguna e iguales píxel
+a píxel. En la consola está sin probar: si el driver comparte esa espera entre contextos, no servirá. El registro dice en
+qué parte se para el hilo: `dibujar: parado X ms (antes de dibujar, reloj de la GPU, primer pase, resto)`.
 
 Reordenar dibujos que no se tocan en pantalla para unir más no compensa: en el cuadro medido, 328 grupos pasan a 325.

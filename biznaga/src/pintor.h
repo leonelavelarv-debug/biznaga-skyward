@@ -57,7 +57,7 @@ public:
     // De qué cuadro y con qué modo de la sonda es, y cuántas medidas válidas van:
     // si no cambió, `msGpu` es la de antes.
     u64 msGpuCuadro = 0, msGpuMedidas = 0;
-    float msDatos = 0;  // espera a que la GPU suelte los búferes del último cuadro
+    float msParado[4] = {};  // sin gastar CPU: antes de dibujar, al leer el reloj de la GPU, en el primer pase y en el resto
     int msGpuModo = 0;
     // Veces que la GPU no soltó los búferes a tiempo y hubo que pedir otros.
     u32 sinSoltar = 0;

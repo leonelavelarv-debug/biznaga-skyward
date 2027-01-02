@@ -28,6 +28,7 @@
 #include "pintor.h"
 #include "salto.h"
 #include "banco.h"
+#include "entrega.h"
 #include "thp.h"
 #include "tuna_gx.h"
 #include "tuna_host.h"
@@ -43,6 +44,10 @@ bool iniciada, voltear, estirar, vsync = true;
 // BIZNAGA_VSYNC: 0 sin esperar al refresco de la pantalla, 1 esperando, 2 se turnan en cada
 // bloque del registro, para comparar.
 int modoVsync = 1;
+// Ver entrega.h. BIZNAGA_ENTREGA: 0 presenta el hilo de dibujo, 1 otro hilo, 2 por turnos.
+// Sin destruir: al salir su hilo puede seguir esperando.
+Entrega& entrega = *new Entrega;
+int modoEntrega = 0;
 std::string error, carpeta = ".";
 TunaHostEventCallback cbEvento;
 void* usuEvento;
@@ -61,26 +66,26 @@ int vpPant[4];  // dónde quedó la imagen en la última presentación
 
 double seg() { return double(ahoraNs()) * 1e-9; }
 
-bool programaPantalla() {
+bool programaPantalla(GLuint& prog, GLuint& vao) {
     const char* vs = "#version 300 es\nuniform vec4 r;\nuniform float vol;\nout highp vec2 v;\nvoid main() {\n"
                      "  vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1);\n  v = mix(r.xy, r.zw, vec2(p.x, vol > 0.5 ? p.y : 1.0 - p.y));\n"
                      "  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n";
     const char* fs = "#version 300 es\nprecision mediump float;\nuniform sampler2D t;\nin highp vec2 v;\nout vec4 o;\nvoid main() { o = vec4(texture(t, v).rgb, 1.0); }\n";
-    progPant = glCreateProgram();
+    prog = glCreateProgram();
     for (auto [t, s] : {std::pair<GLenum, const char*>{GL_VERTEX_SHADER, vs}, {GL_FRAGMENT_SHADER, fs}}) {
         const GLuint x = glCreateShader(t);
-        glShaderSource(x, 1, &s, nullptr), glCompileShader(x), glAttachShader(progPant, x), glDeleteShader(x);
+        glShaderSource(x, 1, &s, nullptr), glCompileShader(x), glAttachShader(prog, x), glDeleteShader(x);
     }
-    glLinkProgram(progPant);
+    glLinkProgram(prog);
     GLint ok = 0;
-    glGetProgramiv(progPant, GL_LINK_STATUS, &ok);
-    glGenVertexArrays(1, &vaoPant);
+    glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    glGenVertexArrays(1, &vao);
     return ok;
 }
 
 void presentar(const Pantalla* p) {
     SDL_GL_GetDrawableSize(ventana, &anchoP, &altoP);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, entrega.destino(anchoP, altoP));
     glViewport(0, 0, anchoP, altoP);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -138,7 +143,7 @@ void capturarMapas(const Cuadro& c, const std::string& ruta) {
         // El BMP va de abajo arriba; la fila 0 de la textura es la de arriba.
         for (int y = 0; y < th; y++) memcpy(&px[(size_t(h - 1 - y) * w + i * 64) * 4], &t[size_t(y) * tw * 4], size_t(tw) * 4);
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, entrega.destino(anchoP, altoP));
     glDeleteFramebuffers(1, &f);
     guardarBmp(ruta, px, w, h);
 }
@@ -146,7 +151,7 @@ void capturarOlas(const Cuadro& c, const std::string& base);
 void capturar(const std::shared_ptr<Cuadro>& c) {
     const int w = anchoP, h = altoP;
     std::vector<u8> px(size_t(w) * h * 4);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, entrega.destino(anchoP, altoP));
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
     const std::string dir = carpeta + "/Capturas";
     mkdir(dir.c_str(), 0755);
@@ -197,7 +202,7 @@ void capturarOlas(const Cuadro& c, const std::string& base) {
             glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
             guardarBmp(base + "_olas.bmp", px, w, h);
         }
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, entrega.destino(anchoP, altoP));
         glDeleteFramebuffers(1, &f);
     }
     pintor().pintar(s);
@@ -608,7 +613,7 @@ int tuna_host_init(const TunaHostConfig* c) {
     while (cache.size() > 1 && cache.back() == '/') cache.pop_back();
     const size_t b = cache.rfind('/');
     carpeta = b == std::string::npos ? "." : cache.substr(0, b);
-    if (!programaPantalla() || !pintor().iniciar(cache.c_str())) {
+    if (!programaPantalla(progPant, vaoPant) || !pintor().iniciar(cache.c_str())) {
         error = "el driver no aceptó los shaders de Biznaga (ver el registro)";
         for (int i = 0; i < 3; i++) glClearColor(.5f, 0, .4f, 1), glClear(GL_COLOR_BUFFER_BIT), SDL_GL_SwapWindow(ventana);
         SDL_Delay(3000);
@@ -637,6 +642,7 @@ const char* tuna_host_error(void) { return error.c_str(); }
 void tuna_host_shutdown(void) {
     if (!iniciada) return;
     iniciada = false;
+    entrega.cerrar();
     pintor().cerrar();
     SDL_GL_DeleteContext(contexto);
     SDL_DestroyWindow(ventana);
@@ -662,7 +668,7 @@ int tuna_host_run(volatile int* done) {
     double tLog = seg();
     unsigned nuevos = 0, vueltas = 0;
     double sPinta = 0, sSwap = 0, sPeor = 0, sGpu = 0, sGx = 0, sGxJuego = 0;
-    double sParado = 0, sDatos = 0;
+    double sParado = 0, sZona[4] = {};
     double cpuPinta = 0;
     unsigned nGpu = 0;
     u64 gpuVista = 0;
@@ -675,6 +681,8 @@ int tuna_host_run(volatile int* done) {
     bool hay = false, eraNegro = false, negroAhora = false;
     int luz = -1;
     uint64_t grab0 = tuna_gx_recording_frame();
+    modoEntrega = std::clamp(opcion("BIZNAGA_ENTREGA", 0), 0, 2);
+    if (modoEntrega == 1) entrega.activar(ventana, contexto, programaPantalla);
     while (true) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
@@ -691,8 +699,8 @@ int tuna_host_run(volatile int* done) {
         if (cbMando) cbMando(usuMando);
         cumplirAcciones();
         if (fallos.g) fallos.lector.recoger(*fallos.g);
-        if (salir.load()) return fallos.cerrar(), 1;
-        if (*done) return fallos.cerrar(), 0;
+        if (salir.load()) return fallos.cerrar(), entrega.desactivar(), 1;
+        if (*done) return fallos.cerrar(), entrega.desactivar(), 0;
         if (!iniciada) {
             usleep(20000);
             continue;
@@ -758,7 +766,8 @@ int tuna_host_run(volatile int* done) {
             if (saliendo > 0) salir.store(1);
         }
         ultimo.reset();
-        SDL_GL_SwapWindow(ventana);
+        if (entrega.activa) entrega.entregar();
+        else SDL_GL_SwapWindow(ventana);
         dibujando.store(0), pintaDesde.store(0);
         const double t2 = seg();
         eraNegro = esNegro;
@@ -776,7 +785,8 @@ int tuna_host_run(volatile int* done) {
             gpuVista = pintor().msGpuMedidas;
             if (gpu <= 0) escala.medir(ms), prueba.medir(ms, prueba.modo);
             else if (medida) escala.medir(gpu), prueba.medir(gpu, pintor().msGpuModo);
-            sParado += std::max(0., (t1 - t0) * 1e3 - cpuPinta), sDatos += pintor().msDatos;
+            sParado += std::max(0., (t1 - t0) * 1e3 - cpuPinta);
+            for (int z = 0; z < 4; z++) sZona[z] += pintor().msParado[z];
             sPinta += (t1 - t0) * 1e3, sSwap += (t2 - t1) * 1e3, sPeor = std::max(sPeor, ms);
             if (medida && gpu > 0) sGpu += gpu, nGpu++;
             if (medida && fallos.g) fallos.g->gpu(pintor().msGpuCuadro, gpu);
@@ -828,9 +838,16 @@ int tuna_host_run(volatile int* done) {
                 int r[6] = {};
                 for (float l : lapsos) r[std::clamp(int(l / 16.667f + .5f), 1, 6) - 1]++;
                 const double k = lapsos.empty() ? 1 : 100. / double(lapsos.size());
-                registro("dibujar: parado %.1f ms por imagen (%.1f esperando datos) | vsync %s | refrescos por imagen: 1 %.0f %%, 2 %.0f, 3 %.0f, 4 %.0f, 5 o más %.0f | %u imágenes tiradas",
-                         sParado / n, sDatos / n, vsync ? "sí" : "no", r[0] * k, r[1] * k, r[2] * k, r[3] * k, (r[4] + r[5]) * k, cola.tiradas.exchange(0));
-                if (modoVsync == 2) vsync = !vsync, SDL_GL_SetSwapInterval(vsync);
+                const u32 veces = entrega.veces.exchange(0);
+                const double msEntrega = double(entrega.ns.exchange(0)) * 1e-6 / (veces ? veces : 1);
+                registro("dibujar: parado %.1f ms por imagen (antes de dibujar %.1f, reloj de la GPU %.1f, primer pase %.1f, resto %.1f) | presenta %s (%.1f ms) | vsync %s | refrescos por imagen: 1 %.0f %%, 2 %.0f, 3 %.0f, 4 %.0f, 5 o más %.0f | %u imágenes tiradas",
+                         sParado / n, sZona[0] / n, sZona[1] / n, sZona[2] / n, sZona[3] / n, entrega.activa ? "otro hilo" : "el mismo hilo", entrega.activa ? msEntrega : sSwap / n, vsync ? "sí" : "no", r[0] * k, r[1] * k, r[2] * k, r[3] * k, (r[4] + r[5]) * k, cola.tiradas.exchange(0));
+                for (double& z : sZona) z = 0;
+                if (modoVsync == 2 && !entrega.activa) vsync = !vsync, SDL_GL_SetSwapInterval(vsync);
+                if (modoEntrega == 2) {
+                    if (entrega.activa) entrega.desactivar();
+                    else entrega.activar(ventana, contexto, programaPantalla);
+                }
             }
             static Prioridades prio;
             registro("%s%s", esperaNucleo(dt).c_str(), prio.informe().c_str());
@@ -839,7 +856,7 @@ int tuna_host_run(volatile int* done) {
             perfilInforme(dt);
             banco.informe();
             luz = -1;
-            tLog = t2, nuevos = vueltas = 0, sParado = sDatos = sPinta = sSwap = sPeor = sGpu = sGx = sGxJuego = 0, nGpu = 0, acum = {}, grab0 = g;
+            tLog = t2, nuevos = vueltas = 0, sParado = sPinta = sSwap = sPeor = sGpu = sGx = sGxJuego = 0, nGpu = 0, acum = {}, grab0 = g;
             lapsos.clear();
         }
     }

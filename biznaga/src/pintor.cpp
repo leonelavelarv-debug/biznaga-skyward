@@ -1193,6 +1193,14 @@ static void atenderLotes() {
 
 void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     const Cuadro& c = *pc;
+    long long paredAntes = ahoraNs();
+    double cpuAntes = msCpuHilo();
+    auto zona = [&](int z) {
+        const long long p = ahoraNs();
+        const double q = msCpuHilo();
+        msParado[z] = float(std::max(0., double(p - paredAntes) * 1e-6 - (q - cpuAntes)));
+        paredAntes = p, cpuAntes = q;
+    };
     {
         std::lock_guard<std::mutex> l(cBorrar);
         if (!borrarTex.empty()) glDeleteTextures(GLsizei(borrarTex.size()), borrarTex.data());
@@ -1224,12 +1232,9 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     g.turno = (g.turno + 1) % Gl::kJuegos;
     Gl::Juego& j = g.juego[g.turno];
     bool libre = true;
-    msDatos = 0;
     if (j.f) {
-        const long long e0 = ahoraNs();
         const GLenum r = esperarGpu ? esperarGpu(j.f, 500000000) : glClientWaitSync(j.f, GL_SYNC_FLUSH_COMMANDS_BIT, 500000000);
         libre = r == GL_ALREADY_SIGNALED || r == GL_CONDITION_SATISFIED;
-        msDatos = float(double(ahoraNs() - e0) * 1e-6);
         glDeleteSync(j.f);
         j.f = nullptr;
         if (!libre) {
@@ -1260,6 +1265,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     }
 
     cronos.hasta(T_SUBIR);
+    zona(0);
     bool midiendo = false;
     if (g.hayReloj) {
         GLint corte = 0;
@@ -1281,6 +1287,8 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
         if (!g.relojVivo[g.relojI]) g.begQ(GL_TIME_ELAPSED_EXT, g.reloj[g.relojI]), midiendo = true, g.relojCuadro[g.relojI] = c.numero, g.relojModo[g.relojI] = modoSonda;
     }
 
+    zona(1);
+    msParado[2] = 0;
     if (g.hayTras) g.borrar(g.trasPantalla), g.hayTras = false;
     // La resolución solo cambia cuando el cuadro empieza borrado: así nunca
     // queda contenido de otra escala.
@@ -1303,6 +1311,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     std::vector<char> vale;  // cuáles se pintan directamente
     size_t pasoFranja = 0;
     for (size_t i = 0; i < p.pasos.size(); i++) {
+        if (i == 1) zona(2);
         const Paso& s = p.pasos[i];
         // Aplazado: los borrados de varias copias seguidas van en un solo pase.
         if (!g.esperan.empty() && (s.tipo != Paso::COPIA || c.copias[s.copia].origen.y0 < kEscenaAlto || g.chocaConBorrados(c.copias[s.copia]))) g.soltarBorrados(), cronos.hasta(T_COPIA);
@@ -1425,6 +1434,7 @@ void Pintor::pintar(const std::shared_ptr<Cuadro>& pc) {
     glActiveTexture(GL_TEXTURE0);
     g.olvidarEstado();
     cronos.hasta(T_FIN);
+    zona(3);
     g.n = nullptr, g.ej = nullptr;
 }
 
