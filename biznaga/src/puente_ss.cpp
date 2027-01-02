@@ -129,6 +129,7 @@ static void atenderSonido(CpuContext* c) {
     if (!quiere || dentro) return;
     const long long t0 = ahoraNs();
     if (t0 - ultima < 1500000) return;
+    { static u32 n = 0, a = 0, b = 0; a += !OS_HLE_InterruptsEnabled(), b += VI_HLE_IsAdvancingRetrace(); if (++n % 50000 == 1) registro("sonido: %u intentos, %u sin interrupciones, %u en refresco", n, a, b); }
     if (!OS_HLE_InterruptsEnabled() || VI_HLE_IsAdvancingRetrace()) return;
     ultima = t0, dentro = true;
     const EnFase f(F_RESTO);
